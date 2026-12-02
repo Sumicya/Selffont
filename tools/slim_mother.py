@@ -34,6 +34,21 @@ from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 LATIN_MAX = 0x0250          # 拉丁基本区 + 扩展 A/B 开头；CJK 一律不碰
+CYR_RANGES = ((0x0400, 0x052F),)  # 西里尔基本区 + 补充；р/у 与 p/y 同形，不能只收拉丁
+
+
+def is_gap_cp(cp: int) -> bool:
+    if 0x20 <= cp < LATIN_MAX:
+        return True
+    return any(a <= cp <= b for a, b in CYR_RANGES)
+
+
+def is_kern_letter(cp: int) -> bool:
+    if 0x41 <= cp <= 0x7A:
+        return True
+    if 0x0410 <= cp <= 0x044F or cp in (0x0401, 0x0451):
+        return True
+    return False
 
 
 def outline_paths(font: TTFont, gname: str):
@@ -132,7 +147,7 @@ def main() -> int:
     # (`drop_redundant`) 和重画 (`TTGlyphPen`) 对每个字形都生效，于是汉字的轮廓
     # 也被改了——用户明确要求汉字一个点不动。实测签名 vpos=5243b6… → latin=e7d328…。
     # 现在按 cmap 里落在拉丁区的码位建集合，汉字（含 CJK 扩展 A/B）一律不进 todo。
-    latin_glyphs = {g for cp, g in cmap.items() if 0x20 <= cp < LATIN_MAX}
+    latin_glyphs = {g for cp, g in cmap.items() if is_gap_cp(cp)}
     order = font.getGlyphOrder()
     todo = [n for n in order if n in latin_glyphs and glyf[n].numberOfContours != 0]
     if args.limit:
@@ -142,10 +157,10 @@ def main() -> int:
     n_dedup = n_regap = 0
     gaps_before, gaps_after = [], []
 
-    latin_chars = [chr(cp) for cp in sorted(cmap) if 0x41 <= cp <= 0x7A]
+    latin_chars = [chr(cp) for cp in sorted(cmap) if is_kern_letter(cp)]
     is_latin_any = set()
     for cp, g in cmap.items():
-        if 0x20 <= cp < LATIN_MAX:
+        if is_gap_cp(cp):
             is_latin_any.add(g)
 
     for gname in todo:

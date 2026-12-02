@@ -24,7 +24,11 @@ from fontTools.ttLib import TTFont
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.ttLib.tables import otTables as ot
 
-LETTERS = [chr(c) for c in range(0x41, 0x7B) if chr(c).isalpha()]
+LETTERS = (
+    [chr(c) for c in range(0x41, 0x7B) if chr(c).isalpha()]
+    + [chr(c) for c in range(0x0410, 0x0450)]
+    + ["Ё", "ё"]
+)
 STEPS = 10          # 二次曲线展开成折线的段数
 
 
