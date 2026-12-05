@@ -225,6 +225,23 @@ def main() -> int:
             # lsb 必须等于「新原点下的 xMin」，不是 target
             hmtx[gname] = (new_aw, int(round(xmin + offset)))
 
+    # 空格没有墨，进不了上面的 xmin/xmax。字母侧距 ×0.60、词隙还是 280，
+    # 空格相对字母像被撑宽。只收空白码（U+0020 / U+00A0），
+    # 缺轮廓的西里尔占位（ї/Ө 这种 1000 空壳）不是空格，不在这里动。
+    if args.scale > 0:
+        space_glyphs = {cmap[cp] for cp in (0x20, 0xA0) if cp in cmap}
+        for gname in space_glyphs:
+            if glyf[gname].numberOfContours != 0:
+                continue
+            old_aw, old_lsb = hmtx[gname]
+            if old_aw <= 0:
+                continue
+            new_aw = min(old_aw, max(0, int(round(old_aw * args.scale))))
+            if new_aw != old_aw:
+                hmtx[gname] = (new_aw, old_lsb)
+                n_regap += 1
+                print(f"空格 {gname} advance {old_aw} → {new_aw}（×{args.scale}）")
+
     print(f"点数 {pts_before} → {pts_after}（删 {pts_before - pts_after}，"
           f"{(pts_before - pts_after) / max(pts_before,1) * 100:.2f}%），涉及 {n_dedup} 个字形")
     if gaps_before:
