@@ -16,6 +16,9 @@ on:
 env:
   SEGMENTS: '5'
   CLEANUP_APPLY: 'true'
+  MOTHER_SHA256: 'e3709389bce13fa75af28cc2370b6175520d97f74dfbf3894ca24838f47241b7'
+  MOTHER_NAME: 'MarukoGothicCJKsc-Regular.ttf'
+  MOTHER_REF: '97e9dd4'
 
 concurrency:
   group: selffont-hotswap
@@ -59,6 +62,22 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: 编进母版字件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dest=lsp/hotswap/src/main/assets/fonts
+          mkdir -p "$dest"
+          gh api "repos/max32002/maruko-gothic/contents/CJK%20SC/${MOTHER_NAME}?ref=${MOTHER_REF}" \
+            -H "Accept: application/vnd.github.raw" > "$dest/selffont.ttf"
+          sum=$(sha256sum "$dest/selffont.ttf" | cut -d' ' -f1)
+          echo "字体 $(stat -c%s "$dest/selffont.ttf") B  sha256 $sum"
+          [ "$sum" = "$MOTHER_SHA256" ] || {
+            echo "母版字节与钉子不符" >&2
+            exit 1
+          }
+
       - name: 编 APK（debug 签名，可直接装）
         working-directory: lsp
         run: |
@@ -96,6 +115,7 @@ jobs:
           unzip -p "$APK" META-INF/xposed/module.prop
           FONTS=$(unzip -l "$APK" | grep -c 'assets/fonts/.*\.ttf' || true)
           echo "编进 APK 的字体件=$FONTS"
+          test "$FONTS" -ge 1
           {
             echo "| 项 | 值 |"
             echo "| --- | --- |"

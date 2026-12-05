@@ -1,9 +1,2 @@
-把要热切换的字体按「家族名.ttf」放在这个目录，编进 APK。
-
-例：sans-serif.ttf、sans-serif-medium.ttf、serif.ttf、monospace.ttf
-
-家族名就是 Typeface.sSystemFontMap 的 key，与系统 fonts.xml 里写的一致；
-本目录为空时模块照常工作，只是不替换任何家族（日志会写一行「没有 assets/fonts/*.ttf」）。
-
-为什么放在 APK 里而不放 /data/adb：/data/adb 是 root 专属，普通应用进程读不到。
-装新 APK + 重启目标应用即可换字，不用重启整机。
+CI 把母版打成 selffont.ttf 编进 APK。本地编若没有这文件，模块能装但不换字。
+/data/adb 普通应用读不到，所以字体必须在 APK 里。

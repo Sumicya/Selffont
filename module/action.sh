@@ -16,7 +16,7 @@ MODDIR=${0%/*}; [ "$MODDIR" = "$0" ] && MODDIR=.
 
 status() {
     ui_print "$(sh "$MODDIR/hotswap.sh" status)"
-    ui_print "Selffont: 运行期换字体本机不支持；换字体请改模块后重启。"
+    ui_print "Selffont: Magisk 这条路不支持运行期换字体；换字体请改模块后重启。热切换装 LSPosed 模块 sumicya.selffont.hotswap。"
     ui_print "$(sh "$MODDIR/skia.sh" status)"
 }
 

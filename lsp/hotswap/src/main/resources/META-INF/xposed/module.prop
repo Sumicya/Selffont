@@ -1,5 +1,5 @@
 id=sumicya.selffont.hotswap
-name=Selffont Hotswap
+name=Selffont 热切换
 version=dev-1
 versionCode=1
 minApiVersion=101

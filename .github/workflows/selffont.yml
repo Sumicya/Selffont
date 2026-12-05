@@ -1,4 +1,4 @@
-# 自版工作流：只出 selffont-*（自研字体打成的 Magisk 模块）。字体不合格，冻结中，默认不出：手动触发或提交信息带 [selffont] 才跑。
+# Selfrounds 打成 Magisk（id=selffont，与母版包同 id，一台机只能装一份字体）。字体未合格，只手动触发。
 name: selffont
 
 # 冻结的落地方式就是这一行：**只留 workflow_dispatch，不挂 push**。
@@ -56,7 +56,7 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -o pipefail
-          python build.py --query-ci 2>&1 | tee build.log
+          python build.py --query-ci --module-id selffont 2>&1 | tee build.log
       - name: 失败时把日志尾巴报成注解
         if: failure()
         env:

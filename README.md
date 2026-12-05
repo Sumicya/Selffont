@@ -214,23 +214,22 @@ gh api -H "Accept: application/vnd.github.raw" \
 - **本地不出 CI 号**：`--query-ci` 只在 CI 里成立，本地打包必须显式传齐 `--date/--day/--build`，数的可追溯性由打包的人负责。
 - `module/module.prop` 在仓库里保持 `version=dev` / `versionCode=0` 只是入库默认值，盖戳时被覆盖，自检核对盖戳格式与 versionCode 一致。
 
-CI 有四条工作流，**一条工作流一个名字、一类产物**，不许混在一条里（第六、七次强调）：
+CI 三条工作流，**一条工作流一个名字、一类产物**。Magisk 模块 id 一律 `selffont`（一台机一份字体包）：
 
 | 工作流 | `name:` | job | 产物 | 是什么 |
 | --- | --- | --- | --- | --- |
-| `.github/workflows/build.yml` | `build` | `build` / `cleanup-artifacts` / `cleanup-releases` | `build-<五段版本>` | 母版 Magisk 模块（可直刷） |
-| `.github/workflows/selffont.yml` | `selffont` | `selffont` / `cleanup-artifacts` | `selffont-<五段版本>` | 自研字体模块（**冻结**，手动触发或 `[selffont]` 才跑） |
-| `.github/workflows/selfrounds.yml` | `selfrounds` | `selfrounds` / `cleanup-artifacts` | `selfrounds-<五段版本>` | Selfrounds 字体文件本身 |
-| `.github/workflows/hotswap.yml` | `hotswap` | `hotswap` / `cleanup-artifacts` | `hotswap-<五段版本>` | LSPosed 热切换模块（`sumicya.selffont.hotswap`） |
+| `.github/workflows/build.yml` | `build` | `build` / `cleanup-artifacts` / `cleanup-releases` | `build-<五段版本>` | 母版 Magisk 模块，id=`selffont` |
+| `.github/workflows/selffont.yml` | `selffont` | `selffont` / `cleanup-artifacts` | `selffont-<五段版本>` | Selfrounds Magisk，id=`selffont`（**冻结**，只手动触发） |
+| `.github/workflows/hotswap.yml` | `hotswap` | `hotswap` / `cleanup-artifacts` | `hotswap-<五段版本>` | LSPosed 热切换 APK（`sumicya.selffont.hotswap`） |
 
-`log-<run_id>` 是失败时的诊断件，四条都可能出，不算交付物，也不占四类前缀。
+`log-<run_id>` 是失败时的诊断件，不算交付物。Selfrounds 字件不单开 CI：字体未合格，四字预览不是交付物。
 
-四条工作流各有自己的并发组（`selffont-<文件名>`、`cancel-in-progress: false`），互不排队；`build` 约 2 分钟，`selfrounds` 约 96 秒（预览子集），`selffont` 全量约 53 分钟且默认不跑。`cleanup-artifacts`（`if: always()`）各自收尾，`cleanup-releases` 只在 `build.yml`，跟着每一次 build 跑（不分分支）。artifact 包内根目录就是 `module.prop`，网页下载下来可直接刷；`build-*` 与其余三条一律留 5 天（Actions 产物总量上限 5 个，30 天纯占额度），`overwrite: true` 让重试不撞名。
+三条工作流各有自己的并发组（`selffont-<文件名>`、`cancel-in-progress: false`），互不排队。`cleanup-artifacts`（`if: always()`）各自收尾，`cleanup-releases` 只在 `build.yml`。artifact 包内根目录就是 `module.prop`，可直接刷；一律留 5 天，`overwrite: true`。
 
-清理统一由 `.github/scripts/cleanup.py` 执行，按 `CLEANUP_SCOPE` 分两种互不混权的任务；四条工作流顶层的 `CLEANUP_APPLY: "true"` 保持一致。
+清理由 `tools/cleanup.py` 执行，顶层 `CLEANUP_APPLY: "true"`。
 
-- **artifact/run**：四条工作流的 `cleanup-artifacts` job 共用同一份 `.github/scripts/cleanup.py`，各自用自己的并发组（`selffont-build` / `selffont-selffont` / `selffont-selfrounds` / `selffont-hotswap`，`cancel-in-progress: false`），均声明 `actions: write` + `contents: read`。artifact 只有一条判据，照规范六·3：全仓未过期产物按 `created_at` 保留最新 5 个，超出当轮删——不看名字、前缀、段数、来源或号源。每个工作流的 run 最多保留最新 5 条，超限的未完成 run 先取消、转成 completed 后由下一轮删除；当前运行永不取消、不删除。
-- **Release/tag**：四条工作流**都不创建** Release 与 tag（自检 `no_auto_publish` 盯着：`.github` 里出现 `gh release` / `action-gh-release` / `push --tags` 就红）。发版是手工动作，`cleanup.py` 的 `CLEANUP_SCOPE=releases` 仍可手工清理超出的 Release 与孤立 tag。
+- **artifact/run**：三条工作流的 `cleanup-artifacts` 共用 `tools/cleanup.py`，并发组 `selffont-build` / `selffont-selffont` / `selffont-hotswap`。全仓未过期产物按 `created_at` 保留最新 5 个。
+- **Release/tag**：都不创建 Release 与 tag（自检 `no_auto_publish`）。发版是手工动作。
 - **安全与失败处理**：所有待执行对象和端点先完整打印，再开始删除；checkout 一律默认浅克隆（取号与清理都只读 API，不再读 git 历史）。403 明确打印对象、端点和状态，标为未执行并继续；复核会注明清理未完成，不将权限缺口说成成功。403 以外的失败使 job 标红。Release/tag 清理删除 tag 前还会重新核对 Release 仍否引用该 tag，避免 Release 删除失败后误删其 tag。
 
 ```sh

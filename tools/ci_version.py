@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """版本取号（纯标准库，不 import fontTools）。
 
-`build.py` 与 `selfrounds.yml` / `hotswap.yml` 共用这一份：号源只有一处，规则只有一份实现。
-放在 tools/ 而不是 build.py 里，是因为 selfrounds／hotswap 两条工作流没有装 fontTools，
-它们只需要「算出版本串」这一件事。
+`build.py` 与 `hotswap.yml` 共用这一份：号源只有一处，规则只有一份实现。
+放在 tools/ 而不是 build.py 里，是因为 hotswap 工作流没有装 fontTools，
+它只需要「算出版本串」这一件事。
 
 直接跑（CI 里）：
-  VERSION=$(python3 tools/ci_version.py --workflow selfrounds.yml)
+  VERSION=$(python3 tools/ci_version.py --workflow hotswap.yml)
 读 `CI_WORKFLOW` 或 `--workflow`，默认 `build.yml`；打印 `yy.m.d.当日序号.总序号` 到 stdout，
 取号的明细（head / run_number / R_first）打到 stderr。取不到就退出，不降级、不编数。
 """
@@ -25,7 +25,6 @@ PROJECT = "selffont"                   # 产物名的项目段：<项目名>-<�
 ARTIFACT_PREFIX = {
     "build.yml": "build-",
     "selffont.yml": "selffont-",
-    "selfrounds.yml": "selfrounds-",
     "hotswap.yml": "hotswap-",
 }
 

@@ -3890,13 +3890,12 @@ def supplemental_font_reference():
     assert NOTO_MUSIC_SOURCE["minimum_outline_mappings"] >= 200
 
 
-# 四类产物各归一条工作流（主人第六、七次强调）：build 出母版、selffont 出自版（冻着）、
-# selfrounds 出字体本身、hotswap 出热切换——**四条工作流，四条名字，四类前缀，不许混在一条里**。
+# 三条产物三条工作流：build 出母版 Magisk（id=selffont）、selffont 出 Selfrounds Magisk（同 id，冻着）、
+# hotswap 出热切换 APK。Selfrounds 字件本身不单开 CI：字体未合格，预览四字不是交付物。
 ARTIFACT_OWNER = {
     "build-": {"build.yml"},
     "selffont-": {"selffont.yml"},
-    "selfrounds-": {"selfrounds.yml"},
-    "log-": {"build.yml", "selffont.yml", "selfrounds.yml", "hotswap.yml"},
+    "log-": {"build.yml", "selffont.yml", "hotswap.yml"},
     "hotswap-": {"hotswap.yml"},
 }
 
@@ -3986,9 +3985,8 @@ def workflow_format():
                 assert with_["if-no-files-found"] == "error", \
                     f"{path.name}/{job_name}: if-no-files-found 必须是 error"
 
-        # 8a. 冻结要能被检查：尚未合格的自研字体两条工作流都不许挂 push。
-        # 上一版只查 selffont，selfrounds 出的就是同一个还没合格的字体，却一直挂着 push，
-        if stem in ("selffont", "selfrounds"):
+        # 8a. 冻结要能被检查：尚未合格的自研字体工作流不许挂 push。
+        if stem in ("selffont",):
             triggers = data.get("on") or data.get(True) or {}
             if isinstance(triggers, str):
                 triggers = {triggers: None}
