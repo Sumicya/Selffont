@@ -861,15 +861,13 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
     with zipfile.ZipFile(base_path) as archive:
         members = font_members(archive)
         #   那意味着每一次构建都依赖别人的发布包。实测（本篇罚篇二十三）：
-        #     自造空壳 672 字节，度量 930/-250/0（hhea/typo/win），与对齐目标一致，
         carrier = carrier_metrics(make_carrier())
         if carrier is None:
             raise ValueError("自造度量空壳不可用（含可见字形或结构损坏）：归一化链断了")
-        # 断言固定值：空壳一变就响。字节数写死是为了让「极不可能但一旦发生就影响全包」
-        # 的变化变成构建时会响的信号，而不是靠人去比对。
-        assert len(make_carrier()) == 672, \
-            f"自造空壳应为 672 字节，实际 {len(make_carrier())}：空壳变了，先查为什么"
-        assert carrier["hhea"] == [930, -250, 0], f"空壳行框偏离设备行框：{carrier['hhea']}"
+        assert carrier["hhea"] == [LAYOUT_ASC, LAYOUT_DESC, 0], \
+            f"空壳 hhea 必须等于 LAYOUT：{carrier['hhea']}"
+        assert carrier["win"] == [BOX_ASC, -BOX_DESC], \
+            f"空壳 usWin 必须等于 BOX：{carrier['win']}"
         packaged = normalize_metrics(primary)
         assert_glyphs_preserved(primary, packaged)   # 改名前先验证只动了行度量
         packaged = rename_font(packaged, RENAME)
@@ -1125,8 +1123,7 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
             written_licenses[license_name] = supplemental["license_data"]
             destination.writestr(f"licenses/{license_name}", supplemental["license_data"])
         destination.writestr(f"system/fonts/{name}", packaged)
-        # ★ 2026-11-26：自造度量空壳随包走（672 字节）。配置的 sans-serif 族引用它，
-        #   所以它必须在包里 —— 否则就是「引用了不存在的东西」，真机上整族加载失败。
+        # 自造度量空壳随包走。配置的 sans-serif 族引用它，必须在包里。
         if carrier:
             destination.writestr(f"system/fonts/{CARRIER}", carrier)
         if cjk_font:
@@ -1240,18 +1237,20 @@ def make_music_font(glyph_count=200):
 def make_carrier(visible=False):
     """度量空壳：只有 .notdef/space（可选 A），无可见字形。
 
-    ★ 2026-11-26：这里的 930 / 250 是**设备行框**，不是某个上游文件的属性。
-    出处：从 ColorOS 17（Android 17）真机系统字体量得 hhea ascent 930、descent −250、
-    lineGap 0；此后 normalize_metrics() 一律对齐这三个数。此前这三处出现（两处断言、
-    一处参数）都没有写出处，看起来像原则，其实只是某一次测量的残留。
-    若哪天要改，改的是「对齐哪台设备」，属于有据可查的改动，不是随手调参。
+    sans-serif 用这张表排行。供墨是母版 LAYOUT/BOX，空壳若仍 930/−250，
+    矮控件按 930 排、按 880 的字画，胶囊还是空。不填轮廓，只把行框钉成同一套。
     """
     order = [".notdef", "space"] + (["A"] if visible else [])
-    return _simple_font(
+    data = _simple_font(
         order, {32: "space", **({65: "A"} if visible else {})},
-        {name: TTGlyphPen(None).glyph() for name in order}, 930, 250,
+        {name: TTGlyphPen(None).glyph() for name in order}, LAYOUT_ASC, -LAYOUT_DESC,
         {"familyName": "Carrier", "styleName": "Regular", "uniqueFontIdentifier": "Carrier",
          "fullName": "Carrier", "psName": "Carrier"})
+    font = TTFont(io.BytesIO(data))
+    stamp_box(font)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
 
 
 def base_zip(path, fonts, licenses=True):
@@ -1301,7 +1300,9 @@ def metric_normalization():
     assert result["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
     assert_glyphs_preserved(data, normalized)
     assert carrier_metrics(make_carrier(visible=True)) is None
-    assert carrier_metrics(make_carrier())["hhea"] == [930, -250, 0]
+    _c = carrier_metrics(make_carrier())
+    assert _c["hhea"] == [LAYOUT_ASC, LAYOUT_DESC, 0]
+    assert _c["win"] == [BOX_ASC, -BOX_DESC]
     assert carrier_metrics(b"not a font") is None
 
 
@@ -1975,7 +1976,8 @@ def build_end_to_end():
             assert _carriers == ["system/fonts/" + CARRIER], \
                 f"自造空壳必须进包且只有一份，实际 {_carriers}"
             assert _a.read(_carriers[0]) == make_carrier(), "包内空壳必须逐字节等于自造产物"
-            assert len(_a.read(_carriers[0])) == 672, "自造空壳应为 672 字节"
+            _cm = carrier_metrics(_a.read(_carriers[0]))
+            assert _cm["hhea"] == [LAYOUT_ASC, LAYOUT_DESC, 0] and _cm["win"] == [BOX_ASC, -BOX_DESC]
         # 反向：基包若自带同名空壳，也不许出现两份（zip 里重复成员会在解包时要人确认覆盖）。
         base_zip(base, {"Roboto-Regular.ttf": make_carrier()})
         test_build(base=str(base), font=str(regular), output=output, build_num="9", day="2", date="26.9.30")
