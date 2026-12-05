@@ -195,7 +195,7 @@ jobs:
               fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
 
           # fixed_bytes 已无人读（行框归一之后整份字节本来就该不等），删掉免得留下死变量。
-          # ★ hhea／typo／head／usWin 写成 BOX_ASC/BOX_DESC（974/−216）。
+          # ★ hhea／typo／head＝LAYOUT 880/−216；usWin＝BOX 974/216。
           #   verify_packaged_metrics 单源；内联只调不抄。
           import build
           build.verify_packaged_metrics(packed, os.path.join("work", mother))

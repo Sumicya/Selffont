@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝head＝usWin 写成 BOX_ASC/BOX_DESC（974/−216）；剪空白映射；改名为 RENAME。
+安装副本只动：hhea＝typo＝head＝LAYOUT（880/−216），usWin＝BOX（974/216）；剪空白映射；改名为 RENAME。
 轮廓 / cmap / 轴不动。不抬 g。
 """
 import argparse
@@ -48,9 +48,13 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# 真机过关的行框：883/−125 几何中心 379，底盖 g yMin −216，顶同步抬到 974。不抬轮廓。
+# 裁剪沿（usWin）：底盖 g yMin −216，顶 974。不收、不抬轮廓。
 BOX_ASC = 974
 BOX_DESC = -216
+# 排版行高（hhea＝typo＝head）：顶收到 880（汉字 yMax≤852），底仍 −216。
+# 总高 1096，比 1190 矮；中线 332，不再是 379。USE_TYPO_METRICS 让安卓走这套。
+LAYOUT_ASC = 880
+LAYOUT_DESC = BOX_DESC
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -430,14 +434,17 @@ def weight_ladder(axes: dict) -> list[dict]:
 
 
 def stamp_box(font: TTFont) -> None:
-    """行框钉死在 BOX。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。"""
+    """排版钉 LAYOUT，裁剪沿钉 BOX。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。"""
     font.recalcBBoxes = False
     font.recalcTimestamp = False
     hhea, os2, head = font["hhea"], font["OS/2"], font["head"]
-    hhea.ascent, hhea.descent, hhea.lineGap = BOX_ASC, BOX_DESC, 0
-    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = BOX_ASC, BOX_DESC, 0
+    hhea.ascent, hhea.descent, hhea.lineGap = LAYOUT_ASC, LAYOUT_DESC, 0
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = LAYOUT_ASC, LAYOUT_DESC, 0
     os2.usWinAscent, os2.usWinDescent = BOX_ASC, -BOX_DESC
-    head.yMax, head.yMin = BOX_ASC, BOX_DESC
+    if os2.version < 4:
+        os2.version = 4
+    os2.fsSelection = os2.fsSelection | 0x80
+    head.yMax, head.yMin = LAYOUT_ASC, LAYOUT_DESC
 
 
 def save_boxed(font: TTFont) -> bytes:
@@ -448,9 +455,9 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea、typo、head、usWin 一律写成 BOX_ASC/BOX_DESC。轮廓不动。
+    """hhea＝typo＝head＝LAYOUT（880/−216）；usWin＝BOX（974/216）。轮廓不动。
 
-    锚点是真机过关盒 974/−216，不是设备空壳 930、不是母版 1160/−288。
+    排版变矮，裁剪沿不收。不是设备空壳 930，不是母版 1160/−288。
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
     del carrier, characters
@@ -476,23 +483,24 @@ def glyph_signature(data: bytes) -> dict:
 
 
 def verify_packaged_metrics(packed: bytes, src_path) -> None:
-    """验收算式单源：hhea＝typo＝BOX_ASC/BOX_DESC，usWin 与 head 同沿。
+    """验收算式单源：hhea＝typo＝head＝LAYOUT；usWin＝BOX 裁剪沿。
     工作流内联与夹具都调本函数。不许再写成空壳 930。
     """
     _p = TTFont(io.BytesIO(packed))
     TTFont(str(src_path))
-    assert _p["hhea"].ascent == BOX_ASC and _p["hhea"].descent == BOX_DESC, (
-        f"hhea 应为 ({BOX_ASC}, {BOX_DESC})，实际 "
+    assert _p["hhea"].ascent == LAYOUT_ASC and _p["hhea"].descent == LAYOUT_DESC, (
+        f"hhea 应为 ({LAYOUT_ASC}, {LAYOUT_DESC})，实际 "
         f"({_p['hhea'].ascent}, {_p['hhea'].descent})")
     assert _p["OS/2"].sTypoAscender == _p["hhea"].ascent and \
         _p["OS/2"].sTypoDescender == _p["hhea"].descent, \
         "typo 必须等于 hhea"
     assert _p["OS/2"].usWinAscent >= BOX_ASC and \
         _p["OS/2"].usWinDescent >= -BOX_DESC, \
-        "usWin 不得小于行框"
-    assert _p["head"].yMax == BOX_ASC and _p["head"].yMin == BOX_DESC, (
-        f"head 应为 yMax={BOX_ASC} yMin={BOX_DESC}，实际 "
+        "usWin 不得小于裁剪沿"
+    assert _p["head"].yMax == LAYOUT_ASC and _p["head"].yMin == LAYOUT_DESC, (
+        f"head 应为 yMax={LAYOUT_ASC} yMin={LAYOUT_DESC}，实际 "
         f"{_p['head'].yMax}/{_p['head'].yMin}")
+    assert _p["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
 
 
 def assert_glyphs_preserved(original: bytes, packaged: bytes) -> None:
@@ -1284,12 +1292,13 @@ def metric_normalization():
     data = make_font()
     normalized = normalize_metrics(data)
     result = TTFont(io.BytesIO(normalized))
-    assert (result["hhea"].ascent, result["hhea"].descent) == (BOX_ASC, BOX_DESC), \
-        f"hhea 应为 ({BOX_ASC}, {BOX_DESC})，实际 {(result['hhea'].ascent, result['hhea'].descent)}"
-    assert (result["OS/2"].sTypoAscender, result["OS/2"].sTypoDescender) == (BOX_ASC, BOX_DESC), \
-        "typo 必须等于 hhea／BOX"
+    assert (result["hhea"].ascent, result["hhea"].descent) == (LAYOUT_ASC, LAYOUT_DESC), \
+        f"hhea 应为 ({LAYOUT_ASC}, {LAYOUT_DESC})，实际 {(result['hhea'].ascent, result['hhea'].descent)}"
+    assert (result["OS/2"].sTypoAscender, result["OS/2"].sTypoDescender) == (LAYOUT_ASC, LAYOUT_DESC), \
+        "typo 必须等于 hhea／LAYOUT"
     assert (result["OS/2"].usWinAscent, result["OS/2"].usWinDescent) == (BOX_ASC, -BOX_DESC)
-    assert (result["head"].yMax, result["head"].yMin) == (BOX_ASC, BOX_DESC)
+    assert (result["head"].yMax, result["head"].yMin) == (LAYOUT_ASC, LAYOUT_DESC)
+    assert result["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
     assert_glyphs_preserved(data, normalized)
     assert carrier_metrics(make_carrier(visible=True)) is None
     assert carrier_metrics(make_carrier())["hhea"] == [930, -250, 0]
@@ -1835,11 +1844,11 @@ def build_end_to_end():
         assert before["outlines"] == after["outlines"] and before["cmap"] == after["cmap"], "轮廓或 cmap 被改了"
         assert before["axes"] == after["axes"] and after["family"] == RENAME
         _pkg = TTFont(io.BytesIO(packaged))
-        assert (_pkg["hhea"].ascent, _pkg["hhea"].descent) == (BOX_ASC, BOX_DESC), \
-            f"hhea 应为 ({BOX_ASC}, {BOX_DESC})，实际 {(_pkg['hhea'].ascent, _pkg['hhea'].descent)}"
-        assert (_pkg["OS/2"].sTypoAscender, _pkg["OS/2"].sTypoDescender) == (BOX_ASC, BOX_DESC), \
-            "typo 必须等于 hhea／BOX"
-        assert _pkg["OS/2"].usWinAscent >= _pkg["hhea"].ascent, "usWin 裁剪包络缺失"
+        assert (_pkg["hhea"].ascent, _pkg["hhea"].descent) == (LAYOUT_ASC, LAYOUT_DESC), \
+            f"hhea 应为 ({LAYOUT_ASC}, {LAYOUT_DESC})，实际 {(_pkg['hhea'].ascent, _pkg['hhea'].descent)}"
+        assert (_pkg["OS/2"].sTypoAscender, _pkg["OS/2"].sTypoDescender) == (LAYOUT_ASC, LAYOUT_DESC), \
+            "typo 必须等于 hhea／LAYOUT"
+        assert _pkg["OS/2"].usWinAscent >= BOX_ASC, "usWin 裁剪包络缺失"
         # Skia 那份只出「插入行」：每条都是带字重与样式的静态字件行，且只列真正打进包里的文件。
         rows = [line.strip() for line in legacy.splitlines() if line.strip()]
         assert rows, "fonts-insert.xml 为空：Skia（Flutter / WebView）那条路上没有字件可读"
@@ -4103,10 +4112,10 @@ def passthrough_font():
                 _mb = {n: _b["hmtx"][n] for n in _b.getGlyphOrder()}
                 assert _ma == _mb, "直通件的 hmtx 被改了：行框归一不许动字宽"
                 # hhea／typo 对齐空壳，usWin 拿裁剪包络。
-                assert (_b["hhea"].ascent, _b["hhea"].descent) == (BOX_ASC, BOX_DESC), \
-                    f"直通件 hhea 应为 ({BOX_ASC}, {BOX_DESC})：{_b['hhea'].ascent}"
-                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender) == (BOX_ASC, BOX_DESC), \
-                    "直通件 typo 必须等于 hhea／BOX"
+                assert (_b["hhea"].ascent, _b["hhea"].descent) == (LAYOUT_ASC, LAYOUT_DESC), \
+                    f"直通件 hhea 应为 ({LAYOUT_ASC}, {LAYOUT_DESC})：{_b['hhea'].ascent}"
+                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender) == (LAYOUT_ASC, LAYOUT_DESC), \
+                    "直通件 typo 必须等于 hhea／LAYOUT"
                 assert _b["OS/2"].usWinAscent >= _b["hhea"].ascent and \
                     _b["OS/2"].usWinDescent >= -_b["hhea"].descent, "usWin 裁剪包络不得小于行框"
             # normalize 真跑过的证据：把手工压小 usWin 的副本喂进去，必须被抬回行框以上。
