@@ -43,10 +43,6 @@ def u32(b, o):
     return struct.unpack_from(">I", b, o)[0]
 
 
-def i32(b, o):
-    return struct.unpack_from(">i", b, o)[0]
-
-
 def tables(data: bytes) -> dict:
     n = u16(data, 4)
     out = {}
