@@ -335,10 +335,10 @@ done
 #   规则：本模块目录整枝跳过（只报目录本体）；上级目录已列过的跳过。
 sort -u "$SCAN_TMP" | while IFS= read -r f; do
     case "$f" in
-        */modules/selffont-bench)
+        */modules/selffont|*/modules/selffont-bench|*/modules/selffont-mother|*/modules/MFGA)
             printf '  [用] %s  ← 正在装的模块本体（下面不再列它里面的文件）\n' "$f"
             continue ;;
-        */modules/selffont-bench/*)
+        */modules/selffont/*|*/modules/selffont-bench/*|*/modules/selffont-mother/*|*/modules/MFGA/*)
             continue ;;                       # 本模块自己的文件，不是垃圾
     esac
     # ★ 2026-11-09 自查发现的真 bug：`for seen in $SHOWN` 不加引号，

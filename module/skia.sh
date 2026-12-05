@@ -211,7 +211,7 @@ apply() {
             cp -f "$TARGET" "$_p" || continue
             _wb=$((_wb + 1))
         done
-        ui_print "插入=$_n 族=sans-serif+Roboto 字件=$_marker 族内可读=$_ok/$_tot 写回=$_wb"
+        ui_print "Selffont: 已写入 Flutter 字体配置（$_ok/$_tot）"
         return 0
     fi
     rm -f "$TARGET"

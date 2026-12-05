@@ -25,6 +25,7 @@ EXPECT = {
 }
 
 SEARCH = [
+    "/data/adb/modules/selffont/system/fonts",
     "/data/adb/modules/selffont-bench/system/fonts",
     "/data/adb/modules/*/system/fonts",
     "/system/fonts",

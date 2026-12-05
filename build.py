@@ -828,6 +828,8 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         date, day, build_num = query_ci_version()  # 取数失败直接抛：不编数、不出非发行包；day 恒为数字串
     prop = stamp_version((ROOT / "module/module.prop").read_text(encoding="utf-8"),
                          build_num, day=day, date=date)
+    if module_id:
+        prop = re.sub(r"^id=.*$", lambda _m: f"id={module_id}", prop, flags=re.M)
     output = Path(output) if output else default_output(prop)
     if base is None:
         #   不传 --base 时**不再 fetch 它**。CI 的出包步骤不传 --base，一旦字体缓存里
@@ -890,25 +892,12 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             cjk_font = normalize_metrics(cjk_font)
             assert_glyphs_preserved(_raw_mother, cjk_font)
             cjk_font, _mp = prune_blank_mappings(cjk_font)
-            warnings.append(f"母版直通：行框 {BOX_ASC}/{BOX_DESC}，剪除空壳映射 {_mp} 个（轮廓零改动）")
-            # 刷进手机后管理器里只有 module.prop 这几行能认人：直通包的 name/description
-            # 必须自己说明白，否则会跟发行件长得一模一样（版本号还更高）。
-            digest = hashlib.sha256(cjk_font).hexdigest()[:7]
-            # 基准件必须与发行件**不同 id**：同一个 id 就只能靠抬 versionCode 去压发行件，
-            # 抬上去之后发行件的总序号（现在是三位数）在管理器眼里永远是「降级」，
-            if module_id:
-                prop = re.sub(r"^id=.*$", lambda _m: f"id={module_id}", prop, flags=re.M)
-            prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont 母版直通（水平/竖向定位修正）", prop, flags=re.M)
+            warnings.append(f"汉字母版进包：行框 {BOX_ASC}/{BOX_DESC}，剪除空壳映射 {_mp} 个")
+            prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont", prop, flags=re.M)
             prop = re.sub(
                 r"^description=.*$",
-                lambda _m: ("description=母版直通包：汉字取自 %s（源 sha256 %s…），"
-                            "轮廓一个点没改，只把偏出字格中线（横向）与设计中线（竖向）的字整体平移归位；"
-                            "拉丁与符号仍走主字体；只做基准对照，不是发行件；"
-                            f"模块 id 为 {module_id or '（同发行件）'}，与发行件分开，刷它不挡正规包更新。"
-                            % (passthrough_name, digest)),
+                lambda _m: "description=系统字体。汉字来自圆体母版，轮廓未改。没有真字重，粗体由系统合成。",
                 prop, flags=re.M)
-            warnings.append(f"母版直通：{passthrough_name} 进包（轮廓不改、只整体平移归位），"
-                            "只用于基准测量，不是发行件。")
         else:
             # 自研汉字管线已于 2026-11-22 下线：不直通就只有主字体进包。
             glyph_count = 0
@@ -1086,7 +1075,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
           f"配置共引用 {len(device_supplied) + len(packaged_names)} 个名字，"
           f"其中 {len(device_supplied)} 个由设备自带（明细见包内 coverage.txt）")
     if cjk_font:
-        print(f"  母版直通 {glyph_count} 字 / {len(cjk_font) / 1e6:.1f} MB（基准件，不进发行件）")
+        print(f"  汉字母版 {glyph_count} 字 / {len(cjk_font) / 1e6:.1f} MB")
     print("  网页自带字体：放行（--keep-web-fonts）" if keep_web_fonts else "  网页自带字体：压成主字体")
     for message in warnings:
         warn(message)
@@ -2394,7 +2383,9 @@ def install_scripts():
     #   真机上两份同源模块同时挂 fonts_base.xml 会互相覆盖 —— 卡第一屏的典型成因。
     _csrc = (ROOT / "module/customize.sh").read_text(encoding="utf-8")
     for _id in ("MFGA", "selffont-mother", "selffont-bench"):
-        assert _id in _csrc, f"安装脚本没停用同源旧模块 {_id}：两份同时挂会冲突"
+        assert _id in _csrc, f"安装脚本没停用旧模块 {_id}"
+    assert "SELF_ID" in _csrc and '"$_id" = "$SELF_ID"' in _csrc, \
+        "更新自己时不许给自己打停用（modules 与 modules_update 不是同一路径）"
     assert "OLD_MOD=/data/adb/modules/MFGA" not in _csrc, \
         "安装脚本还写死单一旧模块路径，必须遍历清单"
     with sandbox() as tmp:
@@ -2474,8 +2465,23 @@ def install_scripts():
         # minikin 的 calcCoverageScore，而 AOSP 生产路径读的是 font_fallback.xml
         assert (modpath / "system/etc/fonts.xml").exists(), \
             "默认就该插 Skia 配置：不然 Flutter 那条路等于没换字"
-        assert "族=sans-serif+Roboto" in result.stdout, \
-            "安装时应报告双族插入：" + result.stdout
+        assert "已写入 Flutter 字体配置" in result.stdout, \
+            "安装时应报告写入 Flutter 配置：" + result.stdout
+        live = tmp / "live_modules"
+        (live / "selffont").mkdir(parents=True)
+        (live / "selffont-bench").mkdir(parents=True)
+        (live / "selffont-mother").mkdir(parents=True)
+        (live / "MFGA").mkdir(parents=True)
+        result_sib = sh([str(harness)], dict(env, SELFFONT_MODULES=str(live)))
+        assert result_sib.returncode == 0, result_sib.stderr
+        assert not (live / "selffont" / "disable").exists(), \
+            "同 id 更新给自己打了停用：" + result_sib.stdout
+        assert "已停用旧模块 selffont\n" not in result_sib.stdout \
+            and "已停用旧模块 selffont，" not in result_sib.stdout, \
+            "更新自己还在日志里说停用自己：" + result_sib.stdout
+        for old in ("selffont-bench", "selffont-mother", "MFGA"):
+            assert (live / old / "disable").exists(), \
+                f"旧 id {old} 没停：" + result_sib.stdout
         env_on = dict(env, SELFFONT_SKIA_STATE=str(tmp / "skia.state"))
         # `/data/adb/selffont-skia.state` 还在，mode=off 被照读 ⇒ 新默认值对老用户永远无效。
         # 判据：状态文件里记的版本和 module.prop 的 version 不一致 ⇒ 当作没表过态，回默认 on。
@@ -2506,7 +2512,8 @@ def install_scripts():
         assert (modpath / "system/etc/fonts.xml").exists(), "有别人抢挂载时也要产出自己那份"
         assert "Any-Name.ttf" in rival_fonts.read_text(encoding="utf-8"), \
             "必须写回抢 /system/etc/fonts.xml 的那个模块，否则 overlay 一叠我们等于没插：" + result_rival.stdout
-        assert "写回=1" in result_rival.stdout, "写回应报数：" + result_rival.stdout
+        assert "已写入 Flutter 字体配置" in result_rival.stdout, \
+            "抢挂载时也要写出 Flutter 配置：" + result_rival.stdout
         off_rival = sh([str(modpath / "skia.sh"), "off"], env_rival)
         assert off_rival.returncode == 0, off_rival.stderr
         assert "Any-Name.ttf" not in rival_fonts.read_text(encoding="utf-8"), \
@@ -3589,6 +3596,8 @@ def device_tools():
         (noise / "data/adb/modules/selffont-bench/licenses").mkdir(parents=True)
         (noise / "data/adb/modules/selffont-bench/licenses/MFGA-base-LICENSES.md").write_text("x")
         (noise / "data/adb/modules/selffont-bench/licenses/MarukoGothic-OFL.txt").write_text("x")
+        (noise / "data/adb/modules/selffont/licenses").mkdir(parents=True)
+        (noise / "data/adb/modules/selffont/licenses/MarukoGothic-OFL.txt").write_text("x")
         (noise / "sd/Download/selffont").mkdir(parents=True)
         (noise / "sd/Download/selffont/pkg.zip").write_text("x")
         noise_sh = tmp / "clean-noise.sh"
@@ -4210,18 +4219,26 @@ def passthrough_font():
                 assert sum(n.endswith(".ttf") for n in fonts_in_zip) == 2, \
                     f"只该有空壳与主字体两份：{fonts_in_zip}"
 
-        # 基准件必须与发行件**不同 id**。同一个 id 只有一条路能让基准件盖住发行件：把
-        # 在管理器眼里永远是降级，刷过基准件的机器再也换不回正规包。id 分开就没有这个问题。
-        bench = tmp / "out" / "bench.zip"
-        build(base=str(base), font=str(regular), output=bench, build_num="7", day="1", fixture=True,
-              date="26.11.1", supplemental_font_sources=(),
-              passthrough_mother=str(mother), module_id="selffont-bench")
-        with zipfile.ZipFile(bench) as archive:
-            bench_prop = archive.read("module.prop").decode()
-        fields = dict(line.split("=", 1) for line in bench_prop.splitlines() if "=" in line)
-        assert fields["id"] == "selffont-bench", f"基准件没换独立 id：{fields['id']}"
-        assert fields["versionCode"] == "7", f"基准件不该抬 versionCode：{fields['versionCode']}"
-        assert "selffont-bench" in fields["description"], "包说明没写清它的 id 与发行件不同"
+        # 母版包与自研包是同一个产品：id 必须是 selffont。再给直通包另起 selffont-bench
+        # 会让升级变成「新模块 + 停旧模块」，管理器里两套抢配置。
+        mother_zip = tmp / "out" / "mother.zip"
+        build(base=str(base), font=str(regular), output=mother_zip, build_num="7", day="1",
+              fixture=True, date="26.11.1", supplemental_font_sources=(),
+              passthrough_mother=str(mother))
+        with zipfile.ZipFile(mother_zip) as archive:
+            mother_prop = archive.read("module.prop").decode()
+        fields = dict(line.split("=", 1) for line in mother_prop.splitlines() if "=" in line)
+        assert fields["id"] == "selffont", f"母版包 id 必须是 selffont，不能另起旧名：{fields['id']}"
+        assert fields["name"] == "Selffont", f"管理器显示名必须是 Selffont：{fields['name']}"
+        assert fields["versionCode"] == "7", f"不该抬 versionCode：{fields['versionCode']}"
+        assert "selffont-bench" not in mother_prop and "母版直通" not in mother_prop, mother_prop
+        override = tmp / "out" / "override.zip"
+        build(base=str(base), font=str(regular), output=override, build_num="7", day="1",
+              fixture=True, date="26.11.1", supplemental_font_sources=(),
+              passthrough_mother=str(mother), module_id="tmp-override")
+        with zipfile.ZipFile(override) as archive:
+            over_prop = archive.read("module.prop").decode()
+        assert "id=tmp-override" in over_prop, over_prop
 
 
 @check
@@ -4333,7 +4350,7 @@ def main() -> None:
     parser.add_argument("--passthrough-mother", metavar="TTF",
                         help="母版直通：把这份 TTF 原样放进包（不改任何轮廓），只用于量基准")
     parser.add_argument("--module-id", metavar="ID",
-                        help="改写模块 id（基准件用独立的 id，避免与发行件同一 id 互相压制 versionCode）")
+                        help="改写模块 id（默认跟 module.prop，现行是 selffont；不要再写成 selffont-bench）")
     parser.add_argument("--base", help="基础包 ZIP：本地路径或 URL（默认下载并缓存）")
     parser.add_argument("--font", metavar="PATH|URL", help="主字体：本地文件或 URL（默认用内置来源）")
     parser.add_argument("--output", type=Path,

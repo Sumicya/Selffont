@@ -135,7 +135,7 @@ jobs:
           if ! python build.py --passthrough-mother "work/stray/${MOTHER_NAME}" \
             --date "$(echo "$VERSION" | cut -d. -f1-3)" \
             --day "$(echo "$VERSION" | cut -d. -f4)" \
-            --build "$(echo "$VERSION" | cut -d. -f5)" --module-id selffont-bench \
+            --build "$(echo "$VERSION" | cut -d. -f5)" --module-id selffont \
             --output "build/${name}.zip" 2>build/err.log; then
             tail -n 5 build/err.log | sed 's|^|::error file=.github/workflows/build.yml::|'
             python - <<'PY' || true

@@ -34,7 +34,7 @@ MODDIR=${MODDIR:-}
 # $MODULES 只给沙箱夹具换根用；真机上是 /data/adb/modules。
 MODULES=${SELFFONT_MODULES:-/data/adb/modules}
 if [ -z "$MODDIR" ] || [ ! -d "$MODDIR" ]; then
-    for d in "$MODULES"/selffont-*; do
+    for d in "$MODULES"/selffont "$MODULES"/selffont-*; do
         [ -d "$d" ] || continue
         MODDIR=$d; break
     done
