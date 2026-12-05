@@ -3,7 +3,7 @@
 
 为什么要有这一步：`tools/slim_mother.py` 压完侧距后只能改**母版已有**的 kern 条目，
 新产生的近对（`QA`、`qj`、`Qz`…）母版本无记录，于是压得越紧撞得越多。这个脚本
-对 52 个字母的两两组合（2,704 对）逐个量真实最小墨距，重建 PairPos。
+对拉丁 52 个字母加西里尔 А–я／Ёё（复合字先展开）逐对量真实最小墨距，重建 PairPos。
 
 量法（与 `tools/slim_mother.py` 的 kern 重写同一把尺）：把两字的轮廓按
 `advance + kern` 摆好，逐段求最小点段距离。不是 bbox 相减——`AV`/`AT` 这种斜边
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 from fontTools.ttLib import TTFont
-from fontTools.pens.recordingPen import RecordingPen
+from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.ttLib.tables import otTables as ot
 
 LETTERS = (
@@ -33,8 +33,12 @@ STEPS = 10          # 二次曲线展开成折线的段数
 
 
 def flatten(glyphset, gname: str) -> np.ndarray:
-    """轮廓展平成线段数组 (N, 4)，行 = (x0, y0, x1, y1)。"""
-    rp = RecordingPen()
+    """轮廓展平成线段数组 (N, 4)，行 = (x0, y0, x1, y1)。
+
+    西里尔 А/В/Е/Р… 是复合字（指向拉丁 A/B/E/P），RecordingPen 只记下
+    addComponent、线段为零，随后 band_of[ga] 直接 KeyError。必须先展开。
+    """
+    rp = DecomposingRecordingPen(glyphset)
     glyphset[gname].draw(rp)
     segs = []
     start = last = None
@@ -339,7 +343,7 @@ def main() -> int:
     for a in letters:
         for b in letters:
             ga, gb = cmap[ord(a)], cmap[ord(b)]
-            if ga not in flat or gb not in flat:
+            if ga not in band_of or gb not in band_of:
                 continue
             cur = old.get((ga, gb), 0)
             r = band_gap(band_of[ga], band_of[gb], hmtx[ga][0] + cur)
