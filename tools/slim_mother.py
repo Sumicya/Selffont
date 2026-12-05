@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import unicodedata
 from pathlib import Path
 
 from fontTools.ttLib import TTFont
@@ -41,6 +42,44 @@ def is_gap_cp(cp: int) -> bool:
     if 0x20 <= cp < LATIN_MAX:
         return True
     return any(a <= cp <= b for a, b in CYR_RANGES)
+
+
+def space_advance_target(cp: int, old_aw: int, upm: int, scale: float) -> int:
+    """空白码目标字宽。表必须收完：未列出的 Zs 不许默默保持。"""
+    if cp in (0x20, 0xA0):
+        if scale > 0:
+            return min(old_aw, max(0, int(round(old_aw * scale))))
+        return old_aw
+    if cp == 0x2002:
+        return upm // 2
+    if cp in (0x2003, 0x3000):
+        return upm
+    raise ValueError(f"未定性的空白码 U+{cp:04X} aw={old_aw}")
+
+
+def retarget_spaces(font: TTFont, scale: float) -> list[str]:
+    """cmap 里每一个 Zs 都定性并写 hmtx。共用字形目标冲突则失败。"""
+    upm = font["head"].unitsPerEm
+    cmap, hmtx = font.getBestCmap(), font["hmtx"]
+    want: dict[str, int] = {}
+    source: dict[str, int] = {}
+    log: list[str] = []
+    for cp, gname in cmap.items():
+        if unicodedata.category(chr(cp)) != "Zs":
+            continue
+        old_aw, _lsb = hmtx[gname]
+        tgt = space_advance_target(cp, old_aw, upm, scale)
+        if gname in want and want[gname] != tgt:
+            raise ValueError(
+                f"{gname} 被 U+{source[gname]:04X} 与 U+{cp:04X} 拉成 {want[gname]}/{tgt}")
+        want[gname] = tgt
+        source[gname] = cp
+    for gname, tgt in want.items():
+        old_aw, lsb = hmtx[gname]
+        if tgt != old_aw:
+            hmtx[gname] = (tgt, lsb)
+            log.append(f"{gname} U+{source[gname]:04X} {old_aw}→{tgt}")
+    return log
 
 
 def is_kern_letter(cp: int) -> bool:
@@ -225,22 +264,10 @@ def main() -> int:
             # lsb 必须等于「新原点下的 xMin」，不是 target
             hmtx[gname] = (new_aw, int(round(xmin + offset)))
 
-    # 空格没有墨，进不了上面的 xmin/xmax。字母侧距 ×0.60、词隙还是 280，
-    # 空格相对字母像被撑宽。只收空白码（U+0020 / U+00A0），
-    # 缺轮廓的西里尔占位（ї/Ө 这种 1000 空壳）不是空格，不在这里动。
-    if args.scale > 0:
-        space_glyphs = {cmap[cp] for cp in (0x20, 0xA0) if cp in cmap}
-        for gname in space_glyphs:
-            if glyf[gname].numberOfContours != 0:
-                continue
-            old_aw, old_lsb = hmtx[gname]
-            if old_aw <= 0:
-                continue
-            new_aw = min(old_aw, max(0, int(round(old_aw * args.scale))))
-            if new_aw != old_aw:
-                hmtx[gname] = (new_aw, old_lsb)
-                n_regap += 1
-                print(f"空格 {gname} advance {old_aw} → {new_aw}（×{args.scale}）")
+    space_log = retarget_spaces(font, args.scale)
+    n_regap += len(space_log)
+    for row in space_log:
+        print(f"空白 {row}")
 
     print(f"点数 {pts_before} → {pts_after}（删 {pts_before - pts_after}，"
           f"{(pts_before - pts_after) / max(pts_before,1) * 100:.2f}%），涉及 {n_dedup} 个字形")

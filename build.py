@@ -1529,6 +1529,42 @@ def blank_prune():
     assert set(TTFont(io.BytesIO(pruned)).getGlyphOrder()) == set(order), "只剪映射，不删字形"
 
 
+@check
+def whitespace_table():
+    """空白码一张表：词隙随 scale、对半空格半身、全角/表意满身；空壳字母剪映射。"""
+    from slim_mother import retarget_spaces, space_advance_target
+    assert space_advance_target(0x20, 280, 1000, 0.6) == 168
+    assert space_advance_target(0x2002, 1000, 1000, 0.6) == 500
+    assert space_advance_target(0x2003, 1000, 1000, 0.6) == 1000
+    assert space_advance_target(0x3000, 1000, 1000, 0.6) == 1000
+    b = FontBuilder(1000, isTTF=True)
+    order = [".notdef", "space", "en", "em", "yi"]
+    b.setupGlyphOrder(order)
+    b.setupCharacterMap({0x20: "space", 0xA0: "space", 0x2002: "en",
+                         0x2003: "em", 0x3000: "em", 0x0457: "yi"})
+    empty = TTGlyphPen(None).glyph()
+    b.setupGlyf({n: empty for n in order})
+    b.setupHorizontalMetrics({"space": (280, 0), "en": (1000, 0),
+                              "em": (1000, 0), "yi": (1000, 0), ".notdef": (500, 0)})
+    b.setupHorizontalHeader(ascent=880, descent=-216)
+    b.setupNameTable({"familyName": "T", "styleName": "Regular"})
+    b.setupOS2(usWeightClass=400)
+    b.setupPost()
+    buf = io.BytesIO()
+    b.save(buf)
+    font = TTFont(io.BytesIO(buf.getvalue()))
+    log = retarget_spaces(font, 0.6)
+    assert font["hmtx"]["space"][0] == 168, log
+    assert font["hmtx"]["en"][0] == 500, log
+    assert font["hmtx"]["em"][0] == 1000, log
+    out = io.BytesIO()
+    font.save(out)
+    pruned, count = prune_blank_mappings(out.getvalue())
+    cmap = TTFont(io.BytesIO(pruned)).getBestCmap()
+    assert 0x20 in cmap and 0xA0 in cmap and 0x2002 in cmap and 0x3000 in cmap
+    assert 0x0457 not in cmap and count >= 1, cmap
+
+
 # ---------------------------------------------------------------- 投放配置里的 emoji 字件引用
 #   设备就必须真的找得到那份文件；否则 Skia 加载失败、整族跳过 ⇒ 屏幕上整片豆腐。
 DEVICE_EMOJI_FONTS = frozenset({
