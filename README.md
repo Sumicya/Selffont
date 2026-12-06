@@ -1,46 +1,47 @@
 # Selffont
 
-Android 个人字体模块：**Selfrounds CJK**（自研，SIL OFL 1.1 衍生物；可变字体 `wght` 300–500）接管系统的主字体家族。
+Android 系统字体模块。汉字来自 [Maruko Gothic](https://github.com/max32002/maruko-gothic) 圆体母版（提交 `97e9dd4`），**轮廓不平移**。拉丁／西里尔收侧距 0.60、字偶距墨距下限 34。排版行高 880/−120，裁剪沿 974/216。模块 id 只许 `selffont`。自研 Selfrounds 未合格，不出。
 
 ## 要求
 
 - 设备需带 `font_fallback*.xml`（Android 15+）；没有该文件的机器安装直接中止，参见「项目限制」。
-- 已安装 KernelSU，且挂载了类元模块（metamodule）——缺了它模块装得上但不生效。
-- 本地构建需要 Python 3 与 `requirements.txt` 里的依赖（主要是 `fontTools`）；CI 只做校验，不代替本地构建产出发布物。
+- 已安装 KernelSU / Magisk，且 KernelSU 挂载了类元模块（metamodule）——缺了它模块装得上但不生效。
+- 本地构建需要 Python 3 与 `requirements.txt` 里的依赖（主要是 `fontTools`）。**包由 CI 出**：工作流 `build` 出 Magisk zip（产物 `build-<五段版本>`），工作流 `hotswap` 出 LSPosed APK（产物 `hotswap-<五段版本>`）。
 
 ## 功能
 
-**本来各有自己字体的命名族（等宽 / 手写 / 小型大写等）保持原样**，缺 CJK 时才落到主字体。原生 `fonts.xml` 挂载，模块即全部交付，无伴侣应用。模块 zip 由本地构建产出，CI 只做校验。
+**本来各有自己字体的命名族（等宽 / 手写 / 小型大写等）保持原样**，缺 CJK 时才落到主字体。模块 zip 由 CI `build` 产出。
 
-照搬 [Maruko Gothic](https://github.com/max32002/maruko-gothic)（固定提交 `97e9dd4`，`CJK SC` 目录）：字形、cmap 逐字节不动（构建期逐字形守卫），安装副本只动三处——
+照搬 [Maruko Gothic](https://github.com/max32002/maruko-gothic)（固定提交 `97e9dd4`，`CJK SC` 目录）：汉字轮廓、cmap 不搬家。安装副本动这些——
 
-1. 竖直行度量归一到基础包的 Roboto 空壳（真机验证：修角标数字偏低/切下沿）；
-2. 剪除映射到空白字形的码位（上游声称覆盖但字形空白，会吞掉回退链）；
-3. 内部家族名统一改成 **Selffont SC**（母版的 OFL 没有保留名，改名不是许可要求，是为了配置与火狐名单写一个名字）。
+1. 排版行高写成 880/−120（启动器格子按这个走）；裁剪沿仍 974/216，字母下伸不裁。不是 Roboto 空壳那套 930，也不把行框收到裁剪沿；
+2. 拉丁／西里尔侧距收到 0.60 倍，已有 kern 对墨距推回 ≥34；汉字宽度仍 1000；
+3. 剪除映射到空白字形的码位（上游声称覆盖但字形空白，会吞掉回退链）；
+4. 内部家族名统一改成 **Selffont Rounded SC VF**（配置与火狐名单写一个名字）。汉字定位脚本留在仓库给自研，出包不调用。
 
-字重是**两档静态**（Regular 400 / Medium 500，取自母版同目录的两个文件），配置里逐档列出；请求 700 落 500，请求 300 落 400。母版另有 Light（33.8 MB），需要三档时在 `MARUKO_SC["files"]` 里加一项即可。
+字重是母版 Regular 一档，粗体由系统合成。没有真字重。
 
-模块只带**一份字体配置**：`font_fallback.xml`（Android 15+ 的新配置）。可变主字体走的是一条 `supportedAxes` 字件（运行时实例化），本模块的两档静态按 weight 逐条列出——两条路 `configure_fonts()` 都支持，由主字体来源决定。
+模块只带**一份字体配置**：`font_fallback.xml`（Android 15+ 的新配置）。
 
 缺字回退分两个区，两边都要放主字体（AOSP `font_fallback.xml` 头注：家族分默认家族、命名家族、**locale fallback family** 三类，缺字时按「完整 BCP-47 标签（含 script）→ 仅语言 → 顺序」匹配）：
 
 - **默认区**（不带 `lang` 的匿名家族，按文件顺序）：主字体作为一条匿名家族紧随默认家族，排在最前。
 - **语言区**（带 `lang` / `variant` 的 locale fallback family，按语言标签优先匹配）：中日韩语言区（`zh` / `zh-Hans` / `zh-Hant,zh-Bopo` / `ja` / `ko`…）一律把主字体前置，区内原有字件（`NotoSansCJK` 等）原样留在后面——**覆盖只加不减**。只往默认区插一条是不够的：中文场景缺字会先在语言区里命中厂商字体，主字体根本轮不到。
 - 非 CJK 语言区（`und-Arab` 之类）与 emoji 区（`und-Zsye`）逐字不动：那些字形主字体没有，插进去只会挡路。
-- **不要的厂商字体连引用一起清掉**：`MiSans`（模板里 `lang="zh"` 那条 `MiSansL3.otf`，以及火狐名单里的 `MiSans VF` / `MiSans TC` 等）在生成的配置与火狐名单里都不留——中文缺字不落到它上面，继续往默认区的补充字库（天珩 / Unicode 新平面等）走。清掉后空掉的家族节点一并删除，标注它的注释也删。安装时把它投放到设备实际会读的每一份配置上（内容都是这同一份新语法）：AOSP 的 `font_fallback*.xml`，以及 ColorOS 的 `/system_ext/etc/fonts_base.xml` 与 `fonts_ule.xml`——**读哪份按厂商而定**，只换 AOSP 那份时 ColorOS 会继续用厂商配置，字体看起来「没生效」；**库存 `fonts.xml` 那条路默认关着（`Selffont:skia=off`）**：Skia 把配置路径写死成 `/system/etc/fonts.xml`（`SkFontMgr_android_parser.cpp` 第 32 行、解析在第 780 行），Flutter（FlClash 这类）、WebView、部分厂商小组件走它。但 Skia 的逐字回退**只判「有没有码位」**（`SkFontMgr_android.cpp` `find_family_style_character`：`face->unicharToGlyph(character) != 0` 就返回，不看字形有没有轮廓），把主字体插到默认链最前面之后，Flutter 里凡主字体 cmap 里有的字都由它画、缺字不再落设备自己的 Noto/OPPO，真机表现就是**界面大片没字**、或大字号切成方块（`usWin` 高于行框时 Skia 按行框裁字形框）。所以默认不插：Flutter 用设备自己的链，一定有字。要试插（模块 id 随包不同：发行件 `selffont-mother`、基准件 `selffont-bench`，别照抄路径）：`su -c 'M=$(ls -d /data/adb/modules/*selffont*/ | head -1); sh "${M}skia.sh" on'`，撤回把 `on` 换成 `off`，然后重启。插的时候只插不换——在设备自己那份上做最小插入（新建匿名默认族、`sans-serif` 与中日韩语言族最前面加我们的字件），**OEM 字件（OPPO Sans 等）一行都不许删**，整份替换会让天气小组件掉回 OPPO Sans；插入行按字重逐档写。包内另附 `coverage.txt`：打包了哪些字件、哪些名字只是引用而由设备自带——覆盖缺口照这份单子查，不靠猜。设备一份可替换的框架配置都没有（Android 15 以下）时安装直接中止，不留下半套配置。
+- **不要的厂商字体连引用一起清掉**：`MiSans`（模板里 `lang="zh"` 那条 `MiSansL3.otf`，以及火狐名单里的 `MiSans VF` / `MiSans TC` 等）在生成的配置与火狐名单里都不留——中文缺字不落到它上面，继续往默认区的补充字库（天珩 / Unicode 新平面等）走。清掉后空掉的家族节点一并删除，标注它的注释也删。安装时把它投放到设备实际会读的每一份配置上（内容都是这同一份新语法）：AOSP 的 `font_fallback*.xml`，以及 ColorOS 的 `/system_ext/etc/fonts_base.xml` 与 `fonts_ule.xml`——**读哪份按厂商而定**，只换 AOSP 那份时 ColorOS 会继续用厂商配置，字体看起来「没生效」；**库存 `fonts.xml` 那条路默认关着（`Selffont:skia=off`）**：Skia 把配置路径写死成 `/system/etc/fonts.xml`（`SkFontMgr_android_parser.cpp` 第 32 行、解析在第 780 行），Flutter（FlClash 这类）、WebView、部分厂商小组件走它。但 Skia 的逐字回退**只判「有没有码位」**（`SkFontMgr_android.cpp` `find_family_style_character`：`face->unicharToGlyph(character) != 0` 就返回，不看字形有没有轮廓），把主字体插到默认链最前面之后，Flutter 里凡主字体 cmap 里有的字都由它画、缺字不再落设备自己的 Noto/OPPO，真机表现就是**界面大片没字**、或大字号切成方块（`usWin` 高于行框时 Skia 按行框裁字形框）。所以默认不插：Flutter 用设备自己的链，一定有字。要试插（模块 id 只许 `selffont`）：`su -c 'sh /data/adb/modules/selffont/skia.sh on'`，撤回把 `on` 换成 `off`，然后重启。插的时候只插不换——在设备自己那份上做最小插入（新建匿名默认族、`sans-serif` 与中日韩语言族最前面加我们的字件），**OEM 字件（OPPO Sans 等）一行都不许删**，整份替换会让天气小组件掉回 OPPO Sans；插入行按字重逐档写。包内另附 `coverage.txt`：打包了哪些字件、哪些名字只是引用而由设备自带——覆盖缺口照这份单子查，不靠猜。设备一份可替换的框架配置都没有（Android 15 以下）时安装直接中止，不留下半套配置。
 
 ## 安装与使用
 
 ### 安装 / 卸载
 
-KSU 装 zip，重启（模块 ID：发行件 `selffont-mother`、基准件 `selffont-bench`，**先 `ls /data/adb/modules` 看实际那个**；安装脚本替换设备实际会读的框架配置（AOSP 的 `font_fallback*.xml`、ColorOS 的 `fonts_base.xml` / `fonts_ule.xml`），库存 `/system/etc/fonts.xml` 默认不动——Flutter（FlClash 这类）走它，插了会没字，要开用 `skia.sh on`；`fonts_customization.xml` 不碰；框架配置一份都没有的设备中止安装）。卸载 = KSU 删模块 + 重启。**没有公开下载地址**：流水线只出 Actions artifact（要登录 GitHub、`build-*` 5 天过期），不建 Release、不打 tag——发版是手工动作，见「CI 与产物」。
+KSU / Magisk 装 CI 产物 `build-*`，重启（模块 id 只许 `selffont`。安装脚本替换设备实际会读的框架配置（AOSP 的 `font_fallback*.xml`、ColorOS 的 `fonts_base.xml` / `fonts_ule.xml`）；`fonts_customization.xml` 不碰；框架配置一份都没有的设备中止安装）。卸载 = 管理器删模块 + 重启。**没有公开下载地址**：流水线只出 Actions artifact（要登录 GitHub、`build-*` 5 天过期），不建 Release、不打 tag——发版是手工动作，见「CI 与产物」。
 
 管理器安装：KernelSU → 模块 → 从存储安装 → 选解压出的 zip → 重启。Magisk：模块 → 从本地安装 → 选同一个 zip → 重启（不重启也能先看效果时，用下面的热切换）。
 
 命令行安装（Termux / adb，需 root）：先把 zip 搬到 `/data/local/tmp` 再装——`ksud` 直接读 Termux 家目录或 `/sdcard` 路径常因挂载命名空间 / SELinux 报 `No such file or directory`：
 
 ```sh
-ZIP=$(ls -t "$PWD"/selffont-*.zip | head -1)            # 定位刚解出的模块 zip
+ZIP=$(ls -t "$PWD"/build-*.zip "$PWD"/selffont-*.zip 2>/dev/null | head -1)  # CI 产物是 build-*
 ls -l "$ZIP" && unzip -l "$ZIP" | head -5               # 约 100 MB；根部有 module.prop 才对
 su -c "cp '$ZIP' /data/local/tmp/selffont-module.zip"   # 搬进 root 能读的 /data/local/tmp
 su -c 'ls -l /data/local/tmp/selffont-module.zip'       # 字节数应与上一步一致
@@ -49,7 +50,7 @@ su -c 'rm -f /data/local/tmp/selffont-module.zip'
 su -c reboot                                            # 或手动重启
 ```
 
-装完字体没变时，按序查三条：管理器里模块已启用且已重启；`su -c 'for f in /system/etc/font_fallback.xml /system_ext/etc/fonts_base.xml /system_ext/etc/fonts_ule.xml; do [ -f "$f" ] && echo "$f Selffont=$(grep -c Selffont "$f")"; done'`——设备读了哪份，就该有哪份被换（ColorOS 只查后两行；全是 0 或文件不存在说明选错了配置文件）；KernelSU 需要挂载类元模块（metamodule）才能把模块内容挂进系统——缺了它模块装得上但不生效（`mount | grep selffont-mother` 能看到才说明挂上了）。
+装完字体没变时，按序查三条：管理器里模块已启用且已重启；`su -c 'for f in /system/etc/font_fallback.xml /system_ext/etc/fonts_base.xml /system_ext/etc/fonts_ule.xml; do [ -f "$f" ] && echo "$f Selffont=$(grep -c Selffont "$f")"; done'`——设备读了哪份，就该有哪份被换（ColorOS 只查后两行；全是 0 或文件不存在说明选错了配置文件）；KernelSU 需要挂载类元模块（metamodule）才能把模块内容挂进系统——缺了它模块装得上但不生效（`mount | grep selffont` 能看到才说明挂上了）。
 
 若 `cp` 被 SELinux 拦：先在 Termux 里 `cp "$ZIP" ~/storage/downloads/`（`termux-setup-storage` 给的软链），再 `su -c 'cp /sdcard/Download/<文件名> /data/local/tmp/'` 后照上装。
 
@@ -72,8 +73,8 @@ su -c reboot                                            # 或手动重启
 `/proc/mounts` 里 `/dev/block/dm-76`（`/data`）挂在 `/system/fonts` 之上）：
 
 ```sh
-su -c 'sh /data/adb/modules/selffont-mother/hotswap.sh status'   # 本机不支持 + 残留层数（带 mnt_id 与来源）
-su -c 'sh /data/adb/modules/selffont-mother/hotswap.sh panic'    # 只摘能认定是本模块留下的层，删工作目录与账
+su -c 'sh /data/adb/modules/selffont/hotswap.sh status'   # 本机不支持 + 残留层数（带 mnt_id 与来源）
+su -c 'sh /data/adb/modules/selffont/hotswap.sh panic'    # 只摘能认定是本模块留下的层，删工作目录与账
 ```
 
 `panic` 认三种形状：挂在 `/system/fonts` 上且 fstype 不是 `overlay` 的那层（上一版整目录 bind
@@ -112,8 +113,8 @@ su -c 'sh /data/adb/modules/selffont-mother/hotswap.sh panic'    # 只摘能认�
 Gecko 不读系统的 `fonts.xml` 选家族：字体清单来自 Android 系统字体 API，选谁看它自己 `font.name-list.*` 里硬编码的**家族名**。所以字体装好了，Firefox 也不一定用——要单独接一次，走 GeckoView 官方的原生机制，不需要 LSPosed、不改 APK：
 
 ```sh
-su -c 'sh /data/adb/modules/selffont-mother/firefox.sh'          # 接入
-su -c 'sh /data/adb/modules/selffont-mother/firefox.sh remove'   # 退出
+su -c 'sh /data/adb/modules/selffont/firefox.sh'          # 接入
+su -c 'sh /data/adb/modules/selffont/firefox.sh remove'   # 退出
 ```
 
 `firefox.sh` 只做两件事：把 `geckoview-config.yaml` 放到 `/data/local/tmp/org.mozilla.firefox-geckoview-config.yaml`，再把 Firefox 设成 Android「调试应用」（`am set-debug-app --persistent`，重启后仍在）——GeckoView 只在这两种情况下读那份配置。配置里每条首选项都只**插入**不清空，后面原样保留 Gecko 自己的回退链（整条覆盖会掐断回退，那才是缺字的来源）。谁排在最前，看这个泛型在系统里本来是什么字体：`sans-serif` / `serif` / `emoji` 本来就是主字体（`serif` 是旧数字字件、`sans-serif` 是度量空壳），主字体在最前是把火狐改掉的恢复回来；`monospace` / `cursive` / `fantasy` 本来是 Droid Sans Mono / Dancing Script / Coming Soon（`fonts.xml` 的 `monospace` / `cursive` / `casual`），**本来是什么字体就保持什么字体**，主字体只紧随其后兜这些字体没有的 CJK。
@@ -128,7 +129,7 @@ su -c 'sh /data/adb/modules/selffont-mother/firefox.sh remove'   # 退出
 
 - 泛型关键字（`font-family: cursive/fantasy`，不带引号）：all.js 的 Android 段只有 `cursive.x-unicode/x-western` 默认、`fantasy` 一个都没有，zh/ja/ko 下解析成空字体组落平台默认——配置把 cursive/fantasy × 7 语言组补齐。
 - 带引号的家族名（`"cursive"`、`"sans-serif-smallcaps"`）：走名字解析，而 Gecko 的字体清单只收**写进系统配置的字件**。曾试过给这些别名各发一枚「别名字件」（家族名 = 别名、无字形），2026-10-05 真机实测（OnePlus / ColorOS 16）**解析不到**：20 个空格的宽度与默认链完全相同，别名字件的 0.5em 空格没有出现。又因为每条 `font.name-list.*` 都被我们前置了主字体，命中与不命中最终渲染一致——既不可见也无收益，**已删除**（`build.py` 不再产别名字件、也无 `--no-alias-fonts` 开关）。
-- 网页**自带的 webfont**（站内装饰字体、Google Fonts、图标字体）：不读系统清单，字体 pref 管不到，只有 `browser.display.use_document_fonts` 一个开关——**默认压成主字体**（全系统同一副面孔）。放行的两条路：打包时 `--keep-web-fonts`（当默认值烧进 zip），或运行时在 KernelSU 管理器里点模块的**「操作」按钮**切换（命令行等价 `su -c 'sh /data/adb/modules/selffont-mother/web-fonts.sh keep'`，状态存 `/data/local/tmp/selffont-web-fonts.state`）。放行后网页按自己的字体渲染、图标字体正常，代价是网页上的装饰字体不再是主字体；`web-fonts.sh status` 看当前状态。
+- 网页**自带的 webfont**（站内装饰字体、Google Fonts、图标字体）：不读系统清单，字体 pref 管不到，只有 `browser.display.use_document_fonts` 一个开关——**默认压成主字体**（全系统同一副面孔）。放行的两条路：打包时 `--keep-web-fonts`（当默认值烧进 zip），或运行时在 KernelSU 管理器里点模块的**「操作」按钮**切换（命令行等价 `su -c 'sh /data/adb/modules/selffont/web-fonts.sh keep'`，状态存 `/data/local/tmp/selffont-web-fonts.state`）。放行后网页按自己的字体渲染、图标字体正常，代价是网页上的装饰字体不再是主字体；`web-fonts.sh status` 看当前状态。
 - CSS `font-variant: small-caps` 由基础字体合成：基础字体是主字体，小型大写就是主字体。
 
 验证：`logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'config\|prefs'`，应出现 `Adding debug configuration from:` 与 `Adding prefs from debug config`。
@@ -252,18 +253,17 @@ gh api --paginate repos/Sumicya/Selffont/actions/workflows/hotswap.yml/runs \
   --jq '.workflow_runs[] | "\(.created_at) \(.id) \(.run_number) \(.status)"'
 ```
 
-### 母版直通包（`build-*`，可直刷）
+### 母版包（`build-*`，可直刷）
 
 `build.yml` 的 `build` job 每次都出这一份：汉字取自 Maruko Gothic `97e9dd4`，
-**轮廓一个点没改，只把偏出字格中线的字整体平移归位**（母版满格字里 10.3% 墨心偏离中线
-超过 20 单位、最远 ±54.5，见 [`docs/metrics.md`](docs/metrics.md) 的「水平定位」一节），
-拉丁与符号仍走文渊圆体。与 `selffont-*`（自研字体模块）不是一回事，前者是母版、
-后者是自研；也不是 `selfrounds-*`，那只是字体文件本身。
+**轮廓不平移**（比字等问题留给 Selfrounds）。拉丁收侧距 0.60、kern 墨距 ≥34。
+行高 880/−120，裁剪沿 974/216。模块 id=`selffont`。不是自研包，也不是 `selfrounds-*` 字件。
 
-- 本地跑不了这一步：MFGA 基础包在 Release 附件里，302 到 `release-assets.githubusercontent.com`
-  之后 TLS 直接断，只有 runner 有完整网络。
-- `module-id` 用独立的 `selffont-bench`，与发行件各比各的 versionCode，互不压制。
+- 本地跑不了完整出包：MFGA 基础包在 Release 附件里，沙箱到 `release-assets.githubusercontent.com`
+  会 TLS 断，只有 runner 有完整网络。
+- 一台机一份字体包，不许再给直通包另起 `selffont-bench`。
 - 只上传 Actions artifact（5 天），不发 Release、不打 tag、不建直链。
+- 热切换 APK 编进**同一处理链**的安装字，不是母版原字节。
 
 ### 产物构成（为什么约 100 MB）
 

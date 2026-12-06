@@ -892,11 +892,13 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             cjk_font = normalize_metrics(cjk_font)
             assert_glyphs_preserved(_raw_mother, cjk_font)
             cjk_font, _mp = prune_blank_mappings(cjk_font)
-            warnings.append(f"汉字母版进包：行框 {BOX_ASC}/{BOX_DESC}，剪除空壳映射 {_mp} 个")
+            warnings.append(
+                f"汉字母版进包：行高 LAYOUT {LAYOUT_ASC}/{LAYOUT_DESC}，"
+                f"裁剪沿 BOX {BOX_ASC}/{BOX_DESC}，剪除空壳映射 {_mp} 个")
             prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont", prop, flags=re.M)
             prop = re.sub(
                 r"^description=.*$",
-                lambda _m: "description=系统字体。汉字来自圆体母版，轮廓未改。没有真字重，粗体由系统合成。",
+                lambda _m: "description=系统字体。汉字来自圆体母版，轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。",
                 prop, flags=re.M)
         else:
             # 自研汉字管线已于 2026-11-22 下线：不直通就只有主字体进包。
@@ -3816,6 +3818,13 @@ def repo_constants():
     # 真实模板引用的字体名与基础包目录约定一致。
     assert all(not name.startswith("/") and ".." not in name
                for name in {node.text.strip() for node in root.iter("font")})
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "模块 id 只许 `selffont`" in readme, "README 没钉死现行模块 id"
+    assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
+    assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
+    assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
+    assert "880/−120" in readme, "README 没写现行行高"
+    assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
 
 
 @check
@@ -4033,7 +4042,7 @@ def workflow_format():
                 assert str(with_.get("retention-days")) == "5", \
                     f"{path.name}: 母版产物 retention-days 必须是 5（30 天太占，Actions 产物总量上限 5 个）"
 
-        # 直通件出包时会过 normalize_metrics 把行框对齐设备空壳，所以「包内字节 == work/vpos 字节」
+        # 直通件出包时会过 normalize_metrics 盖 LAYOUT，所以「包内字节 == 处理链中间件」
         # 这条**必然**红的断言只能删掉；但删掉之后如果没人正面查行框，验收就等于什么都没查。
         if stem == "build":
             verify = [step for step in (data.get("jobs") or {}).get("build", {}).get("steps", [])
@@ -4125,8 +4134,8 @@ def passthrough_font():
 
     ★ 2026-11-10 判据改了，写清为什么：
       原判据是「包里字件 sha256 必须等于源文件」——那等于**禁止**行框归一。
-      但直通件是改过坐标（fix_hpos/fix_vpos 平移）之后唯一没过 normalize_metrics 的字件，
-      而它恰恰是第一屏渲染要用的那份。主人实查指出：主字体与自研 VF 都过了，只有它没过。
+      出包已停汉字平移。直通件仍要过 normalize_metrics 盖 LAYOUT／BOX。
+      轮廓/cmap/hmtx（汉字）相等，行框允许被对齐。
       所以判据从「整份字节相等」收窄为「轮廓/cmap/hmtx 相等，行框允许被对齐」：
       该动的动（行度量），不该动的用 glyph_signature + hmtx 逐字锁死。
       另外断言配置里**不许**出现 name+lang 混合节点（原厂 192 个 family 里这种写法是 0 个）。
@@ -4338,6 +4347,23 @@ def module_hotswap():
 
         result = run_hs("on")
         assert result.returncode == 2, "on 这个子命令必须已经不存在（不许有第四版挂载实现）"
+
+
+@check
+def hotswap_same_font():
+    """热切换 APK 必须编进与 Magisk 同一处理链的安装字，不许母版原字节，不许整表换家族表。"""
+    yml = (ROOT / ".github/workflows/hotswap.yml").read_text(encoding="utf-8")
+    assert "tools/prepare_install_ttf.py" in yml, "hotswap.yml 没走 prepare_install_ttf"
+    assert "--stamp" in yml, "hotswap.yml 没盖 LAYOUT 度量"
+    assert "编进与 Magisk 同份的安装字" in yml
+    assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
+    kt = (ROOT / "lsp/hotswap/src/main/kotlin/sumicya/selffont/hotswap/Hotswap.kt").read_text(encoding="utf-8")
+    assert "setSystemFontMap" not in kt, "整表替换 sSystemFontMap 真机会崩"
+    note = (ROOT / "lsp/hotswap/src/main/assets/fonts/README.txt").read_text(encoding="utf-8")
+    assert "不是母版原字节" in note
+    prep = (ROOT / "tools/prepare_install_ttf.py").read_text(encoding="utf-8")
+    assert "slim_mother" in prep and "fix_latin_kern" in prep and "drop_stray_ring" in prep
+    assert "normalize_metrics" in prep
 
 
 def main() -> None:

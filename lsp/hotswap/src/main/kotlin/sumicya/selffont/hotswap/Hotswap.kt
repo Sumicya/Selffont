@@ -103,24 +103,8 @@ class Hotswap : XposedModule() {
             true
         }.getOrDefault(false)
         if (!mutated) {
-            val next = HashMap<String, Typeface>(raw.size)
-            for ((k, v) in raw) {
-                val name = k as? String ?: continue
-                val old = v as? Typeface ?: continue
-                if (shouldSwapFamily(name)) {
-                    next[name] = ours
-                    n++
-                } else {
-                    next[name] = old
-                }
-            }
-            runCatching {
-                val m = Typeface::class.java.getDeclaredMethod("setSystemFontMap", Map::class.java)
-                m.isAccessible = true
-                m.invoke(null, next)
-            }.onFailure {
-                Log.e(tag, "写家族表失败 ${it.javaClass.simpleName}: ${it.message}")
-            }
+            // 整表 HashMap 替换 sSystemFontMap 真机会崩。原地写失败就只靠 create() 拦截。
+            Log.w(tag, "家族表不能原地写，靠 create() 拦截")
         }
         Log.i(tag, "家族表替换 $n/${raw.size}")
     }

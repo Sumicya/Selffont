@@ -1,5 +1,6 @@
 # 热切换工作流：只编 lsp 工程里的 :hotswap（LSPosed 模块，包名 sumicya.selffont.hotswap）。
-# 产物 hotswap-<五段版本> 是可直接装的 APK；字体从 lsp/hotswap/src/main/assets/fonts/*.ttf 编进去。
+# 产物 hotswap-<五段版本> 是可直接装的 APK。编进去的字必须与 Magisk 包同一处理链
+# （拉丁 0.60 / kern 34 / 去碎块 / 行框 880/−120），不是母版原字节。
 # 版本号由 tools/ci_version.py 读**本工作流自己**的运行序列（不带 SHA）；发版是手工动作，这里不建 Release。
 # 不发 Release、不打 tag：装完在 LSPosed 管理器里勾作用域，重启目标应用生效（不用重启整机）。
 name: hotswap
@@ -11,6 +12,12 @@ on:
       - 'lsp/settings.gradle.kts'
       - 'lsp/build.gradle.kts'
       - '.github/workflows/hotswap.yml'
+      - 'tools/prepare_install_ttf.py'
+      - 'tools/slim_mother.py'
+      - 'tools/fix_latin_kern.py'
+      - 'tools/drop_stray_ring.py'
+      - 'build.py'
+      - 'requirements.txt'
   workflow_dispatch:
 
 env:
@@ -34,6 +41,19 @@ jobs:
     steps:
       - name: 检出仓库
         uses: actions/checkout@v7
+
+      - name: 准备 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: 恢复 pip 缓存
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: 安装字体工具
+        run: python -m pip install -r requirements.txt
 
       - name: 准备 JDK 21
         uses: actions/setup-java@v5
@@ -62,21 +82,34 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: 编进母版字件
+      - name: 编进与 Magisk 同份的安装字
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           dest=lsp/hotswap/src/main/assets/fonts
-          mkdir -p "$dest"
+          mkdir -p "$dest" work
           gh api "repos/max32002/maruko-gothic/contents/CJK%20SC/${MOTHER_NAME}?ref=${MOTHER_REF}" \
-            -H "Accept: application/vnd.github.raw" > "$dest/selffont.ttf"
-          sum=$(sha256sum "$dest/selffont.ttf" | cut -d' ' -f1)
-          echo "字体 $(stat -c%s "$dest/selffont.ttf") B  sha256 $sum"
+            -H "Accept: application/vnd.github.raw" > "work/${MOTHER_NAME}"
+          sum=$(sha256sum "work/${MOTHER_NAME}" | cut -d' ' -f1)
+          echo "母版 $(stat -c%s "work/${MOTHER_NAME}") B  sha256 $sum"
           [ "$sum" = "$MOTHER_SHA256" ] || {
             echo "母版字节与钉子不符" >&2
             exit 1
           }
+          python tools/prepare_install_ttf.py \
+            --mother "work/${MOTHER_NAME}" \
+            --out "$dest/selffont.ttf" \
+            --stamp
+          echo "安装字 $(stat -c%s "$dest/selffont.ttf") B"
+          python - <<'PY'
+          from fontTools.ttLib import TTFont
+          f = TTFont("lsp/hotswap/src/main/assets/fonts/selffont.ttf")
+          hhea = (f["hhea"].ascent, f["hhea"].descent)
+          typo = (f["OS/2"].sTypoAscender, f["OS/2"].sTypoDescender)
+          assert hhea == (880, -120) and typo == (880, -120), (hhea, typo)
+          print(f"行框 hhea={hhea} typo={typo}")
+          PY
 
       - name: 编 APK（debug 签名，可直接装）
         working-directory: lsp
@@ -116,6 +149,14 @@ jobs:
           FONTS=$(unzip -l "$APK" | grep -c 'assets/fonts/.*\.ttf' || true)
           echo "编进 APK 的字体件=$FONTS"
           test "$FONTS" -ge 1
+          unzip -p "$APK" assets/fonts/selffont.ttf > /tmp/apk-font.ttf
+          python - <<'PY'
+          from fontTools.ttLib import TTFont
+          f = TTFont("/tmp/apk-font.ttf")
+          hhea = (f["hhea"].ascent, f["hhea"].descent)
+          assert hhea == (880, -120), hhea
+          print("APK 内字体行框", hhea)
+          PY
           {
             echo "| 项 | 值 |"
             echo "| --- | --- |"

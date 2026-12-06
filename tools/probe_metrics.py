@@ -24,11 +24,9 @@ EXPECT = {
     "ideo": 1000,
 }
 
+# 只扫本模块。不许把 /system/fonts 里的 gothic 系统字当成这一包。
 SEARCH = [
     "/data/adb/modules/selffont/system/fonts",
-    "/data/adb/modules/selffont-bench/system/fonts",
-    "/data/adb/modules/*/system/fonts",
-    "/system/fonts",
 ]
 
 
