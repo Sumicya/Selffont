@@ -4410,6 +4410,9 @@ def hotswap_same_font():
     yml = (ROOT / ".github/workflows/hotswap.yml").read_text(encoding="utf-8")
     assert "tools/prepare_install_ttf.py" in yml, "hotswap.yml 没走 prepare_install_ttf"
     assert "--stamp" in yml, "hotswap.yml 没盖 LAYOUT 度量"
+    assert "(880, -120)" not in yml, "hotswap.yml 还在钉会裁 g 的行底 -120"
+    assert "LAYOUT_DESC" in yml and "assert_g_inside_layout" in yml, \
+        "hotswap.yml 行框必须跟 build.LAYOUT，并核 g"
     assert "编进与 Magisk 同份的安装字" in yml
     assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
     assert "setup-gradle@v4" not in yml, "hotswap.yml 还在用 node20 的 setup-gradle@v4"

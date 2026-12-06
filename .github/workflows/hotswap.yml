@@ -106,10 +106,13 @@ jobs:
           echo "安装字 $(stat -c%s "$dest/selffont.ttf") B"
           python - <<'PY'
           from fontTools.ttLib import TTFont
+          import build
           f = TTFont("lsp/hotswap/src/main/assets/fonts/selffont.ttf")
+          want = (build.LAYOUT_ASC, build.LAYOUT_DESC)
           hhea = (f["hhea"].ascent, f["hhea"].descent)
           typo = (f["OS/2"].sTypoAscender, f["OS/2"].sTypoDescender)
-          assert hhea == (880, -120) and typo == (880, -120), (hhea, typo)
+          assert hhea == want and typo == want, (hhea, typo, want)
+          build.assert_g_inside_layout(f)
           print(f"行框 hhea={hhea} typo={typo}")
           PY
 
@@ -154,9 +157,12 @@ jobs:
           unzip -p "$APK" assets/fonts/selffont.ttf > /tmp/apk-font.ttf
           python - <<'PY'
           from fontTools.ttLib import TTFont
+          import build
           f = TTFont("/tmp/apk-font.ttf")
           hhea = (f["hhea"].ascent, f["hhea"].descent)
-          assert hhea == (880, -120), hhea
+          want = (build.LAYOUT_ASC, build.LAYOUT_DESC)
+          assert hhea == want, (hhea, want)
+          build.assert_g_inside_layout(f)
           print("APK 内字体行框", hhea)
           PY
           {
