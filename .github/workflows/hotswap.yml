@@ -155,7 +155,7 @@ jobs:
           echo "编进 APK 的字体件=$FONTS"
           test "$FONTS" -ge 1
           unzip -p "$APK" assets/fonts/selffont.ttf > /tmp/apk-font.ttf
-          python - <<'PY'
+          PYTHONPATH="${GITHUB_WORKSPACE}" python - <<'PY'
           from fontTools.ttLib import TTFont
           import build
           f = TTFont("/tmp/apk-font.ttf")

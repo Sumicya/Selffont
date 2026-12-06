@@ -4413,6 +4413,7 @@ def hotswap_same_font():
     assert "(880, -120)" not in yml, "hotswap.yml 还在钉会裁 g 的行底 -120"
     assert "LAYOUT_DESC" in yml and "assert_g_inside_layout" in yml, \
         "hotswap.yml 行框必须跟 build.LAYOUT，并核 g"
+    assert "PYTHONPATH=" in yml, "验收 cwd 是 lsp，import build 必须带 PYTHONPATH"
     assert "编进与 Magisk 同份的安装字" in yml
     assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
     assert "setup-gradle@v4" not in yml, "hotswap.yml 还在用 node20 的 setup-gradle@v4"
