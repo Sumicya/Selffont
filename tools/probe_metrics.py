@@ -14,10 +14,10 @@ import struct
 import sys
 
 EXPECT = {
-    "hhea": (880, -120),
-    "typo": (880, -120),
+    "hhea": (880, -216),
+    "typo": (880, -216),
     "win": (974, 216),
-    "head": (880, -120),
+    "head": (880, -216),
     "space": 168,
     "en": 500,
     "em": 1000,
@@ -175,7 +175,10 @@ def probe_one(path: str) -> list[str]:
                 continue
             _x0, ymin, _x1, ymax = box
             clip = "碰沿" if ymax > 974 or ymin < -216 else "墨不碰974/-216"
-            lines.append(f"  [obs] {name} y=[{ymin},{ymax}] {clip}")
+            tag = "BAD" if name == "g" and ymin < desc else "obs"
+            if tag == "BAD":
+                clip = f"伸出行高底{desc}会裁"
+            lines.append(f"  [{tag}] {name} y=[{ymin},{ymax}] {clip}")
     return lines
 
 

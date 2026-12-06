@@ -3,8 +3,8 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝head＝LAYOUT（880/−120），usWin＝BOX（974/216）；剪空白映射；改名为 RENAME。汉字轮廓不平移。
-轮廓 / cmap / 轴不动。不抬 g。
+安装副本只动：hhea＝typo＝head＝LAYOUT（880/−216），usWin＝BOX（974/216）；剪空白映射；改名为 RENAME。汉字轮廓不平移。
+轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
 import contextlib
@@ -51,10 +51,11 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 # 裁剪沿（usWin）：底盖 g yMin −216，顶 974。不收、不抬轮廓。
 BOX_ASC = 974
 BOX_DESC = -216
-# 排版行高（hhea＝typo＝head）：顶 880（汉字 yMax≤852），底 −120（汉字用，不给 g 付整行）。
-# 总高 1000。裁剪沿仍 974/216，g 不裁。USE_TYPO_METRICS 让安卓走行高。
+# 排版行高（hhea＝typo＝head）：顶 880（汉字 yMax≤852），底盖 g（BOX_DESC）。
+# 总高 1096。底收到 −120 时启动器/TextView 按行盒裁，g 被切；usWin 挡不住。
+# USE_TYPO_METRICS 让安卓走这套行高。不抬 g。
 LAYOUT_ASC = 880
-LAYOUT_DESC = -120
+LAYOUT_DESC = BOX_DESC
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -455,9 +456,9 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝head＝LAYOUT（880/−120）；usWin＝BOX（974/216）。轮廓不动。
+    """hhea＝typo＝head＝LAYOUT（880/−216）；usWin＝BOX（974/216）。轮廓不动。
 
-    排版变矮，裁剪沿不收。不是设备空壳 930，不是母版 1160/−288。
+    排版底盖 g。不是设备空壳 930，不是母版 1160/−288。
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
     del carrier, characters
@@ -482,9 +483,37 @@ def glyph_signature(data: bytes) -> dict:
                 "family": font["name"].getDebugName(1), "axes": font_axes(font)}
 
 
+def glyph_y_bounds(font: TTFont, codepoint: int):
+    """码位墨盒竖向。无映射或无轮廓则 None。"""
+    cmap = font.getBestCmap() or {}
+    if codepoint not in cmap:
+        return None
+    name = cmap[codepoint]
+    glyphs = font.getGlyphSet()
+    if name not in glyphs:
+        return None
+    pen = BoundsPen(glyphs)
+    glyphs[name].draw(pen)
+    if pen.bounds is None:
+        return None
+    return pen.bounds[1], pen.bounds[3]
+
+
+def assert_g_inside_layout(font: TTFont) -> None:
+    """行盒按 hhea/typo/head 裁。g 伸出行底就会被裁。usWin 挡不住。"""
+    box = glyph_y_bounds(font, ord("g"))
+    if box is None:
+        return
+    ymin, ymax = box
+    assert ymin >= LAYOUT_DESC, (
+        f"g yMin {ymin} 低于行高底 {LAYOUT_DESC}，按行盒会裁 g")
+    assert ymax <= LAYOUT_ASC, (
+        f"g yMax {ymax} 高于行高顶 {LAYOUT_ASC}，按行盒会裁 g")
+
+
 def verify_packaged_metrics(packed: bytes, src_path) -> None:
     """验收算式单源：hhea＝typo＝head＝LAYOUT；usWin＝BOX 裁剪沿。
-    工作流内联与夹具都调本函数。不许再写成空壳 930。
+    工作流内联与夹具都调本函数。不许再写成空壳 930。g 不得伸出行盒。
     """
     _p = TTFont(io.BytesIO(packed))
     TTFont(str(src_path))
@@ -501,6 +530,7 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
         f"head 应为 yMax={LAYOUT_ASC} yMin={LAYOUT_DESC}，实际 "
         f"{_p['head'].yMax}/{_p['head'].yMin}")
     assert _p["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
+    assert_g_inside_layout(_p)
 
 
 def assert_glyphs_preserved(original: bytes, packaged: bytes) -> None:
@@ -1169,10 +1199,10 @@ def box(x0, y0, x1, y1):
 
 
 def make_font(family="Test Primary", upm=1000, axes=True, han=False):
-    order = [".notdef", "space", *"0123456789", "A", *(["uni6C49"] if han else [])]
+    order = [".notdef", "space", *"0123456789", "A", "g", *(["uni6C49"] if han else [])]
     b = FontBuilder(upm, isTTF=True)
     b.setupGlyphOrder(order)
-    cmap = {32: "space", 65: "A", **{ord(d): d for d in "0123456789"}}
+    cmap = {32: "space", 65: "A", 103: "g", **{ord(d): d for d in "0123456789"}}
     if han:
         cmap[0x6C49] = "uni6C49"        # 汉：让汉字包络有值
     b.setupCharacterMap(cmap)
@@ -1180,6 +1210,7 @@ def make_font(family="Test Primary", upm=1000, axes=True, han=False):
     for digit in "0123456789":
         glyphs[digit] = box(40, -10, 460, 744)
     glyphs["A"] = box(20, 0, 480, 700)
+    glyphs["g"] = box(40, BOX_DESC, 400, 500)
     if han:
         glyphs["uni6C49"] = box(60, -60, 940, 860)
     b.setupGlyf(glyphs)
@@ -3823,7 +3854,8 @@ def repo_constants():
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
     assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
-    assert "880/−120" in readme, "README 没写现行行高"
+    assert "880/−216" in readme, "README 没写现行行高"
+    assert "880/−120" not in readme, "README 还把会裁 g 的 −120 写成现行行高"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
 
 
@@ -4063,6 +4095,8 @@ def workflow_format():
                 f"{path.name}: verify_packaged_metrics 没钉 typo＝hhea（三表分叉会上下都漂）"
             assert "usWinAscent >=" in _vsrc and "usWinDescent >=" in _vsrc, \
                 f"{path.name}: verify_packaged_metrics 缺 usWin 裁剪包络断言"
+            assert "assert_g_inside_layout" in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 没核 g 是否伸出行盒"
 
 
 @check
@@ -4106,6 +4140,27 @@ def no_auto_publish():
                     continue          # 诊断件（失败日志），名字走 run_id，不是交付物
                 assert label.endswith("${{ env.VERSION }}"), \
                     f"{path.name}/{job_name}: 产物名 {label!r} 的后缀必须是 ${{{{ env.VERSION }}}}（五段版本）"
+
+
+@check
+def g_fits_layout():
+    """g 伸出行高底必须红。行底收到 −120 就是这么裁的。"""
+    names = {"familyName": "G", "styleName": "Regular",
+             "uniqueFontIdentifier": "G", "fullName": "G", "psName": "G"}
+    ok = _simple_font(
+        [".notdef", "g"], {ord("g"): "g"},
+        {".notdef": box(0, 0, 100, 100), "g": box(40, BOX_DESC, 400, 500)},
+        LAYOUT_ASC, -LAYOUT_DESC, names)
+    assert_g_inside_layout(TTFont(io.BytesIO(ok)))
+    bad = _simple_font(
+        [".notdef", "g"], {ord("g"): "g"},
+        {".notdef": box(0, 0, 100, 100), "g": box(40, BOX_DESC - 1, 400, 500)},
+        LAYOUT_ASC, -LAYOUT_DESC, names)
+    try:
+        assert_g_inside_layout(TTFont(io.BytesIO(bad)))
+    except AssertionError:
+        return
+    raise AssertionError("g 低于行底没有被自检抓住")
 
 
 def run_checks(only: str | None = None) -> None:

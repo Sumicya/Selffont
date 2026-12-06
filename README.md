@@ -1,6 +1,6 @@
 # Selffont
 
-Android 系统字体模块。汉字来自 [Maruko Gothic](https://github.com/max32002/maruko-gothic) 圆体母版（提交 `97e9dd4`），**轮廓不平移**。拉丁／西里尔收侧距 0.60、字偶距墨距下限 34。排版行高 880/−120，裁剪沿 974/216。模块 id 只许 `selffont`。自研 Selfrounds 未合格，不出。
+Android 系统字体模块。汉字来自 [Maruko Gothic](https://github.com/max32002/maruko-gothic) 圆体母版（提交 `97e9dd4`），**轮廓不平移**。拉丁／西里尔收侧距 0.60、字偶距墨距下限 34。排版行高 880/−216，裁剪沿 974/216。模块 id 只许 `selffont`。自研 Selfrounds 未合格，不出。
 
 ## 要求
 
@@ -14,7 +14,7 @@ Android 系统字体模块。汉字来自 [Maruko Gothic](https://github.com/max
 
 照搬 [Maruko Gothic](https://github.com/max32002/maruko-gothic)（固定提交 `97e9dd4`，`CJK SC` 目录）：汉字轮廓、cmap 不搬家。安装副本动这些——
 
-1. 排版行高写成 880/−120（启动器格子按这个走）；裁剪沿仍 974/216，字母下伸不裁。不是 Roboto 空壳那套 930，也不把行框收到裁剪沿；
+1. 排版行高写成 880/−216（底盖 g；启动器格子按这个走）；裁剪沿 974/216。收到 −120 会裁 g。不是 Roboto 空壳那套 930；
 2. 拉丁／西里尔侧距收到 0.60 倍，已有 kern 对墨距推回 ≥34；汉字宽度仍 1000；
 3. 剪除映射到空白字形的码位（上游声称覆盖但字形空白，会吞掉回退链）；
 4. 内部家族名统一改成 **Selffont Rounded SC VF**（配置与火狐名单写一个名字）。汉字定位脚本留在仓库给自研，出包不调用。
@@ -257,7 +257,7 @@ gh api --paginate repos/Sumicya/Selffont/actions/workflows/hotswap.yml/runs \
 
 `build.yml` 的 `build` job 每次都出这一份：汉字取自 Maruko Gothic `97e9dd4`，
 **轮廓不平移**（比字等问题留给 Selfrounds）。拉丁收侧距 0.60、kern 墨距 ≥34。
-行高 880/−120，裁剪沿 974/216。模块 id=`selffont`。不是自研包，也不是 `selfrounds-*` 字件。
+行高 880/−216，裁剪沿 974/216。模块 id=`selffont`。不是自研包，也不是 `selfrounds-*` 字件。
 
 - 本地跑不了完整出包：MFGA 基础包在 Release 附件里，沙箱到 `release-assets.githubusercontent.com`
   会 TLS 断，只有 runner 有完整网络。
