@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝head＝LAYOUT（880/−216），usWin＝BOX（974/216）；剪空白映射；改名为 RENAME。
+安装副本只动：hhea＝typo＝head＝LAYOUT（880/−120），usWin＝BOX（974/216）；剪空白映射；改名为 RENAME。汉字轮廓不平移。
 轮廓 / cmap / 轴不动。不抬 g。
 """
 import argparse
@@ -51,10 +51,10 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 # 裁剪沿（usWin）：底盖 g yMin −216，顶 974。不收、不抬轮廓。
 BOX_ASC = 974
 BOX_DESC = -216
-# 排版行高（hhea＝typo＝head）：顶收到 880（汉字 yMax≤852），底仍 −216。
-# 总高 1096，比 1190 矮；中线 332，不再是 379。USE_TYPO_METRICS 让安卓走这套。
+# 排版行高（hhea＝typo＝head）：顶 880（汉字 yMax≤852），底 −120（汉字用，不给 g 付整行）。
+# 总高 1000。裁剪沿仍 974/216，g 不裁。USE_TYPO_METRICS 让安卓走行高。
 LAYOUT_ASC = 880
-LAYOUT_DESC = BOX_DESC
+LAYOUT_DESC = -120
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -455,7 +455,7 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝head＝LAYOUT（880/−216）；usWin＝BOX（974/216）。轮廓不动。
+    """hhea＝typo＝head＝LAYOUT（880/−120）；usWin＝BOX（974/216）。轮廓不动。
 
     排版变矮，裁剪沿不收。不是设备空壳 930，不是母版 1160/−288。
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。

@@ -14,10 +14,10 @@ import struct
 import sys
 
 EXPECT = {
-    "hhea": (880, -216),
-    "typo": (880, -216),
+    "hhea": (880, -120),
+    "typo": (880, -120),
     "win": (974, 216),
-    "head": (880, -216),
+    "head": (880, -120),
     "space": 168,
     "en": 500,
     "em": 1000,

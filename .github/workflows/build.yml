@@ -1,4 +1,4 @@
-# 母版工作流：只出 build-<五段版本>（Maruko 原字节进 Magisk 模块，只做水平/竖向定位归位，不改轮廓）。
+# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行框 880/−120，裁剪沿 974/216。
 # 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作，流水线里没有这条路径。
 name: build
 
@@ -68,20 +68,6 @@ jobs:
             echo "母版字节与钉子不符：母版可能已换包，先核对再出包。" >&2
             exit 1
           }
-      - name: 修水平与竖向定位（只平移，不缩放、不改轮廓）
-        run: |
-          set -euo pipefail
-          # 母版 27,559 个汉字全是 1000 宽的字格，但墨迹不都落在格子中间。
-          # 横向：满格字里 10.3% 的墨心偏离 500 超过 20 单位（=2% em），最远 ±54.5，整体偏左。
-          # 竖向：满宽满高字里 |墨心−设计中线 377.5|>20 的有 1,594 个，最远 47（幵 珥 羽 平 雨 研），
-          # 屏幕上就是「有的字浮高、有的下沉」。两步都只做一件事：整字平移，轮廓相对彼此一个点不动。
-          # 输出保持原文件名：包内字件名与 fonts.xml 的引用都靠它。
-          mkdir -p build work/hpos work/vpos
-          python tools/fix_hpos.py "work/${MOTHER_NAME}" -o "work/hpos/${MOTHER_NAME}" \
-            | tee build/hpos.md
-          python tools/fix_vpos.py "work/hpos/${MOTHER_NAME}" -o "work/vpos/${MOTHER_NAME}" \
-            | tee -a build/hpos.md
-          cp build/hpos.md "$GITHUB_STEP_SUMMARY"
       - name: 拉丁侧距与字偶距（只动拉丁，汉字一个点不动）
         run: |
           set -euo pipefail
@@ -92,9 +78,9 @@ jobs:
           #   slim_mother  --scale 0.60   把侧距收到 0.60 倍（唯一的设计性改动）
           #   fix_latin_kern --min-ink 34 把碰撞推回 >=34，只动已有的对
           # 汉字（advance 恒 1000 的全角字）在 slim_mother 里被 LATIN_MAX 挡住，
-          # 一个都不碰；下面验收里的「汉字 advance 全为 1000」「纯平移」照旧成立。
+          # 一个都不碰。汉字定位（hpos/vpos）已停：比字等问题留给 Selfrounds。
           mkdir -p work/latin work/kern
-          python tools/slim_mother.py "work/vpos/${MOTHER_NAME}" \
+          python tools/slim_mother.py "work/${MOTHER_NAME}" \
             -o "work/latin/${MOTHER_NAME}" --scale 0.60 | tee build/latin.md
           python tools/fix_latin_kern.py "work/latin/${MOTHER_NAME}" \
             -o "work/kern/${MOTHER_NAME}" --min-ink 34 | tee -a build/latin.md
@@ -164,7 +150,7 @@ jobs:
           # 上一版这里直接覆盖 VERSION，产物名就跟着包内版本走，号源等于被绕过。
           test "$ver" = "$VERSION" || { echo "::error::包内 version=${ver} 与取号 ${VERSION} 不一致"; exit 1; }
           echo "产物名 build-${VERSION}"
-      - name: 验收（纯平移、字宽不变、横竖墨心归位）
+      - name: 验收（汉字不平移、拉丁侧距、行框 LAYOUT）
         run: |
           set -euo pipefail
           python - <<'PY' 2>&1 | tee build/verify.md
@@ -196,16 +182,10 @@ jobs:
               fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
 
           # fixed_bytes 已无人读（行框归一之后整份字节本来就该不等），删掉免得留下死变量。
-          # ★ hhea／typo／head＝LAYOUT 880/−216；usWin＝BOX 974/216。
-          #   verify_packaged_metrics 单源；内联只调不抄。
+          # ★ hhea／typo／head＝LAYOUT 880/−120；usWin＝BOX 974/216。
           import build
           build.verify_packaged_metrics(packed, os.path.join("work", mother))
 
-          # ★ 2026-11-24 修正：基准必须留**原始母版**，不能换成 work/kern。
-          #   下面几条断言查的是「汉字被 fix_hpos/fix_vpos 纯平移过、且墨心归位」，
-          #   拿 already-修过定位的 kern 版当基准，`share(ca) > share(cb)` 必然相等→必红。
-          #   拉丁被 slim_mother 缩过侧距不影响这些断言：循环里 `if not cjk(cp): continue`，
-          #   只查汉字；汉字在 slim_mother 里被 LATIN_MAX 挡住，一个点都没动。
           before = TTFont(os.path.join("work", mother))
           after = TTFont(io.BytesIO(packed))
           cmap = before.getBestCmap()
@@ -238,33 +218,23 @@ jobs:
           #   空字符串进集合不报错、只让断言在真机字上炸 —— 与 DEVICE_PROVIDED_FONTS
           #   空集合是同一类事故（声明与内容不符）。此后名单改动必须跑下面的本地核对。
           assert len(STRAY_DROPPED) == 28 and "" not in STRAY_DROPPED, "碎块名单漏字或含空串"
-          _cp2ch = {v: chr(k) for k, v in cmap.items()}
 
-          moved = bad_shift = bad_adv = 0
+          shifted = bad_adv = 0
           for cp, gname in cmap.items():
               if not cjk(cp):
                   continue
               b, a = gb[gname], ga[gname]
               if b.numberOfContours <= 0:
                   continue
+              if chr(cp) in STRAY_DROPPED:
+                  continue
               dx = round(a.xMin - b.xMin)
               dy = round(a.yMin - b.yMin)
               if dx or dy:
-                  moved += 1
-                  if len(b.coordinates) != len(a.coordinates):
-                      # 点数变了只允许出现在上面那 5 个点名例子里
-                      assert _cp2ch.get(gname) in STRAY_DROPPED, (
-                          f"U+{cp:04X} 的点数从 {len(b.coordinates)} 变成 "
-                          f"{len(a.coordinates)}，且不在已批准的碎块清理名单里")
-                      continue
-              if dx or dy:
-                  deltas = {(round(ax - bx), round(ay - by))
-                            for (bx, by), (ax, ay) in zip(b.coordinates, a.coordinates)}
-                  if deltas - {(dx, dy)}:
-                      bad_shift += 1
+                  shifted += 1
               if hb[gname][0] != ha[gname][0]:
                   bad_adv += 1
-          assert bad_shift == 0, f"{bad_shift} 个字的点位移不相等（不是纯平移）"
+          assert shifted == 0, f"{shifted} 个汉字被平移了（汉字定位已停）"
           assert bad_adv == 0, f"{bad_adv} 个字的 advance 变了"
 
           cjk_glyphs = [cmap[cp] for cp in cmap if cjk(cp)]
@@ -274,53 +244,6 @@ jobs:
                         if ga[g].numberOfContours > 0 and ha[g][1] != ga[g].xMin)
           assert lsb_bad == 0, f"lsb ≠ xMin 的字 {lsb_bad} 个"
 
-          def centres(font):
-              out = []
-              for cp, gname in font.getBestCmap().items():
-                  if not cjk(cp):
-                      continue
-                  g = font["glyf"][gname]
-                  if g.numberOfContours > 0 and g.xMax - g.xMin >= 850:
-                      out.append((g.xMin + g.xMax) / 2 - 500)
-              return out
-
-          cb, ca = centres(before), centres(after)
-          # 满格字是按「墨宽 >= 850」筛的。`攺` 删掉左侧那颗碎块后宽度 917 → 849，
-          # 刚好掉出门槛，所以计数允许少 1 —— 但必须点名是哪几个字，
-          # 不许写成「允许差几个」这种含糊判据。
-          assert len(cb) - len(STRAY_DROPPED) <= len(ca) <= len(cb), (
-              f"满格字数量从 {len(cb)} 变成 {len(ca)}，超出碎块清理能解释的范围"
-              f"（最多允许少 {len(STRAY_DROPPED)} 个）")
-
-          def share(values, limit=20):
-              return 100 * sum(1 for v in values if abs(v) <= limit) / len(values)
-
-          assert share(ca) >= 99.5, f"修完满格字 |dcx|≤20 只有 {share(ca):.2f}%"
-          assert share(ca) > share(cb), "修完反而更偏"
-
-          def vcentres(font):
-              out = []
-              for cp, gname in font.getBestCmap().items():
-                  if not cjk(cp):
-                      continue
-                  g = font["glyf"][gname]
-                  if g.numberOfContours > 0 and g.xMax - g.xMin >= 850 and g.yMax - g.yMin >= 850:
-                      out.append((g.yMin + g.yMax) / 2)
-              return out
-
-          vb, va = vcentres(before), vcentres(after)
-          # 同上：满宽满高也是按墨宽 ≥ 850 筛的，`攺` 删碎块后掉出门槛，计数会少。
-          # 允许范围的上限就是点名例外的个数，不写含糊判据。
-          assert len(vb) - len(STRAY_DROPPED) <= len(va) <= len(vb), (
-              f"满宽满高字数量从 {len(vb)} 变成 {len(va)}，超出碎块清理能解释的范围"
-              f"（最多允许少 {len(STRAY_DROPPED)} 个）")
-          mid = statistics.median(vb)
-          dvb = [abs(v - mid) for v in vb]
-          dva = [abs(v - mid) for v in va]
-          vshare = lambda v: 100 * sum(1 for x in v if x <= 20) / len(v)
-          assert vshare(dva) >= 99.0, f"修完满宽满高字 |dcy|≤20 只有 {vshare(dva):.2f}%"
-          assert vshare(dva) > vshare(dvb), "竖向修完反而更偏"
-
           fields = dict(l.split("=", 1) for l in prop.splitlines() if "=" in l)
           print("\n".join([
               "| 项 | 值 |", "| --- | --- |",
@@ -328,15 +251,10 @@ jobs:
               f"| 包 sha256 | `{hashlib.sha256(raw).hexdigest()}` |",
               f"| 包大小 | {len(raw):,} B |",
               f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
-              f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（母版 {mother} → 只平移过的字节） |",
-              f"| 平移过的字 | {moved:,} 个，逐字 (dx,dy) 处处相等（纯平移） |",
+              f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
+              f"| 行框 | hhea/typo/head {build.LAYOUT_ASC}/{build.LAYOUT_DESC} usWin {build.BOX_ASC}/{-build.BOX_DESC} |",
+              f"| 汉字被平移 | {shifted}（必须 0） |",
               f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
-              f"| 满格字墨心 \\|dcx\\|≤20 | {share(cb):.2f}% → **{share(ca):.2f}%** |",
-              f"| 满格字墨心 中位 \\|dcx\\| | {statistics.median(map(abs, cb)):.1f} → **{statistics.median(map(abs, ca)):.1f}** |",
-              f"| 满格字墨心 最大 \\|dcx\\| | {max(map(abs, cb)):.1f} → **{max(map(abs, ca)):.1f}** |",
-              f"| 满宽满高字 \\|dcy\\|≤20 | {vshare(dvb):.2f}% → **{vshare(dva):.2f}%** |",
-              f"| 满宽满高字 中位 \\|dcy\\| | {statistics.median(dvb):.1f} → **{statistics.median(dva):.1f}** |",
-              f"| 满宽满高字 最大 \\|dcy\\| | {max(dvb):.1f} → **{max(dva):.1f}** |",
               f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",
           ]))
           PY
