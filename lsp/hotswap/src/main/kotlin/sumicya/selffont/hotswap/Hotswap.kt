@@ -6,7 +6,6 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 import java.io.File
-import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
@@ -20,8 +19,8 @@ import java.util.zip.ZipFile
 class Hotswap : XposedModule() {
 
     private val ready = AtomicBoolean(false)
+    private val noFont = AtomicBoolean(false)
     private var face: Typeface? = null
-    private var fontFile: File? = null
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
         val pkg = param.packageName
@@ -64,16 +63,11 @@ class Hotswap : XposedModule() {
 
     @Synchronized
     private fun ensure(tag: String) {
-        if (ready.get()) return
-        val file = extract(tag) ?: run {
-            ready.set(true)
-            return
-        }
-        fontFile = file
+        if (ready.get() || noFont.get()) return
+        val file = extract(tag) ?: return
         val made = runCatching { Typeface.createFromFile(file) }.getOrNull()
         if (made == null) {
             Log.e(tag, "造字失败 ${file.absolutePath}")
-            ready.set(true)
             return
         }
         face = made
@@ -96,28 +90,34 @@ class Hotswap : XposedModule() {
             Log.w(tag, "sSystemFontMap 类型 ${raw?.javaClass?.name}")
             return
         }
-        val next = HashMap<String, Typeface>(raw.size)
         var n = 0
-        for ((k, v) in raw) {
-            val name = k as? String ?: continue
-            val old = v as? Typeface
-            if (old != null && shouldSwapFamily(name)) {
-                next[name] = ours
-                n++
-            } else if (old != null) {
-                next[name] = old
+        val mutated = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            val map = raw as MutableMap<String, Typeface>
+            for (name in map.keys.toList()) {
+                if (shouldSwapFamily(name)) {
+                    map[name] = ours
+                    n++
+                }
             }
-        }
-        val published: Map<String, Typeface> = Collections.unmodifiableMap(next)
-        val set = runCatching {
-            field.set(null, published)
             true
         }.getOrDefault(false)
-        if (!set) {
+        if (!mutated) {
+            val next = HashMap<String, Typeface>(raw.size)
+            for ((k, v) in raw) {
+                val name = k as? String ?: continue
+                val old = v as? Typeface ?: continue
+                if (shouldSwapFamily(name)) {
+                    next[name] = ours
+                    n++
+                } else {
+                    next[name] = old
+                }
+            }
             runCatching {
                 val m = Typeface::class.java.getDeclaredMethod("setSystemFontMap", Map::class.java)
                 m.isAccessible = true
-                m.invoke(null, published)
+                m.invoke(null, next)
             }.onFailure {
                 Log.e(tag, "写家族表失败 ${it.javaClass.simpleName}: ${it.message}")
             }
@@ -126,11 +126,18 @@ class Hotswap : XposedModule() {
     }
 
     private fun pinStatics(tag: String, ours: Typeface) {
-        for (name in arrayOf("DEFAULT", "DEFAULT_BOLD", "SANS_SERIF", "sDefaultTypeface")) {
+        val bold = runCatching { Typeface.create(ours, Typeface.BOLD) }.getOrDefault(ours)
+        val pins = mapOf(
+            "DEFAULT" to ours,
+            "DEFAULT_BOLD" to bold,
+            "SANS_SERIF" to ours,
+            "sDefaultTypeface" to ours,
+        )
+        for ((name, value) in pins) {
             runCatching {
                 val f = Typeface::class.java.getDeclaredField(name)
                 f.isAccessible = true
-                f.set(null, ours)
+                f.set(null, value)
             }.onFailure {
                 Log.w(tag, "钉 $name 失败 ${it.javaClass.simpleName}")
             }
@@ -162,6 +169,7 @@ class Hotswap : XposedModule() {
                     }
                 if (e == null) {
                     Log.i(tag, "模块里没有 assets/fonts/*.ttf")
+                    noFont.set(true)
                     return null
                 }
                 if (!dest.exists() || dest.length() != e.size) {
