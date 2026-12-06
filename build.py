@@ -4357,6 +4357,8 @@ def hotswap_same_font():
     assert "--stamp" in yml, "hotswap.yml 没盖 LAYOUT 度量"
     assert "编进与 Magisk 同份的安装字" in yml
     assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
+    assert "setup-gradle@v4" not in yml, "hotswap.yml 还在用 node20 的 setup-gradle@v4"
+    assert "setup-gradle@v5" in yml or "setup-gradle@v6" in yml, "热切换必须钉 node24 的 setup-gradle"
     kt = (ROOT / "lsp/hotswap/src/main/kotlin/sumicya/selffont/hotswap/Hotswap.kt").read_text(encoding="utf-8")
     assert "setSystemFontMap" not in kt, "整表替换 sSystemFontMap 真机会崩"
     note = (ROOT / "lsp/hotswap/src/main/assets/fonts/README.txt").read_text(encoding="utf-8")

@@ -77,8 +77,10 @@ jobs:
           (yes || true) | "$SM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
           "$SM" --sdk_root="$SDK" --install "platforms;android-36" "build-tools;36.0.0"
 
+      # v4 的 action.yml 钉 node20，运行器已迁就 node24 但仍打废弃注解。
+      # 钉 v5.0.2（node24）。不升 v6：v6 默认 cache-backend=enhanced 商业缓存。
       - name: 准备 Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5.0.2
         with:
           gradle-version: '8.11.1'
 
