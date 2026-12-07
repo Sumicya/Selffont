@@ -2,7 +2,8 @@
 
 ## 出包中
 
-- 网页：COLR 再写 `NotoColorEmoji.ttf` 盖设备旧文件。
+- 网页：COLR 再写 `NotoColorEmoji.ttf` 盖设备旧文件（系统目录已挂上；Via 仍豆腐）。
+- Via：挡谷歌字体服务 + 清 `/data/fonts`（网页视图不读系统色字）。
 - prop：Maruko Gothic。
 - 不改行高（格子差 96，抬 g 才会裁；这版不动轮廓）。
 

@@ -133,4 +133,15 @@ if [ -f "$bridge" ]; then
             ui_print "Selffont: 已刷新火狐配置（开关脚本不可用，退回模板默认）。"
     fi
 fi
+# Via / 系统网页视图走字体服务，不读 /system/fonts 里盖上的色字。
+# 夹具把系统根换掉时清场也关在夹具里，不许动宿主机 /data/fonts。
+if [ -n "${SELFFONT_SYSTEM_ROOT:-}" ]; then
+    SELFFONT_GMS_ROOT=${SELFFONT_GMS_ROOT:-$SELFFONT_SYSTEM_ROOT}
+    export SELFFONT_GMS_ROOT
+fi
+if sh "$MODPATH/gms-fonts.sh" block; then
+    ui_print "Selffont: 已挡网页字体服务（Via 不走系统色字）"
+else
+    ui_print "Selffont: 挡网页字体服务没做成，网页仍可能豆腐"
+fi
 ui_print "Selffont: 装好了，重启后用新字体。"

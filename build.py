@@ -4323,6 +4323,42 @@ def passthrough_font():
 
 
 @check
+def gms_fonts_block():
+    """Via 走字体服务。block 关组件、清下载字体；restore 再打开。夹具不许碰宿主机 /data。"""
+    script = ROOT / "module/gms-fonts.sh"
+    assert_shell_syntax(script)
+    src = script.read_text(encoding="utf-8")
+    assert "find /data" not in src, "不许全盘 find /data"
+    assert "FontsProvider" in src and "UpdateSchedulerService" in src
+    with sandbox() as tmp:
+        root = tmp / "root"
+        emoji = root / "data/fonts/files/x/NotoColorEmoji.ttf"
+        emoji.parent.mkdir(parents=True)
+        emoji.write_bytes(b"OLD")
+        gms = root / "data/data/com.google.android.gms/files/fonts/opentype"
+        gms.mkdir(parents=True)
+        (gms / "NotoColorEmoji.ttf").write_bytes(b"GMS")
+        (root / "data/user/0").mkdir(parents=True)
+        pm = tmp / "pm"
+        log = tmp / "pm.log"
+        pm.write_text("#!/bin/sh\necho \"$*\" >> \"$SELFFONT_PM_LOG\"\nexit 0\n", encoding="utf-8")
+        pm.chmod(0o755)
+        env = {**os.environ, "SELFFONT_GMS_ROOT": str(root), "SELFFONT_PM": str(pm),
+               "SELFFONT_PM_LOG": str(log), "PATH": os.environ["PATH"]}
+        assert "gms-fonts=off" in sh([str(script), "status"], env).stdout
+        result = sh([str(script), "block"], env)
+        assert result.returncode == 0 and "已挡网页字体服务" in result.stdout, result
+        assert list((root / "data/fonts").iterdir()) == [], "没清 /data/fonts"
+        assert not (gms / "NotoColorEmoji.ttf").exists(), "没清 GMS 字体目录"
+        logged = log.read_text()
+        assert "disable" in logged and "FontsProvider" in logged and "UpdateSchedulerService" in logged
+        assert sh([str(script), "status"], env).stdout.strip().endswith("=block")
+        assert sh([str(script), "restore"], env).returncode == 0
+        assert "enable" in log.read_text()
+        assert sh([str(script), "wat"], env).returncode == 2
+
+
+@check
 def module_hotswap():
     """运行期换字体：本机四条路全部判死（真机证据），脚本只许剩下「报告」与「清场」。
 
@@ -4330,7 +4366,8 @@ def module_hotswap():
       1. `module/hotswap.sh` 里**不许出现任何发起挂载的语句**（要的是 `mount -t overlay`
          与 `mount --bind` 这两个字符串一个都不出现），只许用 `umount` 去摘残留；
       2. 四个子命令只剩 `status` 与 `panic`；`on`/`off`/`toggle`/`verify` 存在即判失败；
-      3. `action.sh` 的按钮只接 `status` / `skia` 开关与 `panic`，没有运行期挂载切换与 `web` 动作；
+      3. `action.sh` 的按钮只接 `status` / `skia` / `gms` / `panic`，没有运行期挂载切换与 `web` 动作；
+         `gms` 必须交给 `gms-fonts.sh`；
       4. 四条判死证据的原文都在脚本注释与 README 里（`Invalid argument`、
          `Read-only file system`、探针不出现、`install-debug-cert`）。
     """
@@ -4356,6 +4393,7 @@ def module_hotswap():
     assert "panic" in action and "本机不支持运行期换字体" in action
     # Skia 开关是标记文件 + 重启落地，不是运行期挂载：它必须走 skia.sh，不许自己写挂载。
     assert "skia.sh" in action and "mount" not in action, "action.sh 的 Skia 开关必须交给 skia.sh"
+    assert "gms-fonts.sh" in action, "Via 字体服务必须交给 gms-fonts.sh，不许写进 action.sh"
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for evidence in ("Invalid argument", "Read-only file system", "install-debug-cert"):
