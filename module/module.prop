@@ -3,4 +3,4 @@ name=Selffont
 version=dev
 versionCode=0
 author=Sumicya
-description=系统字体。汉字来自圆体母版，轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。
+description=系统字体。汉字来自 Maruko Gothic 圆体母版，轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。

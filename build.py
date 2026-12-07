@@ -1136,6 +1136,8 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         written_licenses: dict[str, bytes] = {}
         for supplemental in supplementals:
             destination.writestr(f"system/fonts/{supplemental['filename']}", supplemental["data"])
+        for overlay_name, overlay_data in color_emoji_overlays(supplementals):
+            destination.writestr(f"system/fonts/{overlay_name}", overlay_data)
             license_name = supplemental["license_filename"]
             if license_name in written_licenses:
                 if written_licenses[license_name] != supplemental["license_data"]:
@@ -1598,6 +1600,13 @@ DEVICE_EMOJI_FONTS = frozenset({
 })
 
 
+def color_emoji_overlays(supplementals: list[dict]) -> list[tuple[str, bytes]]:
+    """浏览器只找 NotoColorEmoji.ttf。把 COLR 那份再写这个名字盖掉设备旧文件。"""
+    target = NOTO_COLR_EMOJI_SOURCE["filename"]
+    return [("NotoColorEmoji.ttf", item["data"])
+            for item in supplementals if item["filename"] == target]
+
+
 def emoji_refs_missing(xml_text: str, module_fonts) -> list[str]:
     """返回配置里引用、但既不在本模块打包清单、也不是设备自带名的 emoji 字件。"""
     allowed = set(module_fonts) | DEVICE_EMOJI_FONTS
@@ -1731,6 +1740,16 @@ def refs_closed_and_size():
 
 
 # ---------------------------------------------------------------- 投放配置的 emoji 引用（真机回归靶）
+
+@check
+def color_emoji_covers_device_name():
+    """COLR 进包时必须再写一份 NotoColorEmoji.ttf，网页才找得到。"""
+    blob = b"COLR-BYTES"
+    assert color_emoji_overlays([]) == []
+    assert color_emoji_overlays([{"filename": "NotoMusic-Regular.ttf", "data": b"x"}]) == []
+    got = color_emoji_overlays([{"filename": NOTO_COLR_EMOJI_SOURCE["filename"], "data": blob}])
+    assert got == [("NotoColorEmoji.ttf", blob)], got
+
 
 @check
 def emoji_config_refs():
