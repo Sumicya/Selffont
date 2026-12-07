@@ -1,10 +1,24 @@
 #!/usr/bin/env python3
-"""真机/本机字件探针：零依赖，只读。核 454 契约（行高/裁剪沿/空白表/空壳剪映射）。
+"""真机字件探针：零依赖，只读。不改字、不出包。
 
-用法：
-  python3 tools/probe_metrics.py [字件.ttf ...]
-  不给路径则扫常见模块与 /system/fonts。
-整段输出贴回来。用完 rm。
+把整段输出贴回来。不要靠刷一版再看图标。不要用电脑拉取。
+
+有超级用户（默认，第一行）：
+  su
+  python3 /data/local/tmp/probe_metrics.py
+
+模块目录已装时无参也会自己找字件和属性：
+  su
+  python3 /data/local/tmp/probe_metrics.py
+
+指定字件：
+  su
+  python3 /data/local/tmp/probe_metrics.py /data/adb/modules/selffont/system/fonts/*.ttf
+
+没有 python3 时跑同目录壳脚本，不要改走调试桥：
+  su
+  command -v python3 || echo NO_PYTHON3
+  sh /data/local/tmp/probe_metrics.sh
 """
 from __future__ import annotations
 
@@ -13,21 +27,38 @@ import os
 import struct
 import sys
 
-EXPECT = {
-    "hhea": (880, -216),
-    "typo": (880, -216),
-    "win": (974, 216),
-    "head": (880, -216),
-    "space": 168,
-    "en": 500,
-    "em": 1000,
-    "ideo": 1000,
-}
+GRID_ASC, GRID_DESC = 880, -120
+GRID_H = GRID_ASC - GRID_DESC
+BOX_ASC, BOX_DESC = 974, -216
 
-# 只扫本模块。不许把 /system/fonts 里的 gothic 系统字当成这一包。
-SEARCH = [
+SEARCH_FONTS = [
     "/data/adb/modules/selffont/system/fonts",
+    "/data/adb/modules/selffont-bench/system/fonts",
 ]
+SEARCH_PROP = [
+    "/data/adb/modules/selffont/module.prop",
+    "/data/adb/modules/selffont/system/etc/module.prop",
+    "/data/adb/modules/selffont-bench/module.prop",
+]
+# 设备彩色 emoji 也扫，不靠调试桥搬出来。
+EXTRA_FILES = [
+    "/system/fonts/NotoColorEmoji.ttf",
+    "/system/fonts/NotoColorEmojiFlags.ttf",
+    "/system/fonts/NotoColorEmojiLegacy.ttf",
+    "/system/fonts/SamsungColorEmoji.ttf",
+]
+
+# mono.html / mono2.html 那 7 个码。
+MONO_CPS = (
+    (0x1FACB, "1FACB", "Unicode17/18 图里 reserved，预期可以没有"),
+    (0x1FACC, "1FACC", "18 monarch butterfly"),
+    (0x1FACD, "1FACD", "17 orca"),
+    (0x1FADD, "1FADD", "18 pickle"),
+    (0x1FAEB, "1FAEB", "18 cracking face"),
+    (0x1FAF9, "1FAF9", "18 leftwards thumb"),
+    (0x1FAFA, "1FAFA", "18 rightwards thumb"),
+)
+NEED_COVER = {0x1FACC, 0x1FACD, 0x1FADD, 0x1FAEB, 0x1FAF9, 0x1FAFA}  # 不含 reserved
 
 
 def u16(b, o):
@@ -86,7 +117,33 @@ def parse_cmap(raw: bytes) -> dict:
                 s, e, start_gid = struct.unpack_from(">III", raw, off + 16 + i * 12)
                 for cp in range(s, e + 1):
                     cmap[cp] = start_gid + (cp - s)
+        elif fmt == 14:
+            continue
     return cmap
+
+
+def parse_name(raw: bytes) -> dict:
+    count, stroff = u16(raw, 2), u16(raw, 4)
+    out = {}
+    for i in range(count):
+        rec = 6 + i * 12
+        plat, enc, lang, nid, ln, off = struct.unpack_from(">HHHHHH", raw, rec)
+        blob = raw[stroff + off:stroff + off + ln]
+        if plat == 3 and enc in (1, 10):
+            try:
+                text = blob.decode("utf-16-be")
+            except UnicodeDecodeError:
+                continue
+        elif plat == 1:
+            try:
+                text = blob.decode("latin-1")
+            except UnicodeDecodeError:
+                continue
+        else:
+            continue
+        if nid not in out:
+            out[nid] = text
+    return out
 
 
 def hmtx_aw(raw: bytes, number_of_hmetrics: int, gid: int) -> int:
@@ -95,7 +152,7 @@ def hmtx_aw(raw: bytes, number_of_hmetrics: int, gid: int) -> int:
     return u16(raw, (number_of_hmetrics - 1) * 4)
 
 
-def glyf_ybbox(glyf: bytes, loca: bytes, index_to_loc: int, gid: int, ng: int):
+def glyf_ybbox(glyf: bytes, loca: bytes, index_to_loc: int, gid: int):
     if index_to_loc == 0:
         off = u16(loca, gid * 2) * 2
         nxt = u16(loca, (gid + 1) * 2) * 2
@@ -107,8 +164,36 @@ def glyf_ybbox(glyf: bytes, loca: bytes, index_to_loc: int, gid: int, ng: int):
     ncon = i16(glyf, off)
     if ncon == 0:
         return (0, 0, 0, 0)
-    x_min, y_min, x_max, y_max = struct.unpack_from(">hhhh", glyf, off + 2)
-    return (x_min, y_min, x_max, y_max)
+    return struct.unpack_from(">hhhh", glyf, off + 2)
+
+
+def probe_prop(path: str) -> list[str]:
+    lines = [f"PROP {path}"]
+    try:
+        text = open(path, "r", encoding="utf-8", errors="replace").read()
+    except OSError as e:
+        lines.append(f"  读失败 {e}")
+        return lines
+    desc = ""
+    for row in text.splitlines():
+        if row.startswith("description="):
+            desc = row.split("=", 1)[1]
+        if row.startswith(("id=", "name=", "version=", "description=")):
+            lines.append(f"  {row}")
+    if "Maruko Gothic" in desc or "maruko-gothic" in desc.lower():
+        lines.append("  [OK] 执行页写了 Maruko Gothic")
+    elif "圆体母版" in desc:
+        lines.append("  [BAD] 执行页只写圆体母版，没写 Maruko Gothic")
+    elif not desc:
+        lines.append("  [BAD] 无 description")
+    else:
+        lines.append("  [BAD] description 没有 Maruko Gothic：%s" % desc[:80])
+    return lines
+
+
+def is_main_face(fn: str) -> bool:
+    n = fn.lower()
+    return any(k in n for k in ("maruko", "selffont", "p-regular", "gothic", "rounded"))
 
 
 def probe_one(path: str) -> list[str]:
@@ -127,91 +212,162 @@ def probe_one(path: str) -> list[str]:
     upm = u16(head, 18)
     y_min, y_max = i16(head, 38), i16(head, 42)
     asc, desc = i16(hhea, 4), i16(hhea, 6)
-    nhm, ng = u16(hhea, 34), u16(hhea, 32) + 1  # numberOfHMetrics; numGlyphs 在 maxp
-    if b"maxp" in t:
-        ng = u16(t[b"maxp"], 4)
+    nhm = u16(hhea, 34)
     typo_asc, typo_desc = i16(os2, 68), i16(os2, 70)
     win_asc, win_desc = u16(os2, 74), u16(os2, 76)
-    fs_sel = u16(os2, 62)
-    typo_bit = bool(fs_sel & 0x80)
-    lines.append(f"  upm={upm} hhea={asc}/{desc} typo={typo_asc}/{typo_desc} "
-                 f"win={win_asc}/{win_desc} head={y_max}/{y_min} USE_TYPO={int(typo_bit)}")
-
-    def chk(name, got, exp):
-        flag = "OK" if got == exp else "BAD"
-        lines.append(f"  [{flag}] {name} 得 {got} 要 {exp}")
-
-    chk("hhea", (asc, desc), EXPECT["hhea"])
-    chk("typo", (typo_asc, typo_desc), EXPECT["typo"])
-    chk("win", (win_asc, win_desc), EXPECT["win"])
-    chk("head", (y_max, y_min), EXPECT["head"])
-    chk("USE_TYPO", typo_bit, True)
+    typo_bit = bool(u16(os2, 62) & 0x80)
+    line_h = asc - desc
+    extra = GRID_DESC - desc
+    names = parse_name(t[b"name"]) if b"name" in t else {}
+    fam = names.get(1, "")
+    full = names.get(4, "")
+    lines.append(f"  name.family={fam!r}  full={full!r}")
+    lines.append(
+        f"  upm={upm} hhea={asc}/{desc} typo={typo_asc}/{typo_desc} "
+        f"win={win_asc}/{win_desc} head={y_max}/{y_min} USE_TYPO={int(typo_bit)}"
+    )
+    lines.append(f"  行高={line_h}（格子{GRID_H}={GRID_ASC}/{GRID_DESC}）")
+    lines.append(f"  格子差={extra}（现行行底 {desc} 减格子 {GRID_DESC}；>0 撑图标）")
+    if extra > 0:
+        lines.append(
+            f"  [BAD] 图标下移：行底 {desc} 比格子 {GRID_DESC} 多 {extra} 单位 "
+            f"（行高 {line_h} vs {GRID_H}）"
+        )
+    elif extra < 0:
+        lines.append(f"  [BAD] 行底 {desc} 比格子 {GRID_DESC} 更浅 { -extra }")
+    else:
+        lines.append(f"  [OK] 行高贴格子 {GRID_ASC}/{GRID_DESC}，不因行底撑图标")
+    if win_asc < BOX_ASC or win_desc < -BOX_DESC:
+        lines.append(f"  [BAD] usWin {win_asc}/{win_desc} 小于裁剪沿 {BOX_ASC}/{-BOX_DESC}")
+    else:
+        lines.append(f"  [OK] usWin {win_asc}/{win_desc} 盖裁剪沿")
 
     cmap = parse_cmap(cmap_raw)
-    want_aw = {0x20: ("SPACE", EXPECT["space"]), 0xA0: ("NBSP", EXPECT["space"]),
-               0x2002: ("EN", EXPECT["en"]), 0x2003: ("EM", EXPECT["em"]),
-               0x3000: ("IDEO", EXPECT["ideo"])}
-    for cp, (name, exp) in want_aw.items():
-        if cp not in cmap:
-            lines.append(f"  [BAD] {name} U+{cp:04X} 无映射")
-            continue
-        aw = hmtx_aw(hmtx, nhm, cmap[cp])
-        chk(f"{name} aw", aw, exp)
-
-    for cp, name in ((0x0457, "yi"), (0x04E8, "barredO"), (0x037A, "ypoge"), (0x0384, "tonos")):
-        lines.append(f"  [{'OK' if cp not in cmap else 'BAD'}] {name} U+{cp:04X} "
-                     f"{'已剪' if cp not in cmap else '仍占映射 gid='+str(cmap[cp])}")
-
     loca, glyf = t.get(b"loca"), t.get(b"glyf")
     loc_fmt = i16(head, 50)
-    if loca and glyf:
-        for cp, name in ((0x786E, "确"), (0x67, "g"), (0x53D6, "取"), (0x6D88, "消")):
-            if cp not in cmap:
-                lines.append(f"  [BAD] {name} U+{cp:04X} 无映射")
-                continue
-            box = glyf_ybbox(glyf, loca, loc_fmt, cmap[cp], ng)
-            if box is None:
-                lines.append(f"  [?] {name} 无 glyf 盒")
-                continue
+    if loca and glyf and 0x67 in cmap:
+        box = glyf_ybbox(glyf, loca, loc_fmt, cmap[0x67])
+        if box is None:
+            lines.append("  [?] g 无 glyf 盒")
+        else:
             _x0, ymin, _x1, ymax = box
-            clip = "碰沿" if ymax > 974 or ymin < -216 else "墨不碰974/-216"
-            tag = "BAD" if name == "g" and ymin < desc else "obs"
-            if tag == "BAD":
-                clip = f"伸出行高底{desc}会裁"
-            lines.append(f"  [{tag}] {name} y=[{ymin},{ymax}] {clip}")
+            letter_gap = desc - ymin
+            lines.append(
+                f"  [obs] g y=[{ymin},{ymax}]  行底={desc}  裁剪底={-win_desc}  "
+                f"字母差={letter_gap}（>0 裁 g）"
+            )
+            if ymin < desc:
+                lines.append(
+                    f"  [BAD] 裁 g：墨底 {ymin} 低于行底 {desc}，低 {desc - ymin}。"
+                    f"TextView 按行盒裁，usWin 挡不住"
+                )
+            else:
+                lines.append(f"  [OK] g 墨底 {ymin} >= 行底 {desc}，按行盒不裁")
+    elif 0x67 not in cmap:
+        lines.append("  [BAD] g 无映射")
+
+    for cp, name, exp in (
+        (0x20, "SPACE", 168),
+        (0xA0, "NBSP", 168),
+        (0x2002, "EN", 500),
+        (0x2003, "EM", 1000),
+        (0x3000, "IDEO", 1000),
+    ):
+        if cp not in cmap:
+            lines.append(f"  [BAD] {name} 无映射")
+            continue
+        aw = hmtx_aw(hmtx, nhm, cmap[cp])
+        flag = "OK" if aw == exp else "BAD"
+        lines.append(f"  [{flag}] {name} aw 得 {aw} 要 {exp}")
     return lines
 
 
-def find_fonts(args: list[str]) -> list[str]:
+def cmap_hits(path: str) -> tuple[str, dict]:
+    data = open(path, "rb").read()
+    if data[:4] not in (b"\x00\x01\x00\x00", b"true", b"OTTO"):
+        return ("not-font", {})
+    t = tables(data)
+    if b"cmap" not in t:
+        return ("no-cmap", {})
+    cmap = parse_cmap(t[b"cmap"])
+    hit = {}
+    for cp, _tag, _note in MONO_CPS:
+        gid = cmap.get(cp, 0)
+        hit[cp] = gid
+    return ("ok", hit)
+
+
+def find_fonts(args: list[str]) -> tuple[list[str], list[str]]:
+    """返回 (主字体完整度量, 全部要扫 cmap 的字件)。"""
     if args:
-        return args
-    found = []
-    for pat in SEARCH:
+        mains, allf = [], []
+        for a in args:
+            if os.path.isfile(a):
+                allf.append(a)
+                if is_main_face(os.path.basename(a)):
+                    mains.append(a)
+        if not mains:
+            mains = list(allf)
+        return mains, allf
+    allf = []
+    mains = []
+    for pat in SEARCH_FONTS:
         for d in glob.glob(pat):
             if not os.path.isdir(d):
                 continue
             for fn in sorted(os.listdir(d)):
-                if fn.lower().endswith((".ttf", ".otf")):
-                    p = os.path.join(d, fn)
-                    if any(k in fn.lower() for k in ("maruko", "selffont", "p-regular", "gothic")):
-                        found.append(p)
-    # 去重保序
+                if not fn.lower().endswith((".ttf", ".otf", ".ttc", ".otc")):
+                    continue
+                p = os.path.join(d, fn)
+                allf.append(p)
+                if is_main_face(fn):
+                    mains.append(p)
+    for p in EXTRA_FILES:
+        if os.path.isfile(p):
+            allf.append(p)
     out, seen = [], set()
-    for p in found:
+    for p in allf:
         if p not in seen:
             seen.add(p)
             out.append(p)
-    return out
+    mout, mseen = [], set()
+    for p in mains:
+        if p not in mseen:
+            mseen.add(p)
+            mout.append(p)
+    return mout, out
 
 
-def main() -> int:
-    print("PROBE_METRICS 454-contract  uid=%s" % os.getuid())
-    fonts = find_fonts(sys.argv[1:])
-    if not fonts:
-        print("NO_FONT 把字件路径当参数，或 su 后再跑")
+def find_props(explicit: str | None) -> list[str]:
+    if explicit:
+        return [explicit]
+    return [p for p in SEARCH_PROP if os.path.isfile(p)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    prop = None
+    if "--prop" in argv:
+        i = argv.index("--prop")
+        prop = argv[i + 1]
+        del argv[i:i + 2]
+    print("PROBE_METRICS icon/g/prop/mono-cmap  uid=%s" % os.getuid())
+    print("格子=%s/%s 行高=%s  裁剪沿=%s/%s" % (GRID_ASC, GRID_DESC, GRID_H, BOX_ASC, BOX_DESC))
+    print("两差：格子差=现行行底-(-120)；字母差=行底-g墨底。>0 分别是撑图标 / 裁g")
+    mains, allf = find_fonts(argv)
+    props = find_props(prop)
+    if not mains and not allf and not props:
+        print("NO_FONT 无参时扫模块字体目录。现在目录空或没装模块。")
+        print("有超级用户：su 后再跑本脚本。不要用调试桥拉取。")
+        print("没有 python3 先报：command -v python3")
         return 2
     bad = 0
-    for p in fonts:
+    for p in props:
+        block = probe_prop(p)
+        print("\n".join(block))
+        if any("[BAD]" in x for x in block):
+            bad += 1
+    for p in mains:
         try:
             block = probe_one(p)
         except Exception as e:
@@ -220,7 +376,37 @@ def main() -> int:
         print("\n".join(block))
         if any("[BAD]" in x for x in block):
             bad += 1
-    print("END bad_files=%d" % bad)
+
+    print("MONO_CMAP 扫 %d 个字件，码=%s" % (
+        len(allf), ",".join(tag for _cp, tag, _n in MONO_CPS)))
+    owners = {cp: [] for cp, _t, _n in MONO_CPS}
+    for p in allf:
+        try:
+            st, hit = cmap_hits(p)
+        except Exception as e:
+            print("  EXC %s %s: %s" % (p, type(e).__name__, e))
+            continue
+        if st != "ok":
+            print("  SKIP %s %s" % (p, st))
+            continue
+        got = [tag for cp, tag, _n in MONO_CPS if hit.get(cp)]
+        if got:
+            print("  HIT %s  %s" % (os.path.basename(p), " ".join(got)))
+        for cp, tag, _n in MONO_CPS:
+            if hit.get(cp):
+                owners[cp].append(os.path.basename(p))
+    print("MONO_UNION")
+    for cp, tag, note in MONO_CPS:
+        files = owners[cp]
+        if files:
+            print("  [HAS] U+%04X %s  in %s  (%s)" % (cp, tag, ",".join(files), note))
+        elif cp not in NEED_COVER:
+            print("  [SKIP] U+%04X %s  无字件有它（%s）" % (cp, tag, note))
+        else:
+            print("  [MISS] U+%04X %s  无字件有它（%s）" % (cp, tag, note))
+            bad += 1
+    print("END bad=%d" % bad)
+    print("把上面从 PROBE_METRICS 到 END 整段贴回来。")
     return 1 if bad else 0
 
 
