@@ -928,7 +928,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont", prop, flags=re.M)
             prop = re.sub(
                 r"^description=.*$",
-                lambda _m: "description=系统字体。汉字来自圆体母版，轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。",
+                lambda _m: "description=系统字体。汉字来自 Maruko Gothic 圆体母版，轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。",
                 prop, flags=re.M)
         else:
             # 自研汉字管线已于 2026-11-22 下线：不直通就只有主字体进包。
@@ -1136,8 +1136,6 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         written_licenses: dict[str, bytes] = {}
         for supplemental in supplementals:
             destination.writestr(f"system/fonts/{supplemental['filename']}", supplemental["data"])
-        for overlay_name, overlay_data in color_emoji_overlays(supplementals):
-            destination.writestr(f"system/fonts/{overlay_name}", overlay_data)
             license_name = supplemental["license_filename"]
             if license_name in written_licenses:
                 if written_licenses[license_name] != supplemental["license_data"]:
@@ -1145,6 +1143,8 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
                 continue
             written_licenses[license_name] = supplemental["license_data"]
             destination.writestr(f"licenses/{license_name}", supplemental["license_data"])
+        for overlay_name, overlay_data in color_emoji_overlays(supplementals):
+            destination.writestr(f"system/fonts/{overlay_name}", overlay_data)
         destination.writestr(f"system/fonts/{name}", packaged)
         # 自造度量空壳随包走。配置的 sans-serif 族引用它，必须在包里。
         if carrier:
