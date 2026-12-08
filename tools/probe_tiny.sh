@@ -238,6 +238,46 @@ do
  [ -f "$p" ] && ALL="$ALL$p
 "
 done
+# Via 豆腐（文件层）：挂载的 NotoColorEmoji 是不是模块那份、带不带 COLR
+MC=/data/adb/modules/selffont/system/fonts/NotoColorEmoji.ttf
+for p in /system/fonts/NotoColorEmoji.ttf "$MC"
+do
+ if [ ! -f "$p" ]
+ then echo "EMOJI $p MISSING"
+  continue
+ fi
+ sz=$(wc -c <"$p" | tr -d ' ')
+ s=$(sf "$p")
+ c1=0
+ c2=0
+ if [ "$s" != "-1" ]
+ then
+  [ "$(ft "$p" $s 1129270354)" != 0 ] && c1=1
+  [ "$(ft "$p" $s 1129333068)" != 0 ] && c2=1
+ fi
+ echo "EMOJI $p bytes=$sz COLR=$c1 CPAL=$c2"
+done
+if [ -f /system/fonts/NotoColorEmoji.ttf ] && [ -f "$MC" ]
+then
+ if cmp -s /system/fonts/NotoColorEmoji.ttf "$MC"
+ then echo "EMOJI_CMP SAME"
+ else echo "EMOJI_CMP DIFF"
+ fi
+fi
+# fonts.xml 引的 emoji 字件 /system/fonts 是否都在（缺一个就整族豆腐）
+for x in /system/etc/fonts.xml /system_ext/etc/fonts.xml
+do
+ [ -f "$x" ] || continue
+ echo "XML_EMOJI $x"
+ grep -io '[A-Za-z0-9._-]*emoji[A-Za-z0-9._-]*\.ttf' "$x" \
+  | sort -u | while read -r n
+ do
+  if [ -f "/system/fonts/$n" ]
+  then echo "  [OK] $n"
+  else echo "  [MISS] $n"
+  fi
+ done
+done
 for p in \
  /data/adb/modules/selffont/module.prop \
  /data/adb/modules/selffont-bench/module.prop
