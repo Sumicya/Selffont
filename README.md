@@ -54,37 +54,9 @@ su -c reboot                                            # 或手动重启
 
 若 `cp` 被 SELinux 拦：先在 Termux 里 `cp "$ZIP" ~/storage/downloads/`（`termux-setup-storage` 给的软链），再 `su -c 'cp /sdcard/Download/<文件名> /data/local/tmp/'` 后照上装。
 
-### 运行期换字体：本机不支持
+### 模块安装
 
-**结论先写**：这台设备（一加 / Android 16 / SDK 36 / KernelSU 3.3.1 / 内核 6.6.118-android15 GKI）
-**不支持运行期换字体**。换字体 = 改模块 → **重启**。`hotswap.sh` 现在只剩两件事：报告状态、
-清残留（`status` / `panic`），文件里没有任何发起挂载的语句。
-
-**四条路，各自的原样证据**：
-
-| 路 | 做法 | 真机原样输出 | 结论 |
-| --- | --- | --- | --- |
-| ① | 内核 overlay 带 upperdir（`lowerdir=/system/fonts,upperdir=/data/adb/selffont/upper,workdir=…/work`） | `mount: 'overlay'->'/system/fonts': Invalid argument`（加 `userxattr` 同样 EINVAL） | 挂不上：`/system/fonts` 上已有 KernelSU 的开机 overlay，lowerdir 是 erofs，内核直接拒 |
-| ② | 逐文件 bind（新字体名先在 `/system/fonts` 建占位） | `can't create /system/fonts/Selffont-WenYuanRoundedSCVF.ttf: Read-only file system` | 路本身不成立：bind 不能新增文件，新名字只能写只读分区 |
-| ③ | 改模块目录 + KernelSU `hot_install` 触发重挂 | 探针文件在 `/system/fonts` 里不出现 | `/system/fonts` 是**开机快照**，运行期改模块目录不重挂（`hot_install.rs:145-150` 也不重挂分区） |
-| ④ | `cmd font update` 让 FontManagerService 重读 | 需要签名；`install-debug-cert` 限 debuggable 包 | 非系统签名的模块调不动 |
-
-**它留下的东西怎么清**（上一版真的留过：`/data/adb/selffont/merged` 里 246 个 0 字节文件，
-`/proc/mounts` 里 `/dev/block/dm-76`（`/data`）挂在 `/system/fonts` 之上）：
-
-```sh
-su -c 'sh /data/adb/modules/selffont/hotswap.sh status'   # 本机不支持 + 残留层数（带 mnt_id 与来源）
-su -c 'sh /data/adb/modules/selffont/hotswap.sh panic'    # 只摘能认定是本模块留下的层，删工作目录与账
-```
-
-`panic` 认三种形状：挂在 `/system/fonts` 上且 fstype 不是 `overlay` 的那层（上一版整目录 bind
-的残留）、挂载点在 `/data/adb/selffont/` 之下的、super options 里 `upperdir=` 指向我们 upper 的。
-同路径有多层时只摘顶层，摘不掉的写「重启后会消失」。字体模块不提供管理器「操作」页。
-
-**还剩一条没验的路**：进程内（LSPosed）——反射读 `Typeface.sSystemFontMap` 换家族、hook
-`Typeface.createFromFile` 重定向文件。**已实现**为模块 `sumicya.selffont.hotswap`（工作流 `hotswap`，
-产物 `hotswap-<五段版本>`，可直装），用法与判读表见 [`docs/hotswap-lsposed.md`](docs/hotswap-lsposed.md)。
-**未真机验证。**
+模块只安装系统字体；不提供管理器操作页或运行期换字体。修改模块后需要重启。
 
 ### 进程内路线（探针，未验）
 
@@ -107,38 +79,13 @@ su -c 'sh /data/adb/modules/selffont/hotswap.sh panic'    # 只摘能认定是�
 `/system/fonts/<name>` 重定向到同名 `/data` 文件；作用域先只留设置应用，验收看 logcat 的替换
 条数、设置界面截图、去掉作用域重启应用后恢复原样。
 
-### 火狐
+### 浏览器
 
-Gecko 不读系统的 `fonts.xml` 选家族：字体清单来自 Android 系统字体 API，选谁看它自己 `font.name-list.*` 里硬编码的**家族名**。所以字体装好了，Firefox 也不一定用——要单独接一次，走 GeckoView 官方的原生机制，不需要 LSPosed、不改 APK：
-
-```sh
-su -c 'sh /data/adb/modules/selffont/firefox.sh'          # 接入
-su -c 'sh /data/adb/modules/selffont/firefox.sh remove'   # 退出
-```
-
-`firefox.sh` 只做两件事：把 `geckoview-config.yaml` 放到 `/data/local/tmp/org.mozilla.firefox-geckoview-config.yaml`，再把 Firefox 设成 Android「调试应用」（`am set-debug-app --persistent`，重启后仍在）——GeckoView 只在这两种情况下读那份配置。配置里每条首选项都只**插入**不清空，后面原样保留 Gecko 自己的回退链（整条覆盖会掐断回退，那才是缺字的来源）。谁排在最前，看这个泛型在系统里本来是什么字体：`sans-serif` / `serif` / `emoji` 本来就是主字体（`serif` 是旧数字字件、`sans-serif` 是度量空壳），主字体在最前是把火狐改掉的恢复回来；`monospace` / `cursive` / `fantasy` 本来是 Droid Sans Mono / Dancing Script / Coming Soon（`fonts.xml` 的 `monospace` / `cursive` / `casual`），**本来是什么字体就保持什么字体**，主字体只紧随其后兜这些字体没有的 CJK。
-
-**花体 / 小型大写（Unicode 字符本身，如 𝓐𝓑𝓒、ᴀʙᴄ）**——这类字符不选字体，走逐字回退，而 Gecko 的逐字回退**不读 fonts.xml 顺序**（先按字符语言组查 `font.name-list.*`，再全清单乱序扫描），选中的兜底字体和系统不同 → 同一字符两副面孔。修法 = 让火狐的回退链与 fonts.xml 同序：
-
-- 数学字母数字区（𝓐𝓑𝓒）的语言组是 `x-math`，Gecko 在 Android 的默认名单全是桌面数学字体（设备上没有）——配置补上 x-math 三条（前置主字体）；
-- 其余语言组的名单，构建时把模块补充字库的**内部家族名按 fonts.xml 顺序**追加到每条 `font.name-list.*` 末尾（火狐只认字件内部名，构建期现场从基础包读取）；
-- 配置是 `firefox.sh` 装的拷贝：**模块更新时 `customize.sh` 检测到已接入就按当前开关状态重生成**，不用记得重放 `firefox.sh`，也不会把你切过的网页字体开关覆盖掉。
-
-**泛型与家族名的坑**（CSS 写法不同，路径完全不同）：
-
-- 泛型关键字（`font-family: cursive/fantasy`，不带引号）：all.js 的 Android 段只有 `cursive.x-unicode/x-western` 默认、`fantasy` 一个都没有，zh/ja/ko 下解析成空字体组落平台默认——配置把 cursive/fantasy × 7 语言组补齐。
-- 带引号的家族名（`"cursive"`、`"sans-serif-smallcaps"`）：走名字解析，而 Gecko 的字体清单只收**写进系统配置的字件**。曾试过给这些别名各发一枚「别名字件」（家族名 = 别名、无字形），2026-10-05 真机实测（OnePlus / ColorOS 16）**解析不到**：20 个空格的宽度与默认链完全相同，别名字件的 0.5em 空格没有出现。又因为每条 `font.name-list.*` 都被我们前置了主字体，命中与不命中最终渲染一致——既不可见也无收益，**已删除**（`build.py` 不再产别名字件、也无 `--no-alias-fonts` 开关）。
-- 网页**自带的 webfont**（站内装饰字体、Google Fonts、图标字体）：不读系统清单，字体 pref 管不到，只有 `browser.display.use_document_fonts` 一个开关——**默认压成主字体**（全系统同一副面孔）。放行的两条路：打包时 `--keep-web-fonts`（当默认值烧进 zip），或运行时用命令 `su -c 'sh /data/adb/modules/selffont/web-fonts.sh keep'`（状态存 `/data/local/tmp/selffont-web-fonts.state`）。放行后网页按自己的字体渲染、图标字体正常，代价是网页上的装饰字体不再是主字体；`web-fonts.sh status` 看当前状态。
-- CSS `font-variant: small-caps` 由基础字体合成：基础字体是主字体，小型大写就是主字体。
-
-验证：`logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'config\|prefs'`，应出现 `Adding debug configuration from:` 与 `Adding prefs from debug config`。
-
-emoji：Gecko 在 Android 上认的彩色字体是 `SamsungColorEmoji` / `Noto Color Emoji` / `Noto Color Emoji Flags`（对 emoji 表现字符它优先选带彩色的那张，所以前置不挡彩色）；包内字体到底覆盖到哪个码位，拿 fontTools 查 cmap 即可——先拿数据，再谈 Gecko。
+模块不提供浏览器专用开关或配置。网页字体由浏览器决定。
 
 ### 装完自查（约一分钟）
 
 1. 系统：设置里随便看几行字——字形变圆即生效；通知栏角标数字不再偏低/切下沿（度量归一修复的目标）。
-2. 火狐：`logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'config\|prefs'` 应有两行；没有就先跑 `firefox.sh`。
 3. emoji：拿一个较新的 emoji 看是否彩色；想看包内覆盖上限，用 fontTools 查 cmap（没有随包报告——查 cmap 是一行的事）。
 4. 复原：卸载 = KSU 删模块 + 重启，一切回到系统自带字体。
 
@@ -176,7 +123,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 python3 tools/deadcode.py                          # 死码单独跑：非 0 即挂
 .venv/bin/python build.py --build 47 --day 3 --date 26.10.6   # 或手工传三段(离线;缺一段就报错不出包)
 .venv/bin/python build.py --font 文件或URL --base 本地ZIP或URL
-.venv/bin/python build.py --keep-web-fonts         # 放行网页自带字体（默认压成主字体）
 
 # 改一个字的预览路径：只编选中的字，17 秒出母版对照图（全量构建约 53 分钟）
 .venv/bin/python build.py --preview 鬱響鬢 --compare 母版.ttf
@@ -279,7 +225,6 @@ gh api --paginate repos/Sumicya/Selffont/actions/workflows/hotswap.yml/runs \
 - 只支持带 `font_fallback*.xml` 的设备（Android 15+）：装在没有该文件的机器上会中止安装。装机核对过：Android 16 / OnePlus / KernelSU 一台。其中**配置层有命令输出为证**（三份配置的 `grep -c`、`/proc/mounts`）；**渲染层只有 2026-10-05 当次目视，未留图像**（系统字形变圆、火狐网页字体开关切换生效都属这一类）；别名字件实验留下了可复核的量化依据（20 个空格宽度与默认链相同、0.5em 未出现），判定无效后已删除。其他平台自担风险。**未验证**：纯 AOSP 机器的配置路径、CJK 语言区改动——装机核对清单见下方「未验证项的真机清单」。
 - 本仓库是 [MFGA](https://github.com/Numbersf/MakeFontsGreatAgain) 的 fork。上游领先的提交只动它自己的 Xposed 侧与文档（`fonts/`、`fonts.xml` 从 1717180003 起未变，已逐字节比对）：用 `-s ours` 记录了祖先关系（不再显示「落后」），但**不取它的代码**，只取字体资源（见 `LICENSES.md`）。
 - `fonts.xml` 里的字体名是「设备自带 + 基础包补充」的并集：基础包只带设备没有的补充字库（Plangothic、天珩、Unicode 新平面、SourceSansPro、ZDigit 等），Noto 全套与其余 OEM 字体由设备提供，不打包（`MiSans` 不要，引用已在构建期清掉，见「功能」）。引用两边都没有的字体只会让该条目失效，不中断渲染、也没法在构建期判断——构建只打一行摘要，不出名单。
-- 火狐的家族名单来自 Gecko 自己的 `all.js`（Android 段），随 Firefox 版本可能变；名单变了 `firefox.sh install` 重放一次即可，不匹配时 Gecko 只是回到自己的默认字体。
 - MFGA 基础包只取字体资源，绝不执行其代码（归属见 `LICENSES.md`）。
 - 主字体必须能被 fontTools 解析；`.ttf`/`.otf`/`.ttc` 之外的后缀、缺空壳的基础包都直接拒绝。单个文件的主字体必须是含 `wght` 轴的可变字体（否则无法声明 `supportedAxes`）；多档静态只能像 `MARUKO_SC` 那样成组给出。自研汉字字件是**可变字体**，装机表现与主字体同一条路径，未单独验证。
 
@@ -388,13 +333,13 @@ gh api --paginate repos/Sumicya/Selffont/actions/workflows/hotswap.yml/runs \
 
 ### 未验证项的真机清单
 
-**已真机验证**（2026-10-05，一加 / ColorOS 16 / Android 16 / KernelSU）：① 系统字体生效——三份配置（`/system/etc/font_fallback.xml`、`/system_ext/etc/fonts_base.xml`、`/system_ext/etc/fonts_ule.xml`）替换后字形变圆，模块版本 `26.10.5.23.86`；② 火狐网页字体开关（运行时「操作」按钮 / `web-fonts.sh keep|block|toggle`）切换生效；③ 别名字件已实测**无效**并删除（见「火狐」一节「泛型与家族名的坑」）。**2026-10-07 装机核对（配置层已核对，渲染层未验证）**（同一台设备）：装「清掉 MiSans 引用（10-06）+ 卡开机修复 + 语言区改法 + 五个命名族恢复本来字体（10-07）」之后的构建，**正常开机、不再重启循环**，三条自查 **8 / 0 / 3** —— `grep -c Selffont /system_ext/etc/fonts_base.xml` = **8**（与构建期「主字体被 8 族引用：匿名回退区 + `serif` + CJK 语言区」逐项吻合）、`grep -ci misans` = **0**、`grep -aic mfga /proc/mounts` = **3**（模块已挂载）。**这三条只覆盖配置层**：证明设备上那份配置的内容符合构建预期、模块挂上了；**渲染层没有任何证据**——字形是否变圆、角标数字是否被切、等宽是否回到 Droid Sans Mono，都不在这三条命令的射程里，需要设备截图，取证命令与存放位置见 `docs/evidence/`。**仍无真机数据**：⓪ **热切换（`action.sh` / `hotswap.sh`）2026-10-31 在真机上第一次跑就全挂**（30 个文件没挂上、`nsenter: Unknown option 'bind'`、`verify` 空账判过），已改成 init 命名空间里一次 overlayfs + `nsenter … sh __ns`；改后的状态是**真机未验证**：overlayfs 能不能在这个 init 命名空间挂上、`nsenter` 是否被 SELinux 放行、`cmd font update` 是否真推新 Typeface、软重启 system_server 后是否全局重读，四件都等真机原样输出；① 纯 AOSP（非 ColorOS）机器上的 `font_fallback.xml` 路径；② 三项只影响观感、不影响开机的观察——生僻字是否仍渲染成圆体（清掉 MiSans 后这些字改由补充字库接管）、终端 / 代码类 App 的等宽字体是否回到 Droid Sans Mono（不该是圆体）、WebView 的 `font-variant: small-caps` 会不会去查 `sans-serif-smallcaps`；③ artifact「包直出」格式实测用的是哪个包未记录（`.102` 旧格式解一层、`.103` 起直接刷，两者字体配置相同）。装上一分钟后按顺序看三条，任一条不对就按对应的回退走：
+**历史记录（旧版，含已删除功能）**。**已真机验证**（2026-10-05，一加 / ColorOS 16 / Android 16 / KernelSU）：① 系统字体生效——三份配置（`/system/etc/font_fallback.xml`、`/system_ext/etc/fonts_base.xml`、`/system_ext/etc/fonts_ule.xml`）替换后字形变圆，模块版本 `26.10.5.23.86`；② 火狐网页字体开关（运行时「操作」按钮 / `web-fonts.sh keep|block|toggle`）切换生效；③ 别名字件已实测**无效**并删除（见「火狐」一节「泛型与家族名的坑」）。**2026-10-07 装机核对（配置层已核对，渲染层未验证）**（同一台设备）：装「清掉 MiSans 引用（10-06）+ 卡开机修复 + 语言区改法 + 五个命名族恢复本来字体（10-07）」之后的构建，**正常开机、不再重启循环**，三条自查 **8 / 0 / 3** —— `grep -c Selffont /system_ext/etc/fonts_base.xml` = **8**（与构建期「主字体被 8 族引用：匿名回退区 + `serif` + CJK 语言区」逐项吻合）、`grep -ci misans` = **0**、`grep -aic mfga /proc/mounts` = **3**（模块已挂载）。**这三条只覆盖配置层**：证明设备上那份配置的内容符合构建预期、模块挂上了；**渲染层没有任何证据**——字形是否变圆、角标数字是否被切、等宽是否回到 Droid Sans Mono，都不在这三条命令的射程里，需要设备截图，取证命令与存放位置见 `docs/evidence/`。**仍无真机数据**：⓪ **热切换（`action.sh` / `hotswap.sh`）2026-10-31 在真机上第一次跑就全挂**（30 个文件没挂上、`nsenter: Unknown option 'bind'`、`verify` 空账判过），已改成 init 命名空间里一次 overlayfs + `nsenter … sh __ns`；改后的状态是**真机未验证**：overlayfs 能不能在这个 init 命名空间挂上、`nsenter` 是否被 SELinux 放行、`cmd font update` 是否真推新 Typeface、软重启 system_server 后是否全局重读，四件都等真机原样输出；① 纯 AOSP（非 ColorOS）机器上的 `font_fallback.xml` 路径；② 三项只影响观感、不影响开机的观察——生僻字是否仍渲染成圆体（清掉 MiSans 后这些字改由补充字库接管）、终端 / 代码类 App 的等宽字体是否回到 Droid Sans Mono（不该是圆体）、WebView 的 `font-variant: small-caps` 会不会去查 `sans-serif-smallcaps`；③ artifact「包直出」格式实测用的是哪个包未记录（`.102` 旧格式解一层、`.103` 起直接刷，两者字体配置相同）。装上一分钟后按顺序看三条，任一条不对就按对应的回退走：
 
 1. 基础项：系统字体变圆、角标数字正常 → 模块本身生效（ColorOS 上已通过；纯 AOSP `font_fallback.xml` 路径尚未在非 ColorOS 机器上验证）。
 2. 火狐接入：`logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'config\|prefs'` 出现 `Adding debug configuration from:` 与 `Adding prefs from debug config` 两行。
-3. 网页字体（**已真机验证**）：开一个图标站点（如 FontAwesome 示例页）——**默认压掉**时图标会显示成方块/异常，这是预期代价；用 `web-fonts.sh keep` 切成「放行」（`web-fonts.sh status` 可核对），再重启火狐，图标恢复。两种表现都算「按设计工作」，选哪种看你要全系统同一副面孔还是保图标。
+3. 网页字体：由浏览器及网页决定，模块不再提供网页字体开关。
 
-回退都不用卸载：开关随时可切；要回到旧行为就重新打包（`--keep-web-fonts`）→ KSU 装新 zip → 重启。
+卸载模块并重启可停用模块字体。
 
 ## 许可证
 

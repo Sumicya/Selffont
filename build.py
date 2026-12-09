@@ -213,7 +213,6 @@ CJK_LANGS = {"zh", "ja", "ko"}  # 语言区里主字体要接管的 BCP-47 主�
 UNWANTED_FONTS = re.compile(r"misans", re.I)
 # 火狐名单里谁排最前，按这个泛型在系统里本来是什么字体（fonts.xml 的命名家族）定：
 # monospace=DroidSansMono.ttf / cursive=DancingScript-Regular.ttf / casual=ComingSoon.ttf
-NATIVE_FIRST = {"monospace": "Droid Sans Mono", "cursive": "Dancing Script", "fantasy": "Coming Soon"}
 WEIGHTS = range(100, 1000, 100)
 BLANK_CATEGORIES = {"Cc", "Cf", "Zs", "Zl", "Zp", "Mn"}  # 合法空白：空格/控制/非间距组合符
 # 韩文填空符：U+115F 初声填空／U+1160 中声填空。这两码位的正确字形就是空白
@@ -228,39 +227,6 @@ DEV_VERSION = "dev"     # 仓库里的非发行默认：没盖戳就不假装有
 DATE_RE = r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])"
 VERSION_RE = re.compile(rf"^{DATE_RE}\.([1-9]\d*)\.([1-9]\d*)$")       # 五段：日期.当日序号.总序号
 VERSION_RE4 = re.compile(rf"^{DATE_RE}\.([1-9]\d*)$")                   # 四段：本地手工省略 --day 时用（CI 自动取数不走这条路径）
-
-# 网页自带字体开关：模板默认压掉（全系统同一副面孔）；--keep-web-fonts 放开（图标字体等要它）。
-# 表示法与 module/web-fonts.sh 完全一致：生效 = pref 行原样，放行 = 该行加 Selffont:keep 标记注释。
-WEB_FONT_PREF = "browser.display.use_document_fonts: 0"
-WEB_FONT_ACTIVE = f"  {WEB_FONT_PREF}"
-WEB_FONT_KEPT = f"  # Selffont:keep {WEB_FONT_PREF}"
-
-
-def name_list_ok(line: str) -> None:
-    """一条 font.name-list 首选项的校验：开头由 NATIVE_FIRST 定，主字体紧随其后且只出现一次。
-
-    本来是什么字体就保持什么字体（monospace / cursive / fantasy），火狐篡改掉的才恢复（其余泛型
-    系统里本来就是主字体，主字体排最前）。构建期尾链只往名单末尾追加，文渊不该被追加第二遍。
-    """
-    key, raw = (part.strip() for part in line.split(":", 1))
-    names = [item.strip() for item in raw.strip('"').split(",")]
-    parts = key.split(".")
-    native = NATIVE_FIRST.get(parts[2] if len(parts) > 2 else "")
-    head = [native, RENAME] if native else [RENAME]
-    assert names[:len(head)] == head, f"{key} 名单开头应是 {head}：{line}"
-    assert names.count(RENAME) == 1, f"{key} 主字体只该出现一次：{line}"
-    assert not UNWANTED_FONTS.search(raw), f"名单里不该有不要的厂商字体：{line}"
-
-
-def apply_web_font_switch(config: str, keep: bool) -> str:
-    """把配置置成目标状态（幂等）：keep 注释掉 pref 行（放行），否则还原（压掉）；找不到那一行就报错。"""
-    wanted, other = (WEB_FONT_KEPT, WEB_FONT_ACTIVE) if keep else (WEB_FONT_ACTIVE, WEB_FONT_KEPT)
-    if re.search(rf"^{re.escape(wanted)}$", config, re.M):
-        return config
-    if not re.search(rf"^{re.escape(other)}$", config, re.M):
-        raise ValueError(f"模板里找不到网页字体开关行（{WEB_FONT_PREF}）：请检查 module/geckoview-config.yaml")
-    return re.sub(rf"^{re.escape(other)}$", wanted, config, count=1, flags=re.M)
-
 
 def warn(message: str) -> None:
     print(f"WARNING: {message}", file=sys.stderr)
@@ -839,7 +805,7 @@ def font_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
 
 def build(base: str | None = None, font: str | None = None, output: Path | None = None,
           build_num: str | None = None, day: str | None = None, date: str | None = None,
-          query: bool = False, keep_web_fonts: bool = False,
+          query: bool = False,
           supplemental_font_sources: tuple[dict, ...] | None = None,
           passthrough_mother: str | None = None,
           module_id: str | None = None, fixture: bool = False) -> list[str]:
@@ -972,7 +938,6 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         references = [(node.text or "").strip() for node in xml_root.iter("font")]
         referenced = set(references)
         member_by_file = {PurePosixPath(member.filename).name: member for member in members}
-        extra_by_file = {extra["filename"]: extra for extra in supplementals}
         extra_names = {extra["filename"] for extra in supplementals}
         for extra in supplementals:
             filename = extra["filename"]
@@ -1050,38 +1015,8 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                 raise ValueError(f"默认族 sans-serif 引用了不打包的字件 {missing_carrier}："
                                  "这一族开机就要用，不能靠设备自带")
 
-        # 火狐 pref 尾链：火狐的逐字回退不读 fonts.xml，逐字兜底时全清单乱序扫描，选中的字体和系统
-        # 不同（花体/生僻字符两副面孔）。把补充字库的内部家族名按 fonts.xml 顺序追加到每条名单末尾，
-        families, done = [], set()
-        for node in xml_root.iter("font"):
-            fname = (node.text or "").strip()
-            if fname in done or fname in (name, CARRIER) or fname in OLD_PRIMARY:
-                continue
-            done.add(fname)
-            member = member_by_file.get(fname)
-            if fname in extra_by_file:
-                # 同名字件以补充字体为准（上面已把基础包里的旧副本排除在打包之外），家族名也取它的。
-                family = extra_by_file[fname]["family"]
-            elif member:
-                try:
-                    with TTFont(io.BytesIO(archive.read(member)), lazy=True) as font:
-                        family = font["name"].getDebugName(16) or font["name"].getDebugName(1)
-                except Exception:  # 坏字件跳过，不影响构建
-                    continue
-            else:
-                continue  # 设备自带（读不到内部名），交给系统
-            if family and family not in families:
-                families.append(family)
-        config = (ROOT / "module/geckoview-config.yaml").read_text(encoding="utf-8")
-        if families:
-            tail = ", ".join(families)
-            config = re.sub(r'^(  font\.name-list\.[^:]+: ")([^"]*)(")$',
-                            lambda match: f"{match.group(1)}{match.group(2)}, {tail}{match.group(3)}",
-                            config, flags=re.M)
-
-        config = apply_web_font_switch(config, keep_web_fonts)
         output.parent.mkdir(parents=True, exist_ok=True)
-        write_module(output, archive, bundled, name, packaged, xml, prop, config, supplementals,
+        write_module(output, archive, bundled, name, packaged, xml, prop, supplementals,
                      cjk_font, legacy, cjk_file=cjk_file, coverage=coverage,
                      primary_license=primary_is_mother or PRIMARY_SHA256 == MOTHER_SHA,
                      strict_emoji=supplemental_font_sources is None,
@@ -1108,14 +1043,13 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
           f"其中 {len(device_supplied)} 个由设备自带（明细见包内 coverage.txt）")
     if cjk_font:
         print(f"  汉字母版 {glyph_count} 字 / {len(cjk_font) / 1e6:.1f} MB")
-    print("  网页自带字体：放行（--keep-web-fonts）" if keep_web_fonts else "  网页自带字体：压成主字体")
     for message in warnings:
         warn(message)
     return warnings
 
 
 def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.ZipInfo],
-                 name: str, packaged: bytes, xml: bytes, prop: str, config: str,
+                 name: str, packaged: bytes, xml: bytes, prop: str,
                  supplementals: list[dict], cjk_font: bytes = b"", legacy: bytes = b"",
                  cjk_file: str | None = None, coverage: str = "",
                  primary_license: bool = False, strict_emoji: bool = True,
@@ -1167,9 +1101,8 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         if coverage:
             destination.writestr("coverage.txt", coverage.encode("utf-8"))
         destination.writestr("module.prop", prop)
-        destination.writestr("geckoview-config.yaml", config)  # 静态模板 + 构建期尾链
         for path in sorted((ROOT / "module").rglob("*")):
-            if path.is_file() and path.name not in ("module.prop", "geckoview-config.yaml"):
+            if path.is_file() and path.name != "module.prop":
                 destination.write(path, path.relative_to(ROOT / "module").as_posix())
         destination.write(ROOT / "LICENSES.md", "LICENSES.md")
         if "LICENSES.md" in archive.namelist():  # 基础包归属说明，只取文本不取代码
@@ -1887,14 +1820,13 @@ def build_end_to_end():
         with zipfile.ZipFile(output) as archive:
             members = set(archive.namelist())
             for expected in ("module.prop", "LICENSES.md", "customize.sh",
-                             "firefox.sh", "web-fonts.sh", "hotswap.sh", "skia.sh",
-                             "geckoview-config.yaml",
+                             "skia.sh",
                              "font_fallback.xml", "fonts-insert.xml",
                              "system/fonts/NotoMusic-Regular.ttf", "licenses/NotoMusic-OFL.txt",
                              "system/fonts/P-Regular.ttf", "system/fonts/Roboto-Regular.ttf",
                              "system/fonts/NotoSansPro.otf", "licenses/MFGA-base-LICENSES.md"):
                 assert expected in members, f"缺成员 {expected}"
-            for absent in ("action.sh", "report.json", "system/fonts/DeadWeight.ttf",
+            for absent in ("action.sh", "hotswap.sh", "gms-fonts.sh", "firefox.sh", "web-fonts.sh", "geckoview-config.yaml", "report.json", "system/fonts/DeadWeight.ttf",
                            "fonts.xml", "font_fallback_cjkvf.xml"):
                 assert absent not in members, f"不该有的成员 {absent}"
             # 文渊下线（2026-11-16 主人令）：包里任何一个成员名都不许带它，字件、许可、配置都算。
@@ -1904,15 +1836,10 @@ def build_end_to_end():
             installed_prop = archive.read("module.prop").decode()
             assert "version=26.9.30.2.9" in installed_prop and "\nversionCode=9\n" in installed_prop, installed_prop
             assert (archive.getinfo("customize.sh").external_attr >> 16) == stat.S_IFREG | 0o755
-            assert (archive.getinfo("hotswap.sh").external_attr >> 16) == stat.S_IFREG | 0o755, \
-                "热切换脚本没进包或没有可执行位"
             assert (archive.getinfo("system/fonts/P-Regular.ttf").external_attr >> 16) == stat.S_IFREG | 0o644
             packaged = archive.read("system/fonts/P-Regular.ttf")
             xml = archive.read("font_fallback.xml").decode()
             legacy = archive.read("fonts-insert.xml").decode()
-            config = archive.read("geckoview-config.yaml").decode()
-            assert "  layout.css.font-variations.enabled: true" in config.splitlines(), \
-                "ZIP 内 Gecko 配置未开启 CSS 可变字体支持"
             music_packaged = archive.read("system/fonts/NotoMusic-Regular.ttf")
             music_license_packaged = archive.read("licenses/NotoMusic-OFL.txt")
 
@@ -1939,7 +1866,6 @@ def build_end_to_end():
         assert "NotoMusic-Regular.ttf" in xml
         assert music_packaged == music_font_path.read_bytes()
         assert b"SIL OPEN FONT LICENSE Version 1.1" in music_license_packaged
-        assert ", Noto Music\"" in config, "补充 OFL 字体家族未追加到 Gecko 尾链"
         music_cmap = TTFont(io.BytesIO(music_packaged)).getBestCmap() or {}
         assert sum(0x1D100 <= codepoint <= 0x1D1FF for codepoint in music_cmap) >= 200
         # 单一配置、单一写法：主字体一律「一条 supportedAxes 字件」，接管家族与旧版一致。
@@ -1969,22 +1895,6 @@ def build_end_to_end():
         assert not any("P-Regular.ttf" in [(n.text or "").strip() for n in f.findall("font")]
                        and len(f.findall("font")) > 1 for f in locale), "语言区不许混主字体与其他字件（真机卡开机）"
         assert "MiSans" not in xml, "包内配置不该引用 MiSans"
-        # 尾链：补充字库内部家族名按 fonts.xml 顺序拼进每条名单，开头（本来字体或主字体）不动。
-        assert ", Noto Sans Pro, Noto Music\"" in config, "补充字体尾链顺序未拼进火狐配置"
-        for line in config.splitlines():
-            if line.strip().startswith("font.name-list."):
-                name_list_ok(line)
-
-        # --keep-web-fonts 时那一行应带 Selffont:keep 标记。
-        test_build(base=str(base), font=str(regular), output=output, build_num="9", day="2", date="26.9.30",
-              keep_web_fonts=True)
-        with zipfile.ZipFile(output) as archive:
-            kept = archive.read("geckoview-config.yaml").decode()
-            assert re.search(rf"^{re.escape(WEB_FONT_KEPT)}$", kept, re.M), "网页字体未放行"
-            assert not re.search(rf"^{re.escape(WEB_FONT_ACTIVE)}$", kept, re.M), "放行后 pref 仍生效"
-            for line in kept.splitlines():  # 放行后名单本身仍完整、开头仍是本来字体或主字体
-                if line.strip().startswith("font.name-list."):
-                    name_list_ok(line)
         # 没有五段版本数据就不出包（规范：取数失败停止出包和上传）。
         try:
             test_build(base=str(base), font=str(regular), output=tmp / "out" / "nostamp.zip")
@@ -2242,67 +2152,6 @@ def ci_version_numbering():
     # 母版那条：5 条当日运行顶到保留上限、但有 `build-` 产物锚点，照常算。
     capped_build = [run(number, f"2026-10-27T0{number % 10}:10:00+00:00") for number in (320, 321, 322, 323, 324)]
     assert ci_version_numbers(capped_build, [art(f"build-{today}.1.320", 2)], 324, now, "build-")[1] == 5
-
-
-# ---------------------------------------------------------------- 火狐（Gecko）接入
-
-@check
-def firefox_bridge():
-    """火狐接入：首选项只前置不清空 + install/remove 行为（PATH 上的 am 用替身）。"""
-    config = (ROOT / "module/geckoview-config.yaml").read_text(encoding="utf-8")
-    assert config.startswith("prefs:\n") or "\nprefs:\n" in config, "Gecko 配置必须只有 prefs 段"
-    assert "  layout.css.font-variations.enabled: true" in config.splitlines(), \
-        "Gecko 必须启用 CSS 可变字体支持，才能按 ital 轴绘制真斜体"
-    lines = [line.strip() for line in config.splitlines() if line.strip().startswith("font.name-list.")]
-    assert len(lines) >= 20, f"首选项太少：{len(lines)}"
-    for line in lines:  # 只插入不清空：开头是谁由 NATIVE_FIRST 定，后面原样保留 Gecko 默认回退链
-        name_list_ok(line)
-
-    # 泛型缺口修复：Gecko 在 Android 只有 cursive.x-unicode/x-western 默认、fantasy 一个都没有，
-    # 其余语言组解析成空字体组落到平台默认。CJK 与西文的 cursive/fantasy 必须都在位。
-    keys = {line.split(":", 1)[0].strip() for line in lines}
-    for generic in ("cursive", "fantasy"):
-        for lang in ("x-unicode", "x-western", "zh-CN", "zh-TW", "zh-HK", "ja", "ko"):
-            assert f"font.name-list.{generic}.{lang}" in keys, f"{generic}.{lang} 缺失（空字体组）"
-    # 花体 Unicode（𝓐𝓑𝓒）的语言组是 x-math:Gecko 默认名单是桌面数学字体，Android 全缺。
-    for key in ("serif.x-math", "sans-serif.x-math", "monospace.x-math"):
-        assert f"font.name-list.{key}" in keys, f"{key} 缺失（逐字回退乱选）"
-    assert config.count('"') % 2 == 0, "引号不配对"
-    # 网页自带 webfont 不读系统清单：默认压掉（激进设定）；--keep-web-fonts / 管理器按钮才放行。
-    assert re.search(rf"^{re.escape(WEB_FONT_ACTIVE)}$", config, re.M), "文档字体未默认压掉"
-    kept = apply_web_font_switch(config, True)
-    assert re.search(rf"^{re.escape(WEB_FONT_KEPT)}$", kept, re.M), "--keep-web-fonts 未生效"
-    assert not re.search(rf"^{re.escape(WEB_FONT_ACTIVE)}$", kept, re.M), "放行后 pref 仍生效"
-    assert apply_web_font_switch(kept, True) == kept, "置 keep 不幂等"
-    assert re.search(rf"^{re.escape(WEB_FONT_ACTIVE)}$", apply_web_font_switch(kept, False), re.M), "变不回压"
-    assert apply_web_font_switch(config, False) == config, "默认路径不该改动配置"
-    for template in ("prefs:\n  # 开关行丢了\n", config.replace(WEB_FONT_ACTIVE, "  # 丢了标记")):
-        try:  # 开关行不在时必须报错，不许静默出一个没开关的包
-            apply_web_font_switch(template, True)
-            raise AssertionError("开关行缺失未被拒绝")
-        except ValueError:
-            pass
-
-    with sandbox() as tmp:
-        shim, calls = tmp / "bin", tmp / "calls"
-        shim.mkdir()
-        (shim / "am").write_text(f'#!/bin/sh\necho "am $*" >> {calls}\n')
-        (shim / "am").chmod(0o755)
-        data = tmp / "local/tmp"
-        env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}",
-               "FIREFOX_DATA_DIR": str(data), "FIREFOX_PACKAGE": "org.mozilla.firefox"}
-
-        result = sh([str(ROOT / "module/firefox.sh")], env)
-        assert result.returncode == 0, result.stderr
-        target = data / "org.mozilla.firefox-geckoview-config.yaml"
-        assert target.read_bytes() == (ROOT / "module/geckoview-config.yaml").read_bytes(), "配置没原样落地"
-        assert "am set-debug-app --persistent org.mozilla.firefox" in calls.read_text()
-
-        result = sh([str(ROOT / "module/firefox.sh"), "remove"], env)
-        assert result.returncode == 0 and not target.exists(), result
-        assert "am clear-debug-app" in calls.read_text()
-
-        assert sh([str(ROOT / "module/firefox.sh"), "wat"], env).returncode == 2, "未知参数应报用法错"
 
 
 # ---------------------------------------------------------------- 模块安装脚本
@@ -2808,53 +2657,6 @@ def install_scripts():
         result = sh([str(harness)], env)
         assert result.returncode != 0 and "ABORT" in result.stderr, result
 
-        # 模块更新刷新火狐配置拷贝：未接入（文件不在）不碰；已接入（文件在）换新。
-        (modpath / "system/fonts/Any-Name.ttf").write_bytes(b"font")
-        bridge_dir = tmp / "bridge"
-        bridge_dir.mkdir()
-        env = {**env, "FIREFOX_DATA_DIR": str(bridge_dir)}
-        result = sh([str(harness)], env)
-        assert result.returncode == 0 and "已刷新火狐配置" not in result.stdout, "未接入不该刷新"
-        bridge = bridge_dir / "org.mozilla.firefox-geckoview-config.yaml"
-        bridge.write_text("stale\n")
-        result = sh([str(harness)], env)
-        assert result.returncode == 0 and "已刷新火狐配置" in result.stdout, result.stdout
-        refreshed = bridge.read_text(encoding="utf-8")
-        assert refreshed != "stale\n" and "font.name-list" in refreshed, "配置没换成新版"
-
-        # web-fonts.sh：状态文件记选择、副本立刻刷新、更新时不被覆盖。
-        web = modpath / "web-fonts.sh"
-        assert_shell_syntax(web)
-        state = bridge_dir / "selffont-web-fonts.state"
-        assert sh([str(web), "status"], env).stdout.strip().startswith("网页自带字体 = 压成主字体")
-        assert sh([str(web), "wat"], env).returncode == 2, "未知参数应报用法错"
-        result = sh([str(web), "keep"], env)
-        assert result.returncode == 0 and state.read_text().strip() == "keep", result
-        assert re.search(rf"^{re.escape(WEB_FONT_KEPT)}$", bridge.read_text(encoding="utf-8"), re.M), \
-            "keep 没写进配置副本"
-        assert sh([str(web), "keep"], env).returncode == 0 and \
-            state.read_text().strip() == "keep", "keep 不幂等"
-        result = sh([str(web), "toggle"], env)  # 网页字体那条：keep → block
-        assert result.returncode == 0 and state.read_text().strip() == "block", result
-        assert re.search(rf"^{re.escape(WEB_FONT_ACTIVE)}$", bridge.read_text(encoding="utf-8"), re.M), \
-            "toggle 没变回压"
-        # 模块更新（customize.sh）刷新副本时按状态走：先在管理器里选 keep，再跑一次安装脚本。
-        assert sh([str(web), "keep"], env).returncode == 0 and state.read_text().strip() == "keep"
-        result = sh([str(harness)], env)
-        assert result.returncode == 0 and "保留网页字体开关状态" in result.stdout, result.stdout
-        assert re.search(rf"^{re.escape(WEB_FONT_KEPT)}$", bridge.read_text(encoding="utf-8"), re.M), \
-            "模块更新把网页字体开关覆盖了"
-        # 重新接入（firefox.sh install）同样按状态生成，不退回模板默认。
-        assert sh([str(ROOT / "module/firefox.sh")], {**env, "PATH": os.environ["PATH"]}).returncode == 0
-        assert re.search(rf"^{re.escape(WEB_FONT_KEPT)}$", bridge.read_text(encoding="utf-8"), re.M), \
-            "重新接入把开关覆盖了"
-        # 开关行缺失的模板必须报错，不许静默放行（把脚本放到坏模板旁边跑，MODPATH 才指向它）。
-        broken = tmp / "broken"
-        broken.mkdir()
-        (broken / "geckoview-config.yaml").write_text("prefs:\n  # 没有开关行\n")
-        shutil.copy(web, broken / "web-fonts.sh")
-        result = sh([str(broken / "web-fonts.sh"), "keep"], {**env, "FIREFOX_DATA_DIR": str(broken)})
-        assert result.returncode != 0 and "找不到网页字体开关行" in result.stderr, result
         (modpath / "harness.sh").unlink()
 
 
@@ -3829,11 +3631,6 @@ def repo_constants():
     # 这条不是文案洁癖——母版只有 400 一档，粗体是系统合成加粗，与原先「100-900 真字重」相反；
     # 不写清，装的人会以为是字体坏了。断言钉住它，免得下次改描述时顺手删掉。
     assert "没有真字重" in prop_head, "产品说明里没写「没有真字重」：静态母版只有 400 一档，必须告知"
-    # 例外，写清理由：README.md 与 module/hotswap.sh 里那串 `can't create
-    # 原样报错，属于判死证据（§19 黑历史不删）。改掉它等于篡改证据，所以豁免，但只豁免这两处。
-    for path, allowed in ((ROOT / "README.md", 1), (ROOT / "module/hotswap.sh", 1)):
-        assert path.read_text(encoding="utf-8").count(RETIRED_FONT) == allowed, \
-            f"{path.name} 里的字样变多了：那是真机报错原文，只该有一处"
     assert len(PRIMARY_SHA256) == len(BASE_SHA256) == 64
     assert PRIMARY_NAME.endswith(".ttf") and RENAME == "Selffont Rounded SC VF"
     prop = (ROOT / "module/module.prop").read_text()
@@ -4307,137 +4104,6 @@ def passthrough_font():
 
 
 @check
-def gms_fonts_block():
-    """Via 走字体服务。block 关组件、清下载字体；restore 再打开。夹具不许碰宿主机 /data。"""
-    script = ROOT / "module/gms-fonts.sh"
-    assert_shell_syntax(script)
-    src = script.read_text(encoding="utf-8")
-    assert "find /data" not in src, "不许全盘 find /data"
-    assert "FontsProvider" in src and "UpdateSchedulerService" in src
-    with sandbox() as tmp:
-        root = tmp / "root"
-        emoji = root / "data/fonts/files/x/NotoColorEmoji.ttf"
-        emoji.parent.mkdir(parents=True)
-        emoji.write_bytes(b"OLD")
-        gms = root / "data/data/com.google.android.gms/files/fonts/opentype"
-        gms.mkdir(parents=True)
-        (gms / "NotoColorEmoji.ttf").write_bytes(b"GMS")
-        (root / "data/user/0").mkdir(parents=True)
-        pm = tmp / "pm"
-        log = tmp / "pm.log"
-        pm.write_text("#!/bin/sh\necho \"$*\" >> \"$SELFFONT_PM_LOG\"\nexit 0\n", encoding="utf-8")
-        pm.chmod(0o755)
-        env = {**os.environ, "SELFFONT_GMS_ROOT": str(root), "SELFFONT_PM": str(pm),
-               "SELFFONT_PM_LOG": str(log), "PATH": os.environ["PATH"]}
-        assert "gms-fonts=off" in sh([str(script), "status"], env).stdout
-        result = sh([str(script), "block"], env)
-        assert result.returncode == 0 and "已挡网页字体服务" in result.stdout, result
-        assert list((root / "data/fonts").iterdir()) == [], "没清 /data/fonts"
-        assert not (gms / "NotoColorEmoji.ttf").exists(), "没清 GMS 字体目录"
-        logged = log.read_text()
-        assert "disable" in logged and "FontsProvider" in logged and "UpdateSchedulerService" in logged
-        assert sh([str(script), "status"], env).stdout.strip().endswith("=block")
-        assert sh([str(script), "restore"], env).returncode == 0
-        assert "enable" in log.read_text()
-        assert sh([str(script), "wat"], env).returncode == 2
-
-
-@check
-def module_hotswap():
-    """运行期换字体：本机四条路全部判死（真机证据），脚本只许剩下「报告」与「清场」。
-
-    判据（都能在这台没装 Android 的机器上判）：
-      1. `module/hotswap.sh` 里**不许出现任何发起挂载的语句**（要的是 `mount -t overlay`
-         与 `mount --bind` 这两个字符串一个都不出现），只许用 `umount` 去摘残留；
-      2. 四个子命令只剩 `status` 与 `panic`；`on`/`off`/`toggle`/`verify` 存在即判失败；
-      3. 不提供 `action.sh`，管理器不显示操作页；
-      4. 四条判死证据的原文都在脚本注释与 README 里（`Invalid argument`、
-         `Read-only file system`、探针不出现、`install-debug-cert`）。
-    """
-    module = ROOT / "module"
-    for script in sorted(module.glob("*.sh")):
-        result = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
-        assert result.returncode == 0, f"{script.name} 语法错误：{result.stderr.strip()}"
-    hotswap = (module / "hotswap.sh").read_text(encoding="utf-8")
-    for banned in ("mount -t overlay", "mount --bind", "nsenter", "upperdir=$UPPER,workdir"):
-        assert banned not in hotswap, f"hotswap.sh 里还有发起挂载的语句：{banned}"
-    assert "umount" in hotswap, "panic 需要 umount 才能摘残留"
-    for gone in ("cmd_on", "cmd_off", "cmd_verify", "cmd_toggle"):
-        assert gone not in hotswap, f"hotswap.sh 还留着运行期切换的实现：{gone}"
-    assert "cmd_status" in hotswap and "cmd_panic" in hotswap, "status/panic 必须保留"
-    for evidence in ("Invalid argument", "Read-only file system", "install-debug-cert",
-                     "开机快照"):
-        assert evidence in hotswap, f"hotswap.sh 少了判死证据：{evidence}"
-
-    assert not (module / "action.sh").exists(), "字体模块不提供操作页"
-
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    for evidence in ("Invalid argument", "Read-only file system", "install-debug-cert"):
-        assert evidence in readme, f"README 少了判死证据：{evidence}"
-    assert "本机不支持运行期换字体" in readme or "不支持运行期换字体" in readme, \
-        "README 没写清「不支持运行期换字体」"
-    # 用假挂载表跑 status/panic：认得出的才摘，开机那层 overlay 不许当残留。
-    with tempfile.TemporaryDirectory() as tmp_name:
-        tmp = Path(tmp_name)
-        data = tmp / "data"
-        (data / "upper").mkdir(parents=True)
-        (data / "merged").mkdir(parents=True)
-        (data / "merged" / "x.ttf").write_bytes(b"0")
-        (data / "upper" / "y.ttf").write_bytes(b"0")
-        state = tmp / "st"
-        Path(str(state) + ".state").write_text("a\n", encoding="utf-8")
-        fonts = tmp / "fonts"
-        fonts.mkdir()
-        mounts = tmp / "mounts"
-        mounts.write_text(
-            "rootfs / rootfs rw 0 0\n"
-            f"/dev/block/dm-76 {fonts} f2fs rw 0 0\n"
-            "/dev/block/sda1 /data f2fs rw 0 0\n", encoding="utf-8")
-        mountinfo = tmp / "mountinfo"
-        mountinfo.write_text(
-            f"100 30 0:50 / {fonts} rw - overlay overlay lowerdir=/system/fonts\n"
-            f"900 30 0:60 / {fonts} rw - f2fs /dev/block/dm-76 rw\n", encoding="utf-8")
-        script = tmp / "hotswap.sh"
-        shutil.copy2(module / "hotswap.sh", script)
-        # 沙箱里没有 CAP_SYS_ADMIN，umount 会失败；用一个只改挂载表、记录调用的壳替身。
-        bin_dir = tmp / "bin"
-        bin_dir.mkdir()
-        umount_log = tmp / "umount.log"
-        (bin_dir / "umount").write_text(
-            '#!/bin/sh\nprintf "%s\\n" "$1" >> "$UMOUNT_LOG"\n'
-            # 真 umount 只摘顶层：同一路径上 mnt_id 最大的那一层
-            'top=$(awk -v mp="$1" \'$5 == mp { if ($1 + 0 > m) m = $1 + 0 } END { print m + 0 }\' "$MI")\n'
-            '[ "$top" -eq 0 ] && exit 32\n'
-            'awk -v id="$top" \'$1 != id\' "$MI" > "$MI.new" && mv "$MI.new" "$MI"\n',
-            encoding="utf-8")
-        (bin_dir / "umount").chmod(0o755)
-        env = {**os.environ, "SELFFONT_DATA": str(data), "SELFFONT_BASE": str(state),
-               "SELFFONT_SYSTEM_FONTS": str(fonts), "SELFFONT_MOUNTINFO": str(mountinfo),
-               "SELFFONT_MOUNTS": str(mounts), "PATH": f"{bin_dir}:{os.environ['PATH']}",
-               "UMOUNT_LOG": str(umount_log), "MI": str(mountinfo)}
-
-        def run_hs(*args):
-            return subprocess.run(["sh", str(script), *args], env=env, capture_output=True, text=True)
-
-        result = run_hs("status")
-        assert result.returncode == 0 and "本机不支持" in result.stdout, result.stdout
-        assert "900" in result.stdout and "整目录 bind 残留" in result.stdout, result.stdout
-        assert "100" not in result.stdout, "把开机那层 overlay 也算成我们的残留了"
-
-        result = run_hs("panic")
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        assert "摘下" in result.stdout and "900" in result.stdout, result.stdout
-        assert "与 fonts 相关的剩余行" in result.stdout, result.stdout
-        assert umount_log.read_text().strip() == str(fonts),             f"panic 摘错了东西：{umount_log.read_text()!r}"
-        assert not data.exists(), "panic 没删工作目录"
-        assert not Path(str(state) + ".state").exists(), "panic 没清状态文件"
-        assert "100 30 0:50" in mountinfo.read_text(), "panic 把开机那层也摘了"
-
-        result = run_hs("on")
-        assert result.returncode == 2, "on 这个子命令必须已经不存在（不许有第四版挂载实现）"
-
-
-@check
 def hotswap_same_font():
     """热切换 APK 必须编进与 Magisk 同一处理链的安装字，不许母版原字节，不许整表换家族表。"""
     yml = (ROOT / ".github/workflows/hotswap.yml").read_text(encoding="utf-8")
@@ -4480,15 +4146,12 @@ def main() -> None:
                         help="用 gh api 现场取号：总序号=本次 run_number，当日序号按差值锚定法算；"
                              "不查 git 提交数；取不到就报错停止（不出包、不上传），"
                              "不与 --build/--day/--date 混用")
-    parser.add_argument("--keep-web-fonts", action="store_true",
-                        help="放行网页自带字体（图标字体等）；默认压成主字体")
     args = parser.parse_args()
     if args.check:
         run_checks(args.only)
     else:
         build(base=args.base, font=args.font, output=args.output, build_num=args.build,
               day=args.day, date=args.date, query=args.query_ci,
-              keep_web_fonts=args.keep_web_fonts,
               passthrough_mother=args.passthrough_mother, module_id=args.module_id)
 
 
