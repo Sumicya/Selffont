@@ -1161,7 +1161,8 @@ def make_font(family="Test Primary", upm=1000, axes=True, han=False):
     return out.getvalue()
 
 
-def _simple_font(order, cmap, glyphs, ascent, descent, names, hmtx=None):
+def _simple_font(order, cmap, glyphs, ascent, descent, names, hmtx=None,
+                 win_ascent=None, win_descent=None):
     """FontBuilder 起一个只有骨架的字件。两张夹具只差字形、行高与名字表。"""
     b = FontBuilder(1000, isTTF=True)
     b.setupGlyphOrder(order)
@@ -1171,7 +1172,9 @@ def _simple_font(order, cmap, glyphs, ascent, descent, names, hmtx=None):
     b.setupHorizontalHeader(ascent=ascent, descent=-descent)
     b.setupNameTable(names)
     b.setupOS2(sTypoAscender=ascent, sTypoDescender=-descent,
-               usWinAscent=ascent, usWinDescent=descent, usWeightClass=400)
+               usWinAscent=ascent if win_ascent is None else win_ascent,
+               usWinDescent=descent if win_descent is None else win_descent,
+               usWeightClass=400)
     b.setupPost()
     out = io.BytesIO()
     b.save(out)
@@ -1198,16 +1201,12 @@ def make_carrier(visible=False, space_width=200):
     """
     order = [".notdef", "space"] + (["A"] if visible else [])
     hmtx = {**dict.fromkeys(order, (500, 0)), "space": (int(space_width), 0)}
-    data = _simple_font(
+    return _simple_font(
         order, {32: "space", **({65: "A"} if visible else {})},
         {name: TTGlyphPen(None).glyph() for name in order}, LAYOUT_ASC, -LAYOUT_DESC,
         {"familyName": "Carrier", "styleName": "Regular", "uniqueFontIdentifier": "Carrier",
-         "fullName": "Carrier", "psName": "Carrier"}, hmtx=hmtx)
-    font = TTFont(io.BytesIO(data))
-    stamp_box(font)
-    out = io.BytesIO()
-    font.save(out)
-    return out.getvalue()
+         "fullName": "Carrier", "psName": "Carrier"},
+        hmtx=hmtx, win_ascent=BOX_ASC, win_descent=-BOX_DESC)
 
 
 def base_zip(path, fonts, licenses=True):
@@ -1929,6 +1928,8 @@ def build_end_to_end():
             assert _a.read(_carriers[0]) == make_carrier(), "包内空壳必须逐字节等于自造产物"
             _cm = carrier_metrics(_a.read(_carriers[0]))
             assert _cm["hhea"] == [LAYOUT_ASC, LAYOUT_DESC, 0] and _cm["win"] == [BOX_ASC, -BOX_DESC]
+            with TTFont(io.BytesIO(_a.read(_carriers[0])), lazy=True) as _cf:
+                assert _cf["hmtx"]["space"][0] == 200, f"空壳空格应为 200，实际 {_cf['hmtx']['space'][0]}"
         # 反向：基包若自带同名空壳，也不许出现两份（zip 里重复成员会在解包时要人确认覆盖）。
         base_zip(base, {"Roboto-Regular.ttf": make_carrier()})
         test_build(base=str(base), font=str(regular), output=output, build_num="9", day="2", date="26.9.30")
