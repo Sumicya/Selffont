@@ -103,6 +103,11 @@ insert="$MODPATH/fonts-insert.xml"
 skia=$(sh "$MODPATH/skia.sh" apply 2>&1)
 case $skia in *未插*) ;; *) ui_print "$skia" ;; esac
 
+if [ -f "$MODPATH/system/fonts/Roboto-Regular.ttf" ]; then
+    ln -sf Roboto-Regular.ttf "$MODPATH/system/fonts/SysSans-En-Regular.ttf"
+    ln -sf Roboto-Regular.ttf "$MODPATH/system/fonts/OPSans-En-Regular.ttf"
+fi
+
 # 安装结果落盘：安装日志在管理器里一闪而过，真机上没人抢得到这几行。
 # 落到 /data/adb（不在模块里，卸载模块也还在），重启后 `cat` 就能回答「到底换了没、换了几处」。
 SELFTEST=/data/adb/selffont-selftest.log

@@ -420,13 +420,17 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝head＝LAYOUT（880/−216）；usWin＝BOX（974/216）。轮廓不动。
-
-    排版底盖 g。不是设备空壳 930，不是母版 1160/−288。
+    """hhea＝typo＝head＝LAYOUT（930/−250）；usWin＝BOX（974/−250）。轮廓不动。
+    空格 U+0020 前进宽度统一为 200，避免母版 168 过窄或空壳 500 过宽。
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
     del carrier, characters
     font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
+    cmap = font.getBestCmap() or {}
+    sp = cmap.get(0x20)
+    if sp and sp in font["hmtx"].metrics:
+        _, lsb = font["hmtx"].metrics[sp]
+        font["hmtx"].metrics[sp] = (200, lsb)
     return save_boxed(font)
 
 
