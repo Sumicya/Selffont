@@ -9,7 +9,7 @@
 #   status   打印当前状态（状态文件 → 配置副本 → 模板，逐级回退）
 #   keep     放行网页自带字体（图标字体可用）
 #   block    压掉网页自带字体（全系统同一副面孔）
-#   toggle   在两者间切换（action.sh / 管理器按钮用的就是它）
+#   toggle   在两者间切换
 #   refresh  按状态从模块模板重生成配置副本（安装、更新、接入时用）
 set -u
 DIR=${FIREFOX_DATA_DIR:-/data/local/tmp}

@@ -1887,14 +1887,14 @@ def build_end_to_end():
         with zipfile.ZipFile(output) as archive:
             members = set(archive.namelist())
             for expected in ("module.prop", "LICENSES.md", "customize.sh",
-                             "firefox.sh", "web-fonts.sh", "action.sh", "hotswap.sh", "skia.sh",
+                             "firefox.sh", "web-fonts.sh", "hotswap.sh", "skia.sh",
                              "geckoview-config.yaml",
                              "font_fallback.xml", "fonts-insert.xml",
                              "system/fonts/NotoMusic-Regular.ttf", "licenses/NotoMusic-OFL.txt",
                              "system/fonts/P-Regular.ttf", "system/fonts/Roboto-Regular.ttf",
                              "system/fonts/NotoSansPro.otf", "licenses/MFGA-base-LICENSES.md"):
                 assert expected in members, f"缺成员 {expected}"
-            for absent in ("report.json", "system/fonts/DeadWeight.ttf",
+            for absent in ("action.sh", "report.json", "system/fonts/DeadWeight.ttf",
                            "fonts.xml", "font_fallback_cjkvf.xml"):
                 assert absent not in members, f"不该有的成员 {absent}"
             # 文渊下线（2026-11-16 主人令）：包里任何一个成员名都不许带它，字件、许可、配置都算。
@@ -2822,10 +2822,9 @@ def install_scripts():
         refreshed = bridge.read_text(encoding="utf-8")
         assert refreshed != "stale\n" and "font.name-list" in refreshed, "配置没换成新版"
 
-        # 管理器按钮 / web-fonts.sh：状态文件记选择、副本立刻刷新、更新时不被覆盖。
-        web, action = modpath / "web-fonts.sh", modpath / "action.sh"
-        for script in (web, action):
-            assert_shell_syntax(script)
+        # web-fonts.sh：状态文件记选择、副本立刻刷新、更新时不被覆盖。
+        web = modpath / "web-fonts.sh"
+        assert_shell_syntax(web)
         state = bridge_dir / "selffont-web-fonts.state"
         assert sh([str(web), "status"], env).stdout.strip().startswith("网页自带字体 = 压成主字体")
         assert sh([str(web), "wat"], env).returncode == 2, "未知参数应报用法错"
@@ -2835,8 +2834,6 @@ def install_scripts():
             "keep 没写进配置副本"
         assert sh([str(web), "keep"], env).returncode == 0 and \
             state.read_text().strip() == "keep", "keep 不幂等"
-        # 网页字体开关已从管理器按钮里移出（按钮只做清场与状态），直接走 web-fonts.sh。
-        assert sh([str(action), "web"], env).returncode == 2, "action.sh 不该再有 web 动作"
         result = sh([str(web), "toggle"], env)  # 网页字体那条：keep → block
         assert result.returncode == 0 and state.read_text().strip() == "block", result
         assert re.search(rf"^{re.escape(WEB_FONT_ACTIVE)}$", bridge.read_text(encoding="utf-8"), re.M), \
@@ -2858,19 +2855,6 @@ def install_scripts():
         shutil.copy(web, broken / "web-fonts.sh")
         result = sh([str(broken / "web-fonts.sh"), "keep"], {**env, "FIREFOX_DATA_DIR": str(broken)})
         assert result.returncode != 0 and "找不到网页字体开关行" in result.stderr, result
-        # 管理器按钮 = 清场 + 打印状态（本机不支持运行期换字体），不再有切换动作。
-        dry = {**env, "SELFFONT_DATA": str(tmp / "data"), "SELFFONT_BASE": str(tmp / "hot"),
-               "SELFFONT_SYSTEM_FONTS": str(tmp / "fonts"),
-               "SELFFONT_MOUNTINFO": str(tmp / "mountinfo"), "SELFFONT_MOUNTS": str(tmp / "mounts")}
-        (tmp / "fonts").mkdir(exist_ok=True)
-        (tmp / "mountinfo").write_text(f"100 30 0:50 / {tmp}/fonts rw - overlay overlay lowerdir=/system/fonts\n",
-                                       encoding="utf-8")
-        (tmp / "mounts").write_text(f"rootfs / rootfs rw 0 0\noverlay {tmp}/fonts overlay rw 0 0\n",
-                                    encoding="utf-8")
-        result = sh([str(action), "status"], dry)
-        assert result.returncode == 0 and "本机不支持" in result.stdout, result
-        result = sh([str(action)], dry)
-        assert result.returncode == 0 and "panic" in result.stdout and "删掉了" in result.stdout, result
         (modpath / "harness.sh").unlink()
 
 
@@ -4366,8 +4350,7 @@ def module_hotswap():
       1. `module/hotswap.sh` 里**不许出现任何发起挂载的语句**（要的是 `mount -t overlay`
          与 `mount --bind` 这两个字符串一个都不出现），只许用 `umount` 去摘残留；
       2. 四个子命令只剩 `status` 与 `panic`；`on`/`off`/`toggle`/`verify` 存在即判失败；
-      3. `action.sh` 的按钮只接 `status` / `skia` / `gms` / `panic`，没有运行期挂载切换与 `web` 动作；
-         `gms` 必须交给 `gms-fonts.sh`；
+      3. 不提供 `action.sh`，管理器不显示操作页；
       4. 四条判死证据的原文都在脚本注释与 README 里（`Invalid argument`、
          `Read-only file system`、探针不出现、`install-debug-cert`）。
     """
@@ -4386,14 +4369,7 @@ def module_hotswap():
                      "开机快照"):
         assert evidence in hotswap, f"hotswap.sh 少了判死证据：{evidence}"
 
-    action = (module / "action.sh").read_text(encoding="utf-8")
-    for gone in ('"$MODDIR/hotswap.sh" toggle', "web)", "hotswap.sh\" on", "hotswap.sh\" off"):
-        assert gone not in action, f"action.sh 还留着切换动作：{gone}"
-    assert "hotswap.sh\" status" in action
-    assert "panic" in action and "本机不支持运行期换字体" in action
-    # Skia 开关是标记文件 + 重启落地，不是运行期挂载：它必须走 skia.sh，不许自己写挂载。
-    assert "skia.sh" in action and "mount" not in action, "action.sh 的 Skia 开关必须交给 skia.sh"
-    assert "gms-fonts.sh" in action, "Via 字体服务必须交给 gms-fonts.sh，不许写进 action.sh"
+    assert not (module / "action.sh").exists(), "字体模块不提供操作页"
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for evidence in ("Invalid argument", "Read-only file system", "install-debug-cert"):
