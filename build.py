@@ -1161,13 +1161,13 @@ def make_font(family="Test Primary", upm=1000, axes=True, han=False):
     return out.getvalue()
 
 
-def _simple_font(order, cmap, glyphs, ascent, descent, names):
+def _simple_font(order, cmap, glyphs, ascent, descent, names, hmtx=None):
     """FontBuilder 起一个只有骨架的字件。两张夹具只差字形、行高与名字表。"""
     b = FontBuilder(1000, isTTF=True)
     b.setupGlyphOrder(order)
     b.setupCharacterMap(cmap)
     b.setupGlyf(glyphs)
-    b.setupHorizontalMetrics(dict.fromkeys(order, (500, 0)))
+    b.setupHorizontalMetrics(hmtx or dict.fromkeys(order, (500, 0)))
     b.setupHorizontalHeader(ascent=ascent, descent=-descent)
     b.setupNameTable(names)
     b.setupOS2(sTypoAscender=ascent, sTypoDescender=-descent,
@@ -1190,16 +1190,6 @@ def make_music_font(glyph_count=200):
          "psName": "NotoMusic-Regular"})
 
 
-def primary_space_width(data: bytes) -> int:
-    """读取主字体 U+0020 (space) 的 advanceWidth，供度量空壳对齐空格宽度。"""
-    with TTFont(io.BytesIO(data), lazy=True) as font:
-        cmap = font.getBestCmap() or {}
-        glyph = cmap.get(0x20)
-        if glyph and glyph in font["hmtx"].metrics:
-            return int(font["hmtx"].metrics[glyph][0])
-    return 500
-
-
 def make_carrier(visible=False, space_width=500):
     """度量空壳：只有 .notdef/space（可选 A），无可见字形。
 
@@ -1207,14 +1197,13 @@ def make_carrier(visible=False, space_width=500):
     矮控件按 930 排、按 880 的字画，胶囊还是空。不填轮廓，只把行框钉成同一套。
     """
     order = [".notdef", "space"] + (["A"] if visible else [])
+    hmtx = {**dict.fromkeys(order, (500, 0)), "space": (int(space_width), 0)}
     data = _simple_font(
         order, {32: "space", **({65: "A"} if visible else {})},
         {name: TTGlyphPen(None).glyph() for name in order}, LAYOUT_ASC, -LAYOUT_DESC,
         {"familyName": "Carrier", "styleName": "Regular", "uniqueFontIdentifier": "Carrier",
-         "fullName": "Carrier", "psName": "Carrier"})
+         "fullName": "Carrier", "psName": "Carrier"}, hmtx=hmtx)
     font = TTFont(io.BytesIO(data))
-    if space_width != 500:
-        font["hmtx"]["space"] = (int(space_width), 0)
     stamp_box(font)
     out = io.BytesIO()
     font.save(out)
