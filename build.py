@@ -1001,7 +1001,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
 
         #   所以它必须被写进产物，否则 sans-serif 族会指向一个包内不存在的名字 —— 那正是
         #   「引用了就必须有」这条不变量要挡的东西。空壳自造后体积代价可以忽略。
-        carrier_bytes = make_carrier(space_width=200)
+        carrier_bytes = make_carrier()
         if default_family is not None and \
                 CARRIER in {(node.text or "").strip() for node in default_family.findall("font")}:
             packaged_names = packaged_names | {CARRIER}
@@ -1190,7 +1190,7 @@ def make_music_font(glyph_count=200):
          "psName": "NotoMusic-Regular"})
 
 
-def make_carrier(visible=False, space_width=500):
+def make_carrier(visible=False, space_width=200):
     """度量空壳：只有 .notdef/space（可选 A），无可见字形。
 
     sans-serif 用这张表排行。供墨是母版 LAYOUT/BOX，空壳若仍 930/−250，
