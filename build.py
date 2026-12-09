@@ -420,18 +420,25 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝head＝LAYOUT（930/−250）；usWin＝BOX（974/−250）。轮廓不动。
-    空格 U+0020 前进宽度统一为 200，避免母版 168 过窄或空壳 500 过宽。
+    """hhea＝typo＝head＝LAYOUT（930/−250）；usWin＝BOX（974/−250）。轮廓与字宽不动。
+
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
     del carrier, characters
     font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
-    cmap = font.getBestCmap() or {}
-    sp = cmap.get(0x20)
-    if sp and sp in font["hmtx"].metrics:
-        _, lsb = font["hmtx"].metrics[sp]
-        font["hmtx"].metrics[sp] = (200, lsb)
     return save_boxed(font)
+
+
+def with_space_width(data: bytes, width: int = 200) -> bytes:
+    """将字体 U+0020 (space) 前进宽度设为指定值（用于 Roboto-Regular.ttf 避免 168 过窄）。"""
+    with TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False) as font:
+        sp = (font.getBestCmap() or {}).get(0x20)
+        if sp and sp in font["hmtx"].metrics:
+            _, lsb = font["hmtx"].metrics[sp]
+            font["hmtx"].metrics[sp] = (width, lsb)
+        out = io.BytesIO()
+        font.save(out)
+        return out.getvalue()
 
 
 def glyph_signature(data: bytes) -> dict:
@@ -1022,7 +1029,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                      cjk_font, legacy, cjk_file=cjk_file, coverage=coverage,
                      primary_license=primary_is_mother or PRIMARY_SHA256 == MOTHER_SHA,
                      strict_emoji=supplemental_font_sources is None,
-                     carrier=(cjk_font or packaged))
+                     carrier=with_space_width(cjk_font or packaged, 200))
 
     #   改前：24 项自检里没有任何一项关于产物字节数，日志里那行也没人读，
     #   也没有「多少算多」的参照 ⇒ 包一路涨到 156.57 MB 而没有任何东西会响。
