@@ -50,12 +50,11 @@ RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
 # 裁剪沿（usWin）：底盖 g yMin −216，顶 974。不收、不抬轮廓。
 BOX_ASC = 974
-BOX_DESC = -216
-# 排版行高（hhea＝typo＝head）：顶 880（汉字 yMax≤852），底盖 g（BOX_DESC）。
-# 总高 1096。底收到 −120 时启动器/TextView 按行盒裁，g 被切；usWin 挡不住。
-# USE_TYPO_METRICS 让安卓走这套行高。不抬 g。
-LAYOUT_ASC = 880
-LAYOUT_DESC = BOX_DESC
+BOX_DESC = -250
+# 排版行高（hhea＝typo＝head）：对齐设备 Roboto 原生行高 930/−250（总高 1180），
+# 避免图标下移；g yMin −216 仍在 −250 内，不裁切且不改轮廓。
+LAYOUT_ASC = 930
+LAYOUT_DESC = -250
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
