@@ -194,7 +194,7 @@ def in_han_ranges(codepoint: int) -> bool:
 
 # ---------------------------------------------------------------- 配置数据
 CARRIER = "Roboto-Regular.ttf"  # 输入 fonts.xml 的默认家族必须保留的度量空壳
-PRIMARY_FAMILIES = {"sans-serif", "sans-serif-condensed", "serif"}
+PRIMARY_FAMILIES = {"sans-serif", "sans-serif-condensed", "serif", "zdigit", "zdigit-for-medium"}
 METRIC_FAMILIES = {"sans-serif", "sans-serif-condensed"}
 # 主字体接管的命名家族只剩 serif：它本来放旧数字主字件（100.ttf…900.ttf），那些字件不打包，不换就
 # 是一族指不到东西的引用。sans-serif / sans-serif-condensed 走 METRIC_FAMILIES 留度量空壳。
