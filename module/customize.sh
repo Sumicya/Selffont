@@ -103,9 +103,12 @@ insert="$MODPATH/fonts-insert.xml"
 skia=$(sh "$MODPATH/skia.sh" apply 2>&1)
 case $skia in *未插*) ;; *) ui_print "$skia" ;; esac
 
-if [ -f "$MODPATH/system/fonts/Roboto-Regular.ttf" ]; then
-    ln -sf Roboto-Regular.ttf "$MODPATH/system/fonts/SysSans-En-Regular.ttf"
-    ln -sf Roboto-Regular.ttf "$MODPATH/system/fonts/OPSans-En-Regular.ttf"
+PRIMARY_FONT_FILE=$(ls -1 "$MODPATH/system/fonts"/Selffont-*.ttf 2>/dev/null | head -n 1)
+if [ -n "$PRIMARY_FONT_FILE" ]; then
+    PRIMARY_BASE=$(basename "$PRIMARY_FONT_FILE")
+    ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/Roboto-Regular.ttf"
+    ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/SysSans-En-Regular.ttf"
+    ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/OPSans-En-Regular.ttf"
 fi
 
 # 安装结果落盘：安装日志在管理器里一闪而过，真机上没人抢得到这几行。

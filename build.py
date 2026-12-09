@@ -429,18 +429,6 @@ def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str 
     return save_boxed(font)
 
 
-def with_space_width(data: bytes, width: int = 200) -> bytes:
-    """将字体 U+0020 (space) 前进宽度设为指定值（用于 Roboto-Regular.ttf 避免 168 过窄）。"""
-    with TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False) as font:
-        sp = (font.getBestCmap() or {}).get(0x20)
-        if sp and sp in font["hmtx"].metrics:
-            _, lsb = font["hmtx"].metrics[sp]
-            font["hmtx"].metrics[sp] = (width, lsb)
-        out = io.BytesIO()
-        font.save(out)
-        return out.getvalue()
-
-
 def glyph_signature(data: bytes) -> dict:
     """归一化不得改动的全部内容：轮廓、cmap 归属、家族名、可变轴。"""
     with TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False) as font:
@@ -1029,7 +1017,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                      cjk_font, legacy, cjk_file=cjk_file, coverage=coverage,
                      primary_license=primary_is_mother or PRIMARY_SHA256 == MOTHER_SHA,
                      strict_emoji=supplemental_font_sources is None,
-                     carrier=with_space_width(cjk_font or packaged, 200))
+                     carrier=b"")
 
     #   改前：24 项自检里没有任何一项关于产物字节数，日志里那行也没人读，
     #   也没有「多少算多」的参照 ⇒ 包一路涨到 156.57 MB 而没有任何东西会响。
@@ -1832,7 +1820,7 @@ def build_end_to_end():
                              "skia.sh",
                              "font_fallback.xml", "fonts-insert.xml",
                              "system/fonts/NotoMusic-Regular.ttf", "licenses/NotoMusic-OFL.txt",
-                             "system/fonts/P-Regular.ttf", "system/fonts/Roboto-Regular.ttf",
+                             "system/fonts/P-Regular.ttf",
                              "system/fonts/NotoSansPro.otf", "licenses/MFGA-base-LICENSES.md"):
                 assert expected in members, f"缺成员 {expected}"
             for absent in ("action.sh", "hotswap.sh", "gms-fonts.sh", "firefox.sh", "web-fonts.sh", "geckoview-config.yaml", "report.json", "system/fonts/DeadWeight.ttf",
@@ -1933,16 +1921,13 @@ def build_end_to_end():
         test_build(base=str(base), font=str(regular), output=output, build_num="9", day="2", date="26.9.30")
         with zipfile.ZipFile(output) as _a:
             _carriers = [n for n in _a.namelist() if n.endswith("/" + CARRIER)]
-            assert _carriers == ["system/fonts/" + CARRIER], \
-                f"自造空壳必须进包且只有一份，实际 {_carriers}"
-            assert _a.read(_carriers[0]) == _a.read(f"system/fonts/{_a.namelist()[0] and 'P-Regular.ttf'}") or len(_a.read(_carriers[0])) > 1000, \
-                "Roboto-Regular.ttf 应为真实主字体而非空壳"
+            assert _carriers == [], f"Roboto-Regular.ttf 由安装时软链接生成，不应占包内体积：{_carriers}"
         # 反向：基包若自带同名空壳，也不许出现两份（zip 里重复成员会在解包时要人确认覆盖）。
         base_zip(base, {"Roboto-Regular.ttf": make_carrier()})
         test_build(base=str(base), font=str(regular), output=output, build_num="9", day="2", date="26.9.30")
         with zipfile.ZipFile(output) as _a:
-            assert _a.namelist().count("system/fonts/" + CARRIER) == 1, \
-                f"空壳在包里应恰好一份，实际 {_a.namelist().count('system/fonts/' + CARRIER)} 份"
+            assert _a.namelist().count("system/fonts/" + CARRIER) == 0, \
+                f"Roboto-Regular.ttf 由安装时软链接生成，包里应为 0 份，实际 {_a.namelist().count('system/fonts/' + CARRIER)} 份"
         # 静态主字体（没有 wght 轴）：现在必须能出包，配置里写 weight/style 而不是 supportedAxes。
         # 这是 2026-11-16「主字体交给母版」的前提——母版就是静态字体，拒了就没有主字体可写。
         static_font = fonts_dir / "Static.ttf"
@@ -4086,8 +4071,8 @@ def passthrough_font():
                 assert f"system/fonts/{mother.name}" not in fonts_in_zip, \
                     f"母版直通包里重复投放了同一份汉字字件：{fonts_in_zip}"
                 assert f"system/fonts/{PRIMARY_NAME}" in fonts_in_zip, fonts_in_zip
-                assert sum(n.endswith(".ttf") for n in fonts_in_zip) == 2, \
-                    f"只该有空壳与主字体两份：{fonts_in_zip}"
+        assert sum(n.endswith(".ttf") for n in fonts_in_zip) == 1, \
+            f"包内只该有主字体一份（Roboto-Regular.ttf 由安装时软链接生成）：{fonts_in_zip}"
 
         # 母版包与自研包是同一个产品：id 必须是 selffont。再给直通包另起 selffont-bench
         # 会让升级变成「新模块 + 停旧模块」，管理器里两套抢配置。
