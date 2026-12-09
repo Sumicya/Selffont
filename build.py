@@ -1422,8 +1422,8 @@ def fonts_xml():
                 for family in document.findall("family") if family.get("name")}
     template_named, ours_named = named(template_root), named(root)
     assert {name for name, nodes in ours_named.items()
-            if any(text == "V.ttf" for text in nodes)} == {"serif"}, \
-        "被主字体接管的命名族应只有 serif（它本来放旧数字主字件，不换就是一族空引用）"
+            if any(text == "V.ttf" for text in nodes)} == {"serif", "zdigit", "zdigit-for-medium"}, \
+        "被主字体接管的命名族应只有 serif、zdigit 与 zdigit-for-medium"
     # 本来是什么字体就保持什么字体。期望值独立写死，不从 PRIMARY_FAMILIES 推——否则改常量
     # 就自动改期望，断言成了同义反复（变异测试实测过：那样写抓不到回归）。
     for name, native in (("monospace", "DroidSansMono.ttf"), ("serif-monospace", "CutiveMono.ttf"),
