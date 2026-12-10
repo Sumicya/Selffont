@@ -44,12 +44,23 @@ def is_gap_cp(cp: int) -> bool:
     return any(a <= cp <= b for a, b in CYR_RANGES)
 
 
+# 词隙（U+0020／U+00A0）目标：**固定 0.25 em＝250**，不跟侧距比例走。
+#
+# 2026-12-10 改，读数：
+#   · 上一版让词隙跟 `--scale` 同乘 0.60，母版 280 → **168**（0.168 em）。主人 2026-12-10
+#     实机判「过窄空格」。168 也确实低于所有参照：设备自带 Roboto 空格 508/2048
+#     ＝**248**（同样 0.25 em 量级）、NotoSansSC 224、母版 280。
+#   · 168 是这堆里唯一的窄档，且缩词隙这件事没有理由——`--scale` 压的是**字母侧距**
+#     （母版每侧留白中位 56），词隙是排版节奏，不是字形留白。
+#   · 取 250：与 Roboto 的 248 只差 2 单位（0.002 em），是 Android 上最不突兀的一档。
+WORD_SPACE_EM = 0.25
+
+
 def space_advance_target(cp: int, old_aw: int, upm: int, scale: float) -> int:
     """空白码目标字宽。表必须收完：未列出的 Zs 不许默默保持。"""
     if cp in (0x20, 0xA0):
-        if scale > 0:
-            return min(old_aw, max(0, int(round(old_aw * scale))))
-        return old_aw
+        # 不乘 scale：词隙是排版节奏，不是字母侧距（读法见 WORD_SPACE_EM 注释）
+        return int(round(upm * WORD_SPACE_EM))
     if cp == 0x2002:
         return upm // 2
     if cp in (0x2003, 0x3000):

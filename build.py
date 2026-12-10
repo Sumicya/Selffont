@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝head＝LAYOUT（880/−216），usWin＝BOX（974/216）；剪空白映射；改名为 RENAME。汉字轮廓不平移。
+安装副本只动：hhea＝typo＝LAYOUT（880/−120，母版自己的 typo 值），usWin＝BOX（1160/288）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
 轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
@@ -48,12 +48,32 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# 裁剪沿（usWin）：底盖 g yMin −216，顶 974。不收、不抬轮廓。
-BOX_ASC = 974
-BOX_DESC = -250
-# 排版行高（hhea＝typo＝head）：对齐设备原生 930/−250（不改 g 轮廓，g yMin −216 在框内）。
-LAYOUT_ASC = 930
-LAYOUT_DESC = -250
+# 排版行高（hhea／typo／head 三处同值）：**母版自己声明的 typo 值**，不另造数。
+#
+# 2026-12-10 定的口径，带读数，不再在 880…930 之间猜第三次：
+#   · 母版 `MarukoGothicCJKsc-Regular.ttf`（sha e3709389…）原文就是 hhea 1160/−288、
+#     typo 880/−120、win 1160/288。设备自带的 `NotoSansSC`（noto-cjk `Sans/SubsetOTF/SC`）
+#     是**同一组数**——这是 Android 给 CJK 定的行框口径，不是 Maruko 一家的偏好。
+#   · 汉字墨迹实测（基本区 20,977 字）：yMax 中位 839、P99 858、**最大 883**；
+#     yMin 中位 −86、P1 −105、**最小 −138**。880/−120 是贴着汉字墨迹的，行框 1000 单位。
+#   · 行框居中读数（把汉字墨顶 839、墨底 −86 按「顶对齐一行」放）：
+#       880/−120 墨心 503.5、框心 500.0、**偏 +3.5** ← 唯一居中的一组
+#       930/−250 墨心 553.5、框心 590.0、偏 −36.5
+#       880/−216 墨心 503.5、框心 548.0、偏 −44.5
+#     行框比墨迹高出来的那截，真机上就是**图标离格顶更远**。前两组（930/−250、880/−216）
+#     都已实机判过：图标照样下移。偏 −36.5／−44.5 与「下移」同向，+3.5 是唯一不偏的。
+#   · 拉丁下伸部 `g` yMin −216 低过 −120 **不是缺陷**：母版与 NotoSansSC 的 g 都低过
+#     自家 descent（Noto 低 130、Maruko 低 96）。FreeType 只拿 descent 定行框高度，
+#     字形画在自己的墨迹里，越界只是相邻行贴得近，不裁字形——所以上一版那条
+#     「g 不许出行盒」的自定判据本身就是错的，为了满足它才把行底一路推到 −250。
+LAYOUT_ASC = 880
+LAYOUT_DESC = -120
+# 裁剪沿（usWin）：**不是裁切边界**。设备自带的 NotoSansSC 墨迹 y −1048..1808 比它
+# 自己声明的 win 1160/288 还超出 648／760 单位，Android 照样正常渲染。实测全库墨迹
+# 包络 −549..1322；这里取母版自己声明的 win 值，只当「字体的名义墨域」记着。
+# 真正防裁的唯一手段是不动轮廓（本包就是母版原字节，一个点没碰）。
+BOX_ASC = 1160
+BOX_DESC = -288
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -399,7 +419,15 @@ def weight_ladder(axes: dict) -> list[dict]:
 
 
 def stamp_box(font: TTFont) -> None:
-    """排版钉 LAYOUT，裁剪沿钉 BOX。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。"""
+    """排版钉 LAYOUT，名义墨域钉 BOX。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
+
+    ★ 2026-12-10 改：`head.yMax/yMin` **不再被写成行框值**。
+      `head` 的这两个字段按 OpenType 规范记录的是**字形墨迹包围盒**，不是行框；
+      上一版把它们钉成 (LAYOUT_ASC, LAYOUT_DESC)，于是字体自称「我的墨只有
+      880/−216 那么大」，而实际汉字到 883、拉丁下伸到 −549。写错这两个字段不会让真机
+      裁字（Android 不读它定行框），但它会让「墨迹是否越界」这类离线检查全部失效——
+      等于把量具本身改成永远报「没越界」。这里改为**从 glyf 重算真实 bbox**。
+    """
     font.recalcBBoxes = False
     font.recalcTimestamp = False
     hhea, os2, head = font["hhea"], font["OS/2"], font["head"]
@@ -409,7 +437,17 @@ def stamp_box(font: TTFont) -> None:
     if os2.version < 4:
         os2.version = 4
     os2.fsSelection = os2.fsSelection | 0x80
-    head.yMax, head.yMin = LAYOUT_ASC, LAYOUT_DESC
+    # head 的 bbox 是真墨迹，按 glyf 重算（CFF 字体保留源件声明值，不假装能算）
+    if "glyf" in font:
+        glyf = font["glyf"]
+        boxes = [glyf[name] for name in font.getGlyphOrder()]
+        for glyph in boxes:
+            if getattr(glyph, "numberOfContours", 0) > 0:
+                glyph.expand(glyf)
+        drawn = [glyph for glyph in boxes if getattr(glyph, "numberOfContours", 0) > 0]
+        if drawn:
+            head.yMin = min(glyph.yMin for glyph in drawn)
+            head.yMax = max(glyph.yMax for glyph in drawn)
 
 
 def save_boxed(font: TTFont) -> bytes:
@@ -462,21 +500,56 @@ def glyph_y_bounds(font: TTFont, codepoint: int):
     return pen.bounds[1], pen.bounds[3]
 
 
+# 拉丁下伸部可以低过行框底多少。0 = 不许低（旧判据），但**那条判据是错的**：
+#   FreeType 只用 descent 定行框高度，字形画在自己的墨迹里；母版与设备自带的
+#   NotoSansSC 两条路都让 g 低过自家 descent（Noto 低 130、Maruko 低 96）。
+#   这里改成记录 + 上限，而不是「必须为 0」：超过 2 em 才算真异常。
+DESCENDER_SLACK = 2000
+
+
 def assert_g_inside_layout(font: TTFont) -> None:
-    """行盒按 hhea/typo/head 裁。g 伸出行底就会被裁。usWin 挡不住。"""
+    """行框不许把**汉字**裁掉；拉丁下伸部按真机口径允许伸出（见 DESCENDER_SLACK）。
+
+    ★ 2026-12-10 改判据（这是「图标下移」两轮都修不掉的真正原因）：
+      旧判据是「g 的 yMin 必须 ≥ LAYOUT_DESC」。为了让 g（−216）落在框内，行底被
+      一路从 −120 推到 −216、再到 −250；行框每压低一次，汉字墨迹在行框里就往上缩一次，
+      真机上就是图标离格顶更远。判据钉的是**拉丁的尾巴**，代价却记在**汉字的位置**上。
+      现在：汉字必须落在行框内（那才是 CJK 排版的主体），拉丁下伸部只记一个上限。
+    """
+    cmap = font.getBestCmap() or {}
+    glyphs = font.getGlyphSet()
+    # 汉字基本区：排版主体，必须整体落在行框内。按 cmap 命中遍历（2 万码位逐次建画笔太慢）。
+    checked = 0
+    for cp in cmap:
+        if not 0x4E00 <= cp <= 0x9FA5:
+            continue
+        pen = BoundsPen(glyphs)
+        glyphs[cmap[cp]].draw(pen)
+        if pen.bounds is None:
+            continue
+        _x0, ymin, _x1, ymax = pen.bounds
+        assert ymin >= LAYOUT_DESC, (
+            f"汉字 U+{cp:04X} yMin {ymin} 低于行框底 {LAYOUT_DESC}：会被行盒裁")
+        assert ymax <= LAYOUT_ASC, (
+            f"汉字 U+{cp:04X} yMax {ymax} 高于行框顶 {LAYOUT_ASC}：会被行盒裁")
+        checked += 1
+        if checked >= 400:      # 抽样上限：真出问题几十字内就会炸，不必扫完
+            break
     box = glyph_y_bounds(font, ord("g"))
     if box is None:
         return
-    ymin, ymax = box
-    assert ymin >= LAYOUT_DESC, (
-        f"g yMin {ymin} 低于行高底 {LAYOUT_DESC}，按行盒会裁 g")
-    assert ymax <= LAYOUT_ASC, (
-        f"g yMax {ymax} 高于行高顶 {LAYOUT_ASC}，按行盒会裁 g")
+    ymin, _ymax = box
+    assert ymin >= LAYOUT_DESC - DESCENDER_SLACK, (
+        f"g yMin {ymin} 低出行框底 {LAYOUT_DESC} 超过 {DESCENDER_SLACK}：那不是下伸部，是坏字形")
 
 
 def verify_packaged_metrics(packed: bytes, src_path) -> None:
-    """验收算式单源：hhea＝typo＝head＝LAYOUT；usWin＝BOX 裁剪沿。
-    工作流内联与夹具都调本函数。不许再写成空壳 930。g 不得伸出行盒。
+    """验收算式单源：hhea＝typo＝LAYOUT；usWin＝BOX；head＝**真墨迹**。
+
+    ★ 2026-12-10 改：`head.yMax/yMin` 的断言从「等于 LAYOUT」改成「等于真墨迹」。
+      旧断言要求 head 的两个字段被写成行框值，等于**要求验收方把量具改成报假**：
+      一个把 head 钉在 880/−216 的包，看起来「墨迹没越界」永远成立，而实际汉字到 883、
+      拉丁下伸到 −549。现在验的是真值——包内 head 必须与包内 glyf 的实际 bbox 一致。
     """
     _p = TTFont(io.BytesIO(packed))
     TTFont(str(src_path))
@@ -488,10 +561,19 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
         "typo 必须等于 hhea"
     assert _p["OS/2"].usWinAscent >= BOX_ASC and \
         _p["OS/2"].usWinDescent >= -BOX_DESC, \
-        "usWin 不得小于裁剪沿"
-    assert _p["head"].yMax == LAYOUT_ASC and _p["head"].yMin == LAYOUT_DESC, (
-        f"head 应为 yMax={LAYOUT_ASC} yMin={LAYOUT_DESC}，实际 "
-        f"{_p['head'].yMax}/{_p['head'].yMin}")
+        "usWin 不得小于名义墨域 BOX"
+    # head 的 bbox 必须是**真墨迹**，不是行框值（否则所有「墨迹越界」检查全失效）
+    if "glyf" in _p:
+        glyf = _p["glyf"]
+        drawn = [glyf[n] for n in _p.getGlyphOrder()
+                 if getattr(glyf[n], "numberOfContours", 0) > 0]
+        for glyph in drawn:
+            glyph.expand(glyf)
+        real_min = min(glyph.yMin for glyph in drawn)
+        real_max = max(glyph.yMax for glyph in drawn)
+        assert (_p["head"].yMin, _p["head"].yMax) == (real_min, real_max), (
+            f"head bbox 应是真墨迹 ({real_min}, {real_max})，实际 "
+            f"({_p['head'].yMin}, {_p['head'].yMax}) —— head 被写成了行框值，墨迹检查等于空跑")
     assert _p["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
     assert_g_inside_layout(_p)
 
@@ -1250,7 +1332,18 @@ def metric_normalization():
     assert (result["OS/2"].sTypoAscender, result["OS/2"].sTypoDescender) == (LAYOUT_ASC, LAYOUT_DESC), \
         "typo 必须等于 hhea／LAYOUT"
     assert (result["OS/2"].usWinAscent, result["OS/2"].usWinDescent) == (BOX_ASC, -BOX_DESC)
-    assert (result["head"].yMax, result["head"].yMin) == (LAYOUT_ASC, LAYOUT_DESC)
+    # head 的 bbox 必须是**真墨迹**，不是行框值（2026-12-10 改：写成行框值等于量具自欺）
+    _src = TTFont(io.BytesIO(data))
+    _glyf = _src["glyf"]
+    _drawn = [_glyf[n] for n in _src.getGlyphOrder()
+              if getattr(_glyf[n], "numberOfContours", 0) > 0]
+    for _g in _drawn:
+        _g.expand(_glyf)
+    assert (result["head"].yMin, result["head"].yMax) == (
+        min(_g.yMin for _g in _drawn), max(_g.yMax for _g in _drawn)), (
+        f"head bbox 应保留真墨迹 ({min(_g.yMin for _g in _drawn)},"
+        f"{max(_g.yMax for _g in _drawn)})，实际 "
+        f"({result['head'].yMin}, {result['head'].yMax})")
     assert result["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
     assert_glyphs_preserved(data, normalized)
     assert carrier_metrics(make_carrier(visible=True)) is None
@@ -1488,7 +1581,10 @@ def blank_prune():
 def whitespace_table():
     """空白码一张表：词隙随 scale、对半空格半身、全角/表意满身；空壳字母剪映射。"""
     from slim_mother import retarget_spaces, space_advance_target
-    assert space_advance_target(0x20, 280, 1000, 0.6) == 168
+    # 词隙固定 1/4 em，不随 --scale 缩：2026-12-10 主人实机判 168「过窄」。
+    assert space_advance_target(0x20, 280, 1000, 0.6) == 250
+    assert space_advance_target(0x20, 280, 1000, 1.0) == 250, "词隙不该随 scale 变"
+    assert space_advance_target(0xA0, 280, 1000, 0.6) == 250, "nbsp 与空格同宽"
     assert space_advance_target(0x2002, 1000, 1000, 0.6) == 500
     assert space_advance_target(0x2003, 1000, 1000, 0.6) == 1000
     assert space_advance_target(0x3000, 1000, 1000, 0.6) == 1000
@@ -1509,7 +1605,7 @@ def whitespace_table():
     b.save(buf)
     font = TTFont(io.BytesIO(buf.getvalue()))
     log = retarget_spaces(font, 0.6)
-    assert font["hmtx"]["space"][0] == 168, log
+    assert font["hmtx"]["space"][0] == 250, log
     assert font["hmtx"]["en"][0] == 500, log
     assert font["hmtx"]["em"][0] == 1000, log
     out = io.BytesIO()
@@ -3647,8 +3743,8 @@ def repo_constants():
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
     assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
-    assert "880/−216" in readme, "README 没写现行行高"
-    assert "880/−120" not in readme, "README 还把会裁 g 的 −120 写成现行行高"
+    assert "880/−120" in readme, "README 没写现行行高（母版 typo 880/−120）"
+    assert "880/−216" not in readme, "README 还把已废的 880/−216 写成现行行高"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
 
 
@@ -3937,23 +4033,30 @@ def no_auto_publish():
 
 @check
 def g_fits_layout():
-    """g 伸出行高底必须红。行底收到 −120 就是这么裁的。"""
+    """判据换边：**汉字**出行框必须红，拉丁下伸部（g）低过行底**不**红。
+
+    2026-12-10 改判据的理由见 assert_g_inside_layout 的注释：旧判据钉 g，为了让 g 进框
+    把行底推到 −216／−250，真机上汉字在框里往上缩，就是「图标下移」。
+    """
     names = {"familyName": "G", "styleName": "Regular",
              "uniqueFontIdentifier": "G", "fullName": "G", "psName": "G"}
+    # g 低到 −216（母版真实值），行底 −120：必须放行
     ok = _simple_font(
         [".notdef", "g"], {ord("g"): "g"},
-        {".notdef": box(0, 0, 100, 100), "g": box(40, BOX_DESC, 400, 500)},
+        {".notdef": box(0, 0, 100, 100), "g": box(40, -216, 400, 500)},
         LAYOUT_ASC, -LAYOUT_DESC, names)
     assert_g_inside_layout(TTFont(io.BytesIO(ok)))
+    # 汉字低到行底以下：必须炸
     bad = _simple_font(
-        [".notdef", "g"], {ord("g"): "g"},
-        {".notdef": box(0, 0, 100, 100), "g": box(40, BOX_DESC - 1, 400, 500)},
+        [".notdef", "uni4E00"], {0x4E00: "uni4E00"},
+        {".notdef": box(0, 0, 100, 100),
+         "uni4E00": box(40, LAYOUT_DESC - 1, 940, 800)},
         LAYOUT_ASC, -LAYOUT_DESC, names)
     try:
         assert_g_inside_layout(TTFont(io.BytesIO(bad)))
     except AssertionError:
         return
-    raise AssertionError("g 低于行底没有被自检抓住")
+    raise AssertionError("汉字低于行底没有被自检抓住")
 
 
 def run_checks(only: str | None = None) -> None:

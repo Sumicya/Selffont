@@ -27,9 +27,11 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 880, -120
+GRID_ASC, GRID_DESC = 880, -120        # 行框：母版自己的 typo 值（2026-12-10 起）
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 974, -216
+BOX_ASC, BOX_DESC = 1160, -288          # 名义墨域：母版自己的 win 值（不是裁切沿）
+# 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
+SPACE_EM = 0.25
 
 SEARCH_FONTS = [
     "/data/adb/modules/selffont/system/fonts",
@@ -256,19 +258,21 @@ def probe_one(path: str) -> list[str]:
                 f"  [obs] g y=[{ymin},{ymax}]  行底={desc}  裁剪底={-win_desc}  "
                 f"字母差={letter_gap}（>0 裁 g）"
             )
+            # 2026-12-10 改：g 低过 descent 是**正常**的（母版低 96、设备 Noto 低 130）。
+            # 旧判据在这里报 BAD，于是为了让探针变绿，行底被一路推深，真机上汉字上缩。
             if ymin < desc:
                 lines.append(
-                    f"  [BAD] 裁 g：墨底 {ymin} 低于行底 {desc}，低 {desc - ymin}。"
-                    f"TextView 按行盒裁，usWin 挡不住"
+                    f"  [OK] g 墨底 {ymin} 低于行底 {desc}（低 {desc - ymin}）："
+                    f"与母版/Noto 同口径，不裁字形，只影响行距"
                 )
             else:
-                lines.append(f"  [OK] g 墨底 {ymin} >= 行底 {desc}，按行盒不裁")
+                lines.append(f"  [OK] g 墨底 {ymin} >= 行底 {desc}")
     elif 0x67 not in cmap:
         lines.append("  [BAD] g 无映射")
 
     for cp, name, exp in (
-        (0x20, "SPACE", 168),
-        (0xA0, "NBSP", 168),
+        (0x20, "SPACE", round(upm * SPACE_EM)),
+        (0xA0, "NBSP", round(upm * SPACE_EM)),
         (0x2002, "EN", 500),
         (0x2003, "EM", 1000),
         (0x3000, "IDEO", 1000),
