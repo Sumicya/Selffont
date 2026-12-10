@@ -33,9 +33,9 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 881, -217        # 现行包声明值，仅作对照打印，不作判据
+GRID_ASC, GRID_DESC = 883, -216        # 现行包声明值，仅作对照打印，不作判据
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 881, -217          # usWin 不裁字（Noto 墨底 -549 而 win 只到 -288）
+BOX_ASC, BOX_DESC = 883, -216          # usWin 不裁字（Noto 墨底 -549 而 win 只到 -288）
 # 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
 SPACE_EM = 0.25
 
