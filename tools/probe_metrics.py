@@ -27,9 +27,9 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 881, -120        # 行距：小行高，框高 1001
+GRID_ASC, GRID_DESC = 881, -217        # 行框：框高 1098（汉字顶 880.5 + g 底 -216 的最小值）
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 1313, -541         # 裁剪：盖住全库墨迹（含 g 的 -216）
+BOX_ASC, BOX_DESC = 881, -217          # usWin 不裁字（Noto 墨底 -549 而 win 只到 -288）
 # 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
 SPACE_EM = 0.25
 

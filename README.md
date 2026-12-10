@@ -1,6 +1,6 @@
 # Selffont
 
-Android 系统字体模块。汉字照搬 [Maruko Gothic](https://github.com/max32002/maruko-gothic) 圆体母版（提交 `97e9dd4`，`CJK SC` 目录）：轮廓、cmap 不搬家。安装副本只动四处——排版行高 881/−120（小行高，框高 1001，汉字全包）、裁剪范围 1313/541（盖住全库墨迹，含 g/j/p/q/y 的下伸部）；拉丁／西里尔侧距收到 0.60 倍（已有 kern 对墨距推回 ≥34）；剪除映射到空白字形的码位；内部家族名统一改成 **Selffont Rounded SC VF**。字重是母版 Regular 一档，粗体由系统合成，没有真字重。本来各有自己字体的命名族（等宽／手写／小型大写等）保持原样，缺 CJK 时才落到主字体；主字体进默认区与中日韩语言区（只加不减），不要的厂商字体（MiSans）连引用一起清掉。模块 id 只许 `selffont`。自研 Selfrounds 未合格，不出。
+Android 系统字体模块。汉字照搬 [Maruko Gothic](https://github.com/max32002/maruko-gothic) 圆体母版（提交 `97e9dd4`，`CJK SC` 目录）：轮廓、cmap 不搬家。安装副本只动四处——排版行高 881/−217（框高 1098，是汉字墨顶 880.5 与拉丁墨底 −216 同时装得下的最小值）；拉丁／西里尔侧距收到 0.60 倍（已有 kern 对墨距推回 ≥34）；剪除映射到空白字形的码位；内部家族名统一改成 **Selffont Rounded SC VF**。字重是母版 Regular 一档，粗体由系统合成，没有真字重。本来各有自己字体的命名族（等宽／手写／小型大写等）保持原样，缺 CJK 时才落到主字体；主字体进默认区与中日韩语言区（只加不减），不要的厂商字体（MiSans）连引用一起清掉。模块 id 只许 `selffont`。自研 Selfrounds 未合格，不出。
 
 只支持带 `font_fallback*.xml` 的设备（Android 15+，一份都没有直接中止安装）；KernelSU / Magisk，且 KernelSU 须挂载类元模块——缺了它模块装得上但不生效。装机核对过一台：Android 16 / OnePlus / KernelSU，配置层有命令输出为证（三份配置 `grep -c`、`/proc/mounts`），渲染层只有 2026-10-05 当次目视、未留图像；纯 AOSP 配置路径与 LSPosed 探针（代码在 `lsp/`）**未验证**，其他平台自担风险。本仓是 [MFGA](https://github.com/Numbersf/MakeFontsGreatAgain) 的 fork，只取字体资源不取代码。字体与字形源按 OFL 1.1（`OFL.txt`）、构建脚本与配置按 GPL-3.0（`LICENSE`）、第三方字库原许可（`LICENSES.md`）。设计取向与可复算判据见 `docs/design-principles.md`，完整构建历史、质量实测与本地构建命令见 `CHANGELOG.md`。遵循 [Sumicya/selfs](https://github.com/Sumicya/selfs) 最新 GLOBAL.md。
 

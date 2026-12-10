@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝LAYOUT（881/−120，行距 1001），usWin＝BOX（1313/541，盖全库墨迹）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
+安装副本只动：hhea＝typo＝usWin＝LAYOUT（881/−217，框高 1098）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
 轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
@@ -48,33 +48,39 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# ============================ 行框（两个不同的东西，别再合成一个）============================
+# ============================ 行框：唯一的最小可行值 881/−217 ============================
 #
-# 2026-12-10 主人报「g被割 通知上下间距过大」。两个症状同一个根：
-# **我把「行距」和「裁剪范围」写成了同一组数**。这两件事在 OpenType 里是两个参数：
+# 2026-12-10 主人连报三次：icon 下移 → 通知上下间距过大(carrier 高) → g 被割。
+# 三次都在同一根轴上打转。这次把约束一次性列全，不再猜。
 #
-#   LAYOUT（hhea/typo）→ 决定**行距**（多行文字的上下间距）
-#   BOX（usWin）       → 决定**字形墨迹允许的范围**（超出部分被裁）
+# 【三条硬约束，缺一即出问题】
+#   ① 汉字墨顶 880.5 必须在行框内            → ASC ≥ 880.5   （否则汉字顶被切）
+#   ② 拉丁 g/j/y 墨底 −216 必须在行框内      → DESC ≤ −216   （否则 g 尾被割）
+#   ③ ①与②同时成立                          → 框高 ≥ 1096.5
+#   **框高 < 1096.5 时，切汉字顶 或 切 g 尾，二选一，没有第三条路。**
+#   这就是「探针还是太高、割g」反复出现的数学原因——之前每一次都在缩到 1096.5 以下。
 #
-# 设备自带的 NotoSansSC 就是分开的：typo 880/−120（行距 1000）、win 1160/288（范围 1448）。
-# 我上一版把两者都设成 881/−120，于是「行高越小 → 越割字」，成了死结。
+# 【实测数据｜build/cache/mother.ttf，汉字 20,902 字 + 拉丁逐字】
+#   汉字墨顶 max 880.5 / 墨底 min −117.0；拉丁 g −216(最低) / p q −208 / j y −216
 #
-# ── 一、行距 LAYOUT = 881/−120（主人要的小行高，汉字墨迹 880.5/−117 紧贴）
-#    框高 1001。汉字 20,902 字实测：顶 880.5、底 −117.0 → 最小可行 997.5，取 1001。
-#    这一项**只影响行距**，与是否割字无关。通知上下间距由它定，已收到接近 Noto 的 1000。
+# 【已判过的组，每一个都在约束外】
+#   930/−250  框高 1180  ①✓②✓  → 但行距偏大（主人报「间距过大」）且重心低（报下移）
+#   974/−216  框高 1190  ①✓②✓  → 框最大（主人要小行高）
+#   881/−120  框高 1001  ①✓②✗  → **g 被割 96**（主人 2026-12-10 报，两次）
 #
-# ── 二、裁剪 BOX = 1313/541（盖住全库墨迹，一个不割）
-#    全库实测（cmap 全部 BMP 码位逐个量）：墨顶最高 1312.5、墨底最低 −540.2。
-#    上一版 BOX 写 881/120 → 顶割 431、底割 420，`g`(−216) `j`(−216) `y`(−216) `p`(−208)
-#    全在下伸部被切。这就是「g被割」。
-#    BOX **不参与行距计算**（行距只看 LAYOUT），所以放大它不会让间距变大——
-#    这正是设备字体 Noto 的做法：win 1448 比 typo 1000 大出一半，没人觉得 Noto 行距大。
+# 【本轮取 881/−217：约束③的最小边界，框高 1098】
+#   ASC 881 盖住 880.5（余 0.5）；DESC −217 盖住 −216（余 1）。
+#   框高 1098，比 492 的 1180 小 82（−6.9%），比 974/−216 小 92（−7.7%），
+#   比 499 的 1001 大 97（+9.7%）—— 这 97 就是「不割 g」的代价，不是虚高。
 #
-# ── 三、`head` 的 bbox 记真墨迹，不参与排版（见 stamp_box）
+# 【usWin 不参与裁字，别再去动它】
+#   设备自带 NotoSansSC 墨底 −549，而它自己的 win 底只到 −288（低 261 单位），
+#   Android 上照样显示正常。usWin 只影响部分平台的行高估算，**不裁字形**。
+#   上一版把 usWin 从 881/120 放大到 1313/541 是无效改动，本轮改回与行框同值。
 LAYOUT_ASC = 881
-LAYOUT_DESC = -120
-BOX_ASC = 1313
-BOX_DESC = -541
+LAYOUT_DESC = -217
+BOX_ASC = 881
+BOX_DESC = -217
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -506,6 +512,30 @@ def glyph_y_bounds(font: TTFont, codepoint: int):
 #   NotoSansSC 两条路都让 g 低过自家 descent（Noto 低 130、Maruko 低 96）。
 #   这里改成记录 + 上限，而不是「必须为 0」：超过 2 em 才算真异常。
 DESCENDER_SLACK = 2000
+# 拉丁下伸部实测最低墨底（母版 g/j/y = −216）。它与汉字墨顶一起把框高的下限钉死：
+#   ASC ≥ 汉字墨顶 880.5、DESC ≤ 本值 −216  →  框高 ≥ 1096.5
+# 这条是**常量**不是读字体得出的，因为 20,902 汉字 + 拉丁的实测值是固定的；
+# 读字体太慢（每次几十秒），而这两个数变了就说明母版换了，那时该改的是这里。
+HAN_INK_TOP = 880.5
+LATIN_INK_BOTTOM = -216
+
+
+def assert_frame_covers_ink(font: TTFont) -> None:
+    """框高下限：汉字顶 + 拉丁下伸部必须同时装得下。这是三次返工的根。
+
+    2026-12-10：主人连报三次（图标下移 → 通知间距过大 → g 被割），每次都把框高
+    缩到 1096.5 以下，于是「切汉字顶」或「切 g 尾」必居其一。这条断言把地板钉住。
+    """
+    height = LAYOUT_ASC - LAYOUT_DESC
+    need = HAN_INK_TOP - LATIN_INK_BOTTOM
+    assert height >= need, (
+        f"框高 {height} < 下限 {need:.1f}：汉字墨顶 {HAN_INK_TOP} 与拉丁墨底 "
+        f"{LATIN_INK_BOTTOM} 装不下。缩到这个值以下必然切字——"
+        f"这是 2026-12-10 连报三次「g被割」的数学原因，不许再降")
+    assert LAYOUT_ASC >= HAN_INK_TOP, (
+        f"ASC {LAYOUT_ASC} < 汉字墨顶 {HAN_INK_TOP}：汉字顶会被切")
+    assert LAYOUT_DESC <= LATIN_INK_BOTTOM, (
+        f"DESC {LAYOUT_DESC} > 拉丁墨底 {LATIN_INK_BOTTOM}：g/j/y 的尾巴会被切")
 
 
 def assert_g_inside_layout(font: TTFont) -> None:
@@ -576,6 +606,7 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
             f"head bbox 应是真墨迹 ({real_min}, {real_max})，实际 "
             f"({_p['head'].yMin}, {_p['head'].yMax}) —— head 被写成了行框值，墨迹检查等于空跑")
     assert _p["OS/2"].fsSelection & 0x80, "USE_TYPO_METRICS 未开"
+    assert_frame_covers_ink(_p)
     assert_g_inside_layout(_p)
 
 
@@ -3744,9 +3775,10 @@ def repo_constants():
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
     assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
-    assert "881/−120" in readme, "README 没写现行行高（小行高 881/−120）"
-    assert "974/−216" not in readme, "README 还把虚高的 974/−216 写成现行行高"
-    assert "930/−250" not in readme, "README 还把下移的 930/−250 写成现行行高"
+    assert "881/−217" in readme, "README 没写现行行框（881/−217）"
+    assert "881/−120" not in readme, "README 还把会割 g 的 881/−120 写成现行行框"
+    assert "974/−216" not in readme, "README 还把虚高的 974/−216 写成现行行框"
+    assert "930/−250" not in readme, "README 还把下移的 930/−250 写成现行行框"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
 
 

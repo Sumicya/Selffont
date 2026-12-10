@@ -7,7 +7,7 @@
   2. fix_latin_kern --min-ink 34  已有 kern 对墨距
   3. drop_stray_ring              点名碎块，汉字不搬家
   4. --stamp 时再走 build.normalize_metrics
-     （hhea＝typo＝881/−120 行距；usWin＝1313/541 裁剪；head 真墨迹 bbox）
+     （hhea＝typo＝usWin＝881/−217，框高 1098；head 真墨迹 bbox）
 
 汉字轮廓不平移。Magisk 包由 `build.py --passthrough-mother` 自己盖度量，
 所以出包那条 `--stamp` 关掉、把 stray 件交给打包器。热切换 APK 必须 `--stamp`，
