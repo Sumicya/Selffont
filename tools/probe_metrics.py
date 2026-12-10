@@ -27,9 +27,9 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 974, -216        # 行框：2026-11-27 真机过关组
+GRID_ASC, GRID_DESC = 881, -120        # 行框：小行高，框高 1001，汉字全包
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 974, -216          # 裁剪沿：与行框同值（不是裁切边界）
+BOX_ASC, BOX_DESC = 881, -120          # 裁剪沿：与行框同值（不是裁切边界）
 # 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
 SPACE_EM = 0.25
 

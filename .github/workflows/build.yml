@@ -1,4 +1,4 @@
-# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行框与裁剪沿 = 974/−216（真机过关组）。
+# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行框与裁剪沿 = 881/−120（小行高，框高 1001，汉字全包）。
 # 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作，流水线里没有这条路径。
 name: build
 
@@ -188,7 +188,7 @@ jobs:
               fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
 
           # fixed_bytes 已无人读（行框归一之后整份字节本来就该不等），删掉免得留下死变量。
-          # ★ hhea＝typo＝LAYOUT 974/−216；usWin＝BOX 974/216；head＝真墨迹 bbox。
+          # ★ hhea＝typo＝LAYOUT 881/−120；usWin＝BOX 881/120；head＝真墨迹 bbox。
           import build
           build.verify_packaged_metrics(packed, os.path.join("work", mother))
 
