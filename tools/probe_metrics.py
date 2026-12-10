@@ -198,6 +198,67 @@ def is_main_face(fn: str) -> bool:
     return any(k in n for k in ("maruko", "selffont", "p-regular", "gothic", "rounded"))
 
 
+def rendered_metrics(t: dict, upm: int, size: int = 100) -> dict:
+    """**实测渲染高度**：不依赖任何第三方库，直接按 FreeType 的算法算出来。
+
+    2026-12-10 主人第三次说「太高」，前三次都在猜 hhea 数值。猜错的原因：
+    hhea/typo 只是**声明**，界面实际高度是 FreeType 读出来的 ascent+descent，
+    两者不一定相等（平台读 typo 还是 hhea 取决于 USE_TYPO_METRICS 与实现）。
+
+    本函数按 FreeType 的口径算，并按 px 缩放到给定字号：
+
+      · 若 fsSelection bit7 (USE_TYPO_METRICS) 置位 → 取 OS/2 的 typo 三值
+      · 否则取 hhea 三值（这是 FreeType 的默认路径）
+      · 行高 px = round((ascent - descent + lineGap) * size / upm)
+
+    同时给出行内留白：汉字墨的上下界在行框里的位置，用来判断「字在行里偏上还是偏下」。
+    """
+    out = {}
+    if b"hhea" not in t or b"OS/2" not in t or b"head" not in t:
+        return out
+    hhea, os2, head = t[b"hhea"], t[b"OS/2"], t[b"head"]
+    h_asc, h_desc, h_gap = i16(hhea, 4), i16(hhea, 6), i16(hhea, 8)
+    t_asc, t_desc, t_gap = i16(os2, 68), i16(os2, 70), i16(os2, 72)
+    use_typo = bool(u16(os2, 62) & 0x80)
+    asc, desc, gap = (t_asc, t_desc, t_gap) if use_typo else (h_asc, h_desc, h_gap)
+    out["source"] = "typo" if use_typo else "hhea"
+    out["declared"] = (asc, desc, gap)
+    out["line_px"] = round((asc - desc + gap) * size / upm) if upm else 0
+    out["ascent_px"] = round(asc * size / upm) if upm else 0
+    out["descent_px"] = round(-desc * size / upm) if upm else 0
+    # 汉字墨在行框里的位置（用 head 的全局 bbox 近似「最高的字」，取 0x56FD「国」更准）
+    if b"loca" in t and b"glyf" in t and b"cmap" in t:
+        cmap = parse_cmap(t[b"cmap"])
+        loc_fmt = i16(head, 50)
+        box = None
+        for cp in (0x56FD, 0x6C38, 0x570B):   # 国 / 永 / 國
+            if cp in cmap:
+                box = glyf_ybbox(t[b"glyf"], t[b"loca"], loc_fmt, cmap[cp])
+                if box:
+                    out["han_cp"] = cp
+                    break
+        if box:
+            _x0, ymin, _x1, ymax = box
+            # 转成「从行顶往下」的像素坐标
+            top = round((asc - ymax) * size / upm)
+            bottom = round((asc - ymin) * size / upm)
+            out["han_top_px"] = top
+            out["han_bottom_px"] = bottom
+            out["han_ink_px"] = bottom - top
+            out["pad_top"] = top
+            out["pad_bottom"] = round(out["line_px"] - bottom)
+            out["skew"] = out["pad_top"] - out["pad_bottom"]
+    # g 的墨底（判断会不会低出行框）
+    if b"loca" in t and b"glyf" in t and b"cmap" in t:
+        cmap = parse_cmap(t[b"cmap"])
+        if ord("g") in cmap:
+            box = glyf_ybbox(t[b"glyf"], t[b"loca"], i16(head, 50), cmap[ord("g")])
+            if box:
+                out["g_ymin"] = box[1]
+                out["g_over"] = desc - box[1]   # >0 表示 g 低出行框多少
+    return out
+
+
 def probe_one(path: str) -> list[str]:
     lines = [f"FILE {path}  bytes={os.path.getsize(path)}"]
     data = open(path, "rb").read()
@@ -219,7 +280,6 @@ def probe_one(path: str) -> list[str]:
     win_asc, win_desc = u16(os2, 74), u16(os2, 76)
     typo_bit = bool(u16(os2, 62) & 0x80)
     line_h = asc - desc
-    extra = GRID_DESC - desc
     names = parse_name(t[b"name"]) if b"name" in t else {}
     fam = names.get(1, "")
     full = names.get(4, "")
@@ -228,17 +288,32 @@ def probe_one(path: str) -> list[str]:
         f"  upm={upm} hhea={asc}/{desc} typo={typo_asc}/{typo_desc} "
         f"win={win_asc}/{win_desc} head={y_max}/{y_min} USE_TYPO={int(typo_bit)}"
     )
-    lines.append(f"  行高={line_h}（格子{GRID_H}={GRID_ASC}/{GRID_DESC}）")
-    lines.append(f"  格子差={extra}（现行行底 {desc} 减格子 {GRID_DESC}；>0 撑图标）")
-    if extra > 0:
+    lines.append(f"  声明行高(hhea)={line_h}（格子{GRID_H}={GRID_ASC}/{GRID_DESC}）")
+    # ★ 关键是这条：真正渲染出来多高。声明值不等于界面高度。
+    rm = rendered_metrics(t, upm)
+    if rm:
+        src = "OS/2 typo（USE_TYPO_METRICS 已开）" if rm["source"] == "typo" else "hhea（USE_TYPO 未开）"
         lines.append(
-            f"  [BAD] 图标下移：行底 {desc} 比格子 {GRID_DESC} 多 {extra} 单位 "
-            f"（行高 {line_h} vs {GRID_H}）"
+            f"  [实测] 按 {src} 算：ascent {rm['ascent_px']} + descent {rm['descent_px']}"
+            f" = **行高 {rm['line_px']}px**（100px 字号）"
         )
-    elif extra < 0:
-        lines.append(f"  [BAD] 行底 {desc} 比格子 {GRID_DESC} 更浅 { -extra }")
-    else:
-        lines.append(f"  [OK] 行高贴格子 {GRID_ASC}/{GRID_DESC}，不因行底撑图标")
+        if "han_ink_px" in rm:
+            verdict = ("居中" if abs(rm["skew"]) <= 3
+                       else ("偏下·上行留白多" if rm["skew"] > 0 else "偏上·下行留白多"))
+            lines.append(
+                f"  [实测] 「{chr(rm['han_cp'])}」墨高 {rm['han_ink_px']}px："
+                f"上留白 {rm['pad_top']}px、下留白 {rm['pad_bottom']}px "
+                f"→ 偏 {rm['skew']:+d}px **{verdict}**"
+            )
+        if "g_over" in rm:
+            if rm["g_over"] > 0:
+                lines.append(
+                    f"  [BAD] g 墨底 {rm['g_ymin']} 低出行框底 {rm['declared'][1]} "
+                    f"共 {rm['g_over']} 单位 → **会被行框切**")
+            else:
+                lines.append(
+                    f"  [OK] g 墨底 {rm['g_ymin']} 在行框底 {rm['declared'][1]} 内"
+                    f"（余 {-rm['g_over']} 单位）")
     if win_asc < BOX_ASC or win_desc < -BOX_DESC:
         lines.append(f"  [BAD] usWin {win_asc}/{win_desc} 小于裁剪沿 {BOX_ASC}/{-BOX_DESC}")
     else:
