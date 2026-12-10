@@ -792,7 +792,21 @@ def configure_fonts(template: bytes, font_name: str, ladder: list[dict],
         if not name and not locale and files and files <= OLD_PRIMARY | {CARRIER}:
             root.remove(family)  # 默认区的旧主字体匿名家族：由紧随默认家族的新匿名家族顶替
         elif name in METRIC_FAMILIES and files == {CARRIER}:
-            continue  # 度量家族保留空壳：主字体走匿名回退，这里只提供行度量
+            # 度量家族：只留一个 weight=400 的空壳当行度量，**不许占满 100..900**。
+            #
+            # 2026-12-10 修「全局无合成粗体」：原样保留设备那九档时，每档都指向空壳
+            # （`<axis tag="wght" stylevalue="100..900"/>`）。请求 700 时会匹配到
+            # weight=700 那个 node → Minikin 认为「这一族已经有 700」→ fakeBold 不触发
+            # （条件 requested > matched + 100 不成立）→ 空壳没字形只好逐字回退，
+            # 而 fakeBold 已定成 False，回退的字件也跟着不加粗。全系统就都没粗体了。
+            # 收成一档 400：请求 700 时族里没有 700 → 差值 300 > 100 → 正常合成粗体。
+            # 空壳本来就没有字形，它唯一的职责是给这一族提供行度量，一档足够。
+            for child in list(family):
+                if child.tag == "font":
+                    family.remove(child)
+            node = ET.SubElement(family, "font", weight="400", style="normal")
+            node.text = CARRIER
+            continue
         elif locale and is_cjk_locale(lang) and not variant:
             swap_fonts(family, font_name, ladder, keep_languages)  # CJK 语言区：清空的族换主字体单字件，混有其他字件的族不动
             # 保留语言（keep_languages）的族清完旧数字静态档后可能一个 font 都不剩。
@@ -1729,6 +1743,55 @@ def assert_refs_closed(xml_text: str, packaged: set[str]) -> None:
         raise ValueError(
             f"配置引用了 {len(dangling)} 个既不进包、也不在设备名单里的字件"
             f"（真机上这些字符会落空）：{dangling[:12]}")
+
+
+@check
+def carrier_does_not_kill_fake_bold():
+    """度量空壳族只许留一档 400；占满 100..900 会关掉全系统的合成粗体。
+
+    2026-12-10 事故：sans-serif 里九个档全指向没字形的空壳（每档带 `<axis wght=N>`）。
+    请求 700 时 Minikin 匹配到 weight=700 那个 node，判「这族已经有 700」，
+    fakeBold 条件 `requested > matched + 100` 不成立 → 不做合成粗体；而空壳没字形，
+    逐字回退后 fakeBold 已是 False，回退的字件也不加粗。表现＝**全局没有粗体**。
+    """
+    with sandbox() as tmp:
+        # 造一份「设备原样」的 fonts.xml：sans-serif 里放九档空壳
+        rows = "".join(f'<font weight="{weight}" style="normal">{CARRIER}</font>'
+                       for weight in range(100, 1000, 100))
+        template = (f'<familyset><family name="sans-serif">{rows}</family></familyset>')
+        result = configure_fonts(template.encode("utf-8"), font_name="Ours.ttf",
+                                 ladder=weight_ladder({}), cjk=False)
+        root = ET.fromstring(result)
+        family = root.find("family[@name='sans-serif']")
+        nodes = family.findall("font")
+        assert len(nodes) == 1 and nodes[0].get("weight") == "400", (
+            f"度量空壳族必须只剩一档 weight=400，实际 {[n.get('weight') for n in nodes]} —— "
+            "占满 100..900 会让系统认定已有 700，从而不做合成粗体（2026-12-10 全局无粗体事故）")
+        assert nodes[0].text.strip() == CARRIER, nodes[0].text
+        # 任何一档都不许带 wght 轴（带了就是「这族能出这个字重」的声明）
+        assert not nodes[0].findall("axis"), "空壳不许声明 wght 轴"
+        # 更一般：整份配置里，凡指向空壳的节点只许是 weight=400。
+        # 这条能抓住「被别的分支换掉」的变体——上面那条只看 sans-serif 会被蒙过去。
+        for family in root.findall("family"):
+            for node in family.findall("font"):
+                if (node.text or "").strip() != CARRIER:
+                    continue
+                assert node.get("weight") == "400", (
+                    f"空壳被挂到了 weight={node.get('weight')} 档（族 {family.get('name')!r}）——"
+                    "占住高字重会让系统不做合成粗体，全系统都没粗体")
+    # —— 造反例：修复前的行为（METRIC 族原样 continue，九档全留）必须被上述断言判红。
+    #    直接调 configure_fonts 造不出来（分支已修），所以按事故形态手工构造产物再验断言。
+    leaked = (f'<familyset><family name="sans-serif">'
+              + "".join(f'<font weight="{w}" style="normal">{CARRIER}</font>'
+                        for w in range(100, 1000, 100))
+              + '</family></familyset>')
+    bad_root = ET.fromstring(leaked)
+    caught = False
+    for family in bad_root.findall("family"):
+        for node in family.findall("font"):
+            if (node.text or "").strip() == CARRIER and node.get("weight") != "400":
+                caught = True
+    assert caught, "造反例没构造出「空壳挂在非 400 档」的形态，这条判据等于空跑"
 
 
 @check

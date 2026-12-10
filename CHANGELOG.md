@@ -37,6 +37,64 @@
 
 ---
 
+## 2026-12-10　修「全局无合成粗体」：度量空壳族只留 400 一档
+
+主人 2026-12-10：「之前有的系统合成粗体怎么现在没了」，确认是**全局**（锁屏／通知／设置标题都没有）。
+
+### 一、根因：空壳占满了 100..900 的字重档
+
+`sans-serif` / `sans-serif-condensed` 两族保留设备原样的九档空壳
+（`<font weight="100..900"><axis tag="wght" stylevalue="N"/></font>`，
+全部指向自造的 `Roboto-Regular.ttf`）。请求粗体时：
+
+1. 族里**存在** `weight=700` 的 node → Minikin 匹配到它
+2. `matchedWeight == 700` → fakeBold 条件 `requested > matched + 100` 不成立
+3. **不做合成粗体**
+4. 该空壳只有 `.notdef` 和 `space`，没有字形 → 逐字回退到别的字件
+5. 回退时 fakeBold 已定成 False → **回退的字件也不加粗**
+
+结果就是全系统没有粗体。**这不是我这三轮改行框引入的**——两版 `configure_fonts`
+的这段逻辑完全相同（`git diff 76cf064 HEAD` 里这一支零变化），492 也一样中招。
+真实源头是 2026-12-09 `7da96af`「移除字体模块额外功能」把 `monospace` / `serif-monospace` /
+`casual` / `cursive` / `sans-serif-smallcaps` 五族从 `PRIMARY_FAMILIES` 删掉后，
+主字体不再接管这些族，能出粗体的地方只剩 CJK 语言区，而 `sans-serif` 被空壳占死。
+
+### 二、改法
+
+度量族不再原样保留九档，**收成一档 `weight=400`**：
+
+```xml
+<family name="sans-serif">
+  <font weight="400" style="normal">Roboto-Regular.ttf</font>
+</family>
+```
+
+请求 700 时族里没有 700 → 差值 300 > 100 → 正常合成粗体。
+空壳本来就没有字形，它唯一的职责是给这一族提供行度量，**一档足够**。
+
+### 三、读数
+
+| 项 | 修复前 | 修复后 |
+| --- | --- | --- |
+| `sans-serif` 族节点数 | 9（100..900） | **1（400）** |
+| `sans-serif-condensed` | 9 | **1** |
+| 请求 700 时 | 命中 700 → 不合成 | **无命中 → 合成** |
+| `font_fallback.xml` | 70,647 B | **68,842 B** |
+
+### 四、防复发
+
+新增自检 `carrier_does_not_kill_fake_bold`：断言度量族只剩一档 400，且**整份配置里
+凡指向空壳的节点只许是 400**。带反例——手工构造事故形态（九档全指向空壳），
+必须被抓住，否则自检自己报「造反例没构造出来，这条判据等于空跑」。
+`--check` 从 28 项变 **29 项，全过**。
+
+图：`docs/evidence/2026-12-10-fake-bold.png`。
+
+**未验证**：离线读数。合成粗体是否回来只有刷了才知道。
+若仍无粗体，下一处要查 `skia.sh` 写入的 `/system/etc/fonts.xml`（Flutter／WebView 走那一份）。
+
+---
+
 ## 2026-12-10　行框 881/−217：框高地板 1096.5，汉字顶与 g 尾同时装下
 
 主人 2026-12-10 第三次报同一条：「探针还是太高、割g」。
