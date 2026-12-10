@@ -27,9 +27,9 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 880, -120        # 行框：母版自己的 typo 值（2026-12-10 起）
+GRID_ASC, GRID_DESC = 974, -216        # 行框：2026-11-27 真机过关组
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 1160, -288          # 名义墨域：母版自己的 win 值（不是裁切沿）
+BOX_ASC, BOX_DESC = 974, -216          # 裁剪沿：与行框同值（不是裁切边界）
 # 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
 SPACE_EM = 0.25
 
@@ -357,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
         del argv[i:i + 2]
     print("PROBE_METRICS icon/g/prop/mono-cmap  uid=%s" % os.getuid())
     print("格子=%s/%s 行高=%s  裁剪沿=%s/%s" % (GRID_ASC, GRID_DESC, GRID_H, BOX_ASC, BOX_DESC))
-    print("两差：格子差=现行行底-(-120)；字母差=行底-g墨底。>0 分别是撑图标 / 裁g")
+    print("两差：格子差=现行行底-(%s)；字母差=行底-g墨底。>0 分别是撑图标 / 裁g" % GRID_DESC)
     mains, allf = find_fonts(argv)
     props = find_props(prop)
     if not mains and not allf and not props:
