@@ -1,3 +1,105 @@
+## 2026-12-10　探针修好两条死路＋补「系统字体当尺子」；行高真相：差的是行距不是墨
+
+主人 2026-12-10：「500还是上下太高 别猜给探针」，随后贴回真机输出：
+
+```
+ython3 /data/local/tmp/probe_metrics.py
+/system/bin/sh: python3: inaccessible or not found
+127|:/data/data/com.termux/files/home # cd
+:/ # su
+```
+
+### 一、`python3: inaccessible or not found` 是 PATH 问题，不是没装
+
+Termux 的 python3 在 `/data/data/com.termux/files/usr/bin/python3`。`su` 之后 **PATH 被清掉**，
+root 找不到它，于是 shell 报 `inaccessible or not found`。脚本里早就写了这个坑
+（`probe_metrics.sh` 第 23 行注释「su 之后 Termux 的 python3/od 不在 PATH」），但 `.py` 的
+文档串没教人怎么绕。本轮三种跑法都写进 `.py` 文档串：
+
+| | 命令 | 说明 |
+| --- | --- | --- |
+| 甲 | `su -c '/data/data/com.termux/files/usr/bin/python3 /data/local/tmp/probe_metrics.py'` | 绝对路径，root 直接可用 |
+| 乙 | `su` 后 `PATH=/data/data/com.termux/files/usr/bin:$PATH` 再跑 | 补回 PATH |
+| 丙 | `sh /data/local/tmp/probe_metrics.sh` | **零 python**，只靠 toybox/busybox 的 `od` |
+
+另补 Termux 沙盒读不到 `/data/local/tmp` 时的 `cp` 路线。
+
+### 二、`.sh` 探针里有三处**过期参照**，会报假红
+
+`.sh` 还停在「格子 880/−120、裁剪沿 974/−216」的旧口径，其中：
+
+| 位置 | 旧值 | 后果 | 改成 |
+| --- | --- | --- | --- |
+| `GRID_*` 行高判据 | 880/−120（1000） | 现行 500 是 881/−217，**必报 BAD** | 删掉「贴格子」判据，改报实测 px + 1em..1.5em |
+| `SPACE`/`NBSP` 期望 | 168 | 现行 250，**假红** | 250 |
+| `usWin` 判据 | 必须 ≥ 974/216 | usWin 不是裁切沿（已证伪），主字体 881/217 会被判红 | 降为 `[obs]`，不判红 |
+
+顺带修一处会导致 `unary operator` 崩溃的缺陷：`cmap_sub` 返回空时位置参数消失，
+`_f4` 变空值——改为 `_f12=${1:-}` / `_f4=${2:-}`。
+
+**`.sh` 与 `.py` 现在给出同一套读数**（行高、汉字墨高与上下留白、g 余量、词隙）。
+本地用 `busybox sh` 与 `dash` 双跑通过，`good.ttf`（对齐后的包）全绿、母版原字节正确报 145px。
+
+### 三、新增「系统字体当尺子」——「高」必须有刻度
+
+主人说「太高」时说不出相对什么。探针现在先量**设备自带字体**（Roboto / NotoSansCJK /
+SourceHanSans / MiSans / OPPOSans / Honor / Samsung 等 20 个常见路径）的行高，再量本包：
+
+```
+RULER 系统自带字体行高（同一把尺子，比「高不高」）
+  NotoSansCJK-Regular.ttc  hhea  1160/-288/0  -> 145px@100
+```
+
+「高不高」从此是**两个数相减**，不是形容词。
+
+### 四、真机读数：差的是行距，不是墨
+
+同一段「中文高度 agjp」、同一字号 64px，只改度量、不动轮廓，逐行画出来量（图见
+`docs/evidence/2026-12-10-linegap-500-vs-noto.png`）：
+
+| | hhea/typo | FreeType ascent+descent | **行距 pitch** | 汉字墨 |
+| --- | --- | --- | --- | --- |
+| **500 现行** | 881/−217 | 57+14 | **71px** | 一致 |
+| 设备 Noto | 880/−120 | 57+8 | **65px** | 一致 |
+
+**两版的汉字墨迹完全一样大，差的是行与行之间那 6px 的 pitch。**
+所以「上下太高」的量纲是**行距**，不是字大小——继续压 ASC/DESC 会先切字，再才变窄。
+
+PIL 逐行实测（48px 字号，`spacing=0`）：两种度量下三行「中」总高都是 **131px**、
+10 行都是 **432px**——**单行渲染不随度量变高**，只有多行才显出 pitch 差。
+这条同时说明：靠「刷一版看图标位置」判断行高，量到的根本不是行距。
+
+### 五、汉字墨顶不是 880.5
+
+`build.py` 的 `HAN_INK_TOP = 880.5` 是旧读数。按 `glyf` 全量重算（27,559 个汉字）：
+
+- 纯汉字最高 **883**（`uni9205` 鈅），不是 880.5 → 现行 `ASC 881` **溢 2 单位**（0.2px，看不出来）
+- 汉字最低是 **−143**（`䣬`），不是 −117
+- 全库最高是 **1322**（`U+3031/3032` 〱〲 竖排标点），最低 **−549**
+
+现行 `ASC 881` 对纯汉字差 2 单位，`DESC −217` 对 g（−216）余 1 单位。**这两个都在贴边，
+没有向下压的余地了。**
+
+### 六、这一轮没改任何度量常量
+
+`LAYOUT_ASC/DESC`、`BOX_*` 一个没动——因为主人要的是**读数**，而我拿不出比 881/−217
+更窄又不切字的解（再窄就切，已三次证明）。下一步由主人按第四节那 6px 的目标值点名。
+
+### 七、读数
+
+| 项 | 值 |
+| --- | --- |
+| `build.py --check` | **29 项全过** |
+| `.sh` 探针语法 | `sh -n` OK；`busybox sh` 与 `dash` 双跑通过 |
+| `.sh/.py` 读数一致 | 行高 110px、汉字墨高 87px、偏 −8px、g 余 −1 单位 |
+| `good.ttf`（对齐后的包） | 全绿（词隙 250/250/500/1000/1000） |
+| 母版原字节 | 145px（对照，正确） |
+| 新增图 | `docs/evidence/2026-12-10-linegap-500-vs-noto.png`（102,614 B，已目验） |
+
+**未验证**：真机探针输出。上面全是离线读数与本地渲染。
+
+---
+
 ## 2026-12-09　文档重构：README 收敛四件事、删 TODO、清死引用（代码不动）
 
 - 删根 `TODO.md`（规范 §15 禁 TODO），待办并入本条：Via 代码块 Unicode 18 符号豆腐待定位（U+1DB00..U+1DB1C，COLR 文件已挂仍豆腐，代码块字族与实际覆盖待查）；Selfrounds 自研字件未合格不出，需求见 `docs/design-principles.md`；不改行高（格子差 96，抬 g 才会裁，不动轮廓）。

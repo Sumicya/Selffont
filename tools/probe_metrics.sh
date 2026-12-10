@@ -14,11 +14,12 @@
 #   su
 #   sh /data/local/tmp/probe_metrics.sh /data/adb/modules/selffont/system/fonts/*.ttf
 
-GRID_ASC=880
-GRID_DESC=-120
-GRID_H=1000
-BOX_ASC=974
-BOX_DESC=-216
+# 2026-12-10：主人第三次说「太高」，前三次都在猜声明值。
+# 本脚本不再拿任何「猜测的格子」当判据——只报**实测**：
+#   · 按 fsSelection bit7 选 typo / hhea（FreeType 的真实取值路径）
+#   · 行高 = ascent - descent + lineGap，换算成 px@100px 与 em 比
+#   · 汉字墨高、行内上下留白、g 墨底是否低出行框
+SIZE_PX=100
 
 # su 之后 Termux 的 python3/od 不在 PATH
 if [ -d /data/data/com.termux/files/usr/bin ]; then
@@ -284,6 +285,26 @@ glyf_ymax() {
   i16 "$_f" $((_glyf + _off + 8))
 }
 
+# 一次取「国」的上下墨界：print "ymin ymax"，无盒 print NONE
+han_ybox() {
+  _f="$1"
+  _loca="$2"
+  _glyf="$3"
+  _fmt="$4"
+  _gid="$5"
+  if [ "$_fmt" -eq 0 ]; then
+    _off=$(u16 "$_f" $((_loca + _gid * 2))); _off=$((_off * 2))
+    _nxt=$(u16 "$_f" $((_loca + (_gid + 1) * 2))); _nxt=$((_nxt * 2))
+  else
+    _off=$(u32 "$_f" $((_loca + _gid * 4)))
+    _nxt=$(u32 "$_f" $((_loca + (_gid + 1) * 4)))
+  fi
+  if [ "$_nxt" -le "$_off" ]; then echo NONE; return 0; fi
+  _ncont=$(i16 "$_f" $((_glyf + _off)))
+  if [ "$_ncont" -eq 0 ]; then echo NONE; return 0; fi
+  echo "$(i16 "$_f" $((_glyf + _off + 4))) $(i16 "$_f" $((_glyf + _off + 8)))"
+}
+
 is_main_face() {
   _n=$(echo "$1" | tr 'A-Z' 'a-z')
   case "$_n" in
@@ -326,6 +347,89 @@ probe_prop() {
   return 0
 }
 
+# 只报行高的一行摘要：拿系统自带的 Roboto / Noto 当尺子。
+# 主人说「还是太高」，必须给对照物——不然「高」没有刻度。
+row_metrics() {
+  _f="$1"
+  [ -r "$_f" ] || return 1
+  _sfnt=$(sfnt_start "$_f") || return 1
+  [ "$_sfnt" != "-1" ] || return 1
+  _head=$(find_table "$_f" "$_sfnt" "head") || return 1
+  _hhea=$(find_table "$_f" "$_sfnt" "hhea") || return 1
+  _os2=$(find_table "$_f" "$_sfnt" "OS/2") || return 1
+  set -- $_head; _ho=$1
+  set -- $_hhea; _hh=$1
+  set -- $_os2; _o2=$1
+  _upm=$(u16 "$_f" $((_ho + 18)))
+  [ "$_upm" -gt 0 ] || return 1
+  _hasc=$(i16 "$_f" $((_hh + 4)))
+  _hdesc=$(i16 "$_f" $((_hh + 6)))
+  _hgap=$(i16 "$_f" $((_hh + 8)))
+  _tasc=$(i16 "$_f" $((_o2 + 68)))
+  _tdesc=$(i16 "$_f" $((_o2 + 70)))
+  _tgap=$(i16 "$_f" $((_o2 + 72)))
+  _fs=$(u16 "$_f" $((_o2 + 62)))
+  if [ $(( (_fs / 128) % 2 )) -eq 1 ]; then
+    _a=$_tasc; _d=$_tdesc; _g=$_tgap; _s=typo
+  else
+    _a=$_hasc; _d=$_hdesc; _g=$_hgap; _s=hhea
+  fi
+  _px=$(( ((_a - _d + _g) * SIZE_PX + _upm / 2) / _upm ))
+  printf '%s  %s  %d/%d/%d  -> %dpx@%d\n' "$(basename "$_f")" "$_s" "$_a" "$_d" "$_g" "$_px" "$SIZE_PX"
+}
+
+print_ruler() {
+  echo "RULER 系统自带字体行高（同一把尺子，比「高不高」）"
+  _any=0
+  # PROBE_RULER_FILES 只用于本地自测；真机不设，走下面的系统路径
+  if [ -n "${PROBE_RULER_FILES:-}" ]; then
+    for _r in $PROBE_RULER_FILES; do
+      _out=$(row_metrics "$_r" 2>/dev/null) || continue
+      [ -n "$_out" ] || continue
+      echo "  $_out"
+      _any=1
+    done
+    [ "$_any" -eq 1 ] && return 0
+  fi
+  for _r in \
+    /system/fonts/Roboto-Regular.ttf \
+    /system/fonts/NotoSansCJK-Regular.ttc \
+    /system/fonts/NotoSansSC-Regular.otf \
+    /system/fonts/NotoSansHans-Regular.otf \
+    /system/fonts/DroidSansFallback.ttf \
+    /system/fonts/SourceHanSans-Regular.ttc \
+    /system/fonts/MiSans-Regular.ttf \
+    /system/fonts/OPPOSans-Regular.ttf \
+    /product/fonts/Roboto-Regular.ttf \
+    /product/fonts/NotoSansCJK-Regular.ttc \
+    /system_ext/fonts/Roboto-Regular.ttf \
+    /system/fonts/NotoSansCJKsc-Regular.otf \
+    /system/fonts/NotoSansMonoCJKsc-Regular.otf \
+    /system/fonts/SourceHanSansSC-Regular.otf \
+    /system/fonts/DroidSans-Regular.ttf \
+    /system/fonts/RobotoCondensed-Regular.ttf \
+    /system/fonts/SamsungSans-Regular.ttf \
+    /system/fonts/SECRobotoLight-Regular.ttf \
+    /system/fonts/HONORSans-Regular.ttf \
+    /system/fonts/HwChinese-Regular.ttf \
+    /system/fonts/MiSansVF.ttf \
+    /system/fonts/OPPOSans-Regular.ttf \
+    /system/fonts/vivo-Regular.ttf
+  do
+    if [ -r "$_r" ]; then
+      _out=$(row_metrics "$_r" 2>/dev/null) || continue
+      [ -n "$_out" ] || continue
+      echo "  $_out"
+      _any=1
+    fi
+  done
+  # 兜底：列一下 fonts 目录里的 regular，让主人知道还能量谁
+  if [ "$_any" -eq 0 ]; then
+    echo "  [?] 没找到已知系统字件。下面这些可以手动量："
+    ls /system/fonts 2>/dev/null | grep -i 'regular' | head -12 | sed 's/^/    /'
+  fi
+}
+
 probe_one() {
   _f="$1"
   _sz=$(wc -c < "$_f" 2>/dev/null | tr -d ' ')
@@ -360,41 +464,49 @@ probe_one() {
   _upm=$(u16 "$_f" $((_heado + 18)))
   _ymin=$(i16 "$_f" $((_heado + 38)))
   _ymax=$(i16 "$_f" $((_heado + 42)))
-  _asc=$(i16 "$_f" $((_hheao + 4)))
-  _desc=$(i16 "$_f" $((_hheao + 6)))
+  _h_asc=$(i16 "$_f" $((_hheao + 4)))
+  _h_desc=$(i16 "$_f" $((_hheao + 6)))
+  _h_gap=$(i16 "$_f" $((_hheao + 8)))
   _nhm=$(u16 "$_f" $((_hheao + 34)))
   _typo_asc=$(i16 "$_f" $((_os2o + 68)))
   _typo_desc=$(i16 "$_f" $((_os2o + 70)))
+  _typo_gap=$(i16 "$_f" $((_os2o + 72)))
   _win_asc=$(u16 "$_f" $((_os2o + 74)))
   _win_desc=$(u16 "$_f" $((_os2o + 76)))
   _fs=$(u16 "$_f" $((_os2o + 62)))
   _typo_bit=$(( (_fs / 128) % 2 ))
-  _line_h=$((_asc - _desc))
-  _extra=$((GRID_DESC - _desc))
-  echo "  upm=$_upm hhea=$_asc/$_desc typo=$_typo_asc/$_typo_desc win=$_win_asc/$_win_desc head=$_ymax/$_ymin USE_TYPO=$_typo_bit"
-  echo "  行高=$_line_h（格子${GRID_H}=${GRID_ASC}/${GRID_DESC}）"
-  echo "  格子差=$_extra（现行行底 $_desc 减格子 ${GRID_DESC}；>0 撑图标）"
+  # FreeType 的真实取值路径：bit7 置位走 typo，否则走 hhea
+  if [ "$_typo_bit" -eq 1 ]; then
+    _asc=$_typo_asc; _desc=$_typo_desc; _gap=$_typo_gap; _src=typo
+  else
+    _asc=$_h_asc; _desc=$_h_desc; _gap=$_h_gap; _src=hhea
+  fi
+  _line_u=$((_asc - _desc + _gap))
+  if [ "$_upm" -gt 0 ]; then
+    _line_px=$(( (_line_u * SIZE_PX + _upm / 2) / _upm ))
+    _asc_px=$(( (_asc * SIZE_PX + _upm / 2) / _upm ))
+    _desc_px=$(( (-_desc * SIZE_PX + _upm / 2) / _upm ))
+  else
+    _line_px=0; _asc_px=0; _desc_px=0
+  fi
+  echo "  upm=$_upm hhea=$_h_asc/$_h_desc/$_h_gap typo=$_typo_asc/$_typo_desc/$_typo_gap win=$_win_asc/$_win_desc head=$_ymax/$_ymin USE_TYPO=$_typo_bit"
+  echo "  [实测] 取 $_src：ascent $_asc + descent $((-_desc)) + gap $_gap = 行高 $_line_px px（${SIZE_PX}px 字号，上 $_asc_px / 下 $_desc_px）"
   _bad=0
-  if [ "$_extra" -gt 0 ]; then
-    echo "  [BAD] 图标下移：行底 $_desc 比格子 ${GRID_DESC} 多 $_extra 单位 （行高 $_line_h vs ${GRID_H}）"
-    _bad=1
-  elif [ "$_extra" -lt 0 ]; then
-    echo "  [BAD] 行底 $_desc 比格子 ${GRID_DESC} 更浅 $((-_extra))"
-    _bad=1
-  else
-    echo "  [OK] 行高贴格子 ${GRID_ASC}/${GRID_DESC}，不因行底撑图标"
-  fi
-  _need_win_desc=$(( - BOX_DESC ))
-  if [ "$_win_asc" -lt "$BOX_ASC" ] || [ "$_win_desc" -lt "$_need_win_desc" ]; then
-    echo "  [BAD] usWin $_win_asc/$_win_desc 小于裁剪沿 ${BOX_ASC}/$_need_win_desc"
+  if [ "$_line_u" -lt "$_upm" ]; then
+    echo "  [obs] 行高比 1em 窄 $((_upm - _line_u)) 单位（会让上下贴紧，行底可能切 g）"
+  elif [ "$_line_u" -gt $((_upm * 3 / 2)) ]; then
+    echo "  [BAD] 行高超 1.5em：行与行之间空太多"
     _bad=1
   else
-    echo "  [OK] usWin $_win_asc/$_win_desc 盖裁剪沿"
+    echo "  [obs] 行高在 1em..1.5em 之间"
   fi
+  # usWin 只是声明，不是裁切沿；只记录不判红
+  echo "  [obs] usWin $_win_asc/$_win_desc（声明值，非裁切沿）"
 
   set -- $(cmap_sub "$_f" "$_cmapo")
-  _f12=$1
-  _f4=$2
+  # cmap_sub 空结果时位置参数会消失，必须给默认值（否则 _f4 变成旧值/空，grep 报 unary）
+  _f12=${1:-}
+  _f4=${2:-}
   _ggid=$(any_gid "$_f" "$_f12" "$_f4" 103)
   if [ -z "$_locao" ] || [ -z "$_glyfo" ]; then
     echo "  [?] 无 glyf/loca（CFF/COLR 不在这量 g）"
@@ -409,7 +521,7 @@ probe_one() {
     else
       _gymax=$(glyf_ymax "$_f" "$_locao" "$_glyfo" "$_locfmt" "$_ggid")
       _lgap=$((_desc - _gymin))
-      echo "  [obs] g y=[$_gymin,$_gymax]  行底=$_desc  裁剪底=$((-_win_desc))  字母差=$_lgap（>0 裁 g）"
+      echo "  [obs] g 墨 y=[$_gymin,$_gymax]  行底=$_desc  余量=$_lgap（负数=g 低出行底）"
       if [ "$_gymin" -lt "$_desc" ]; then
         echo "  [BAD] 裁 g：墨底 $_gymin 低于行底 $_desc，低 $((_desc - _gymin))。TextView 按行盒裁，usWin 挡不住"
         _bad=1
@@ -419,7 +531,41 @@ probe_one() {
     fi
   fi
 
-  for _spec in "32 SPACE 168" "160 NBSP 168" "8194 EN 500" "8195 EM 1000" "12288 IDEO 1000"; do
+  # 汉字墨在行框里偏上还是偏下——「上下太高」要看的就是这个
+  if [ -n "$_locao" ] && [ -n "$_glyfo" ]; then
+    _fgid=""
+    for _hcp in 22269 27704 22283; do
+      _t=$(any_gid "$_f" "$_f12" "$_f4" "$_hcp")
+      [ "$_t" -ne 0 ] && { _fgid=$_t; _hname=$_hcp; break; }
+    done
+    if [ -n "$_fgid" ]; then
+      _hb=$(han_ybox "$_f" "$_locao" "$_glyfo" "$_locfmt" "$_fgid")
+      if [ "$_hb" != "NONE" ]; then
+        set -- $_hb
+        _hymin=$1; _hymax=$2
+        if [ "$_upm" -gt 0 ]; then
+          _htop=$(( ((_asc - _hymax) * SIZE_PX + _upm / 2) / _upm ))
+          _hbot=$(( ((_asc - _hymin) * SIZE_PX + _upm / 2) / _upm ))
+          _hink=$(( ((_hymax - _hymin) * SIZE_PX + _upm / 2) / _upm ))
+          _padt=$_htop
+          _padb=$((_line_px - _hbot))
+          _skew=$((_padt - _padb))
+        else
+          _hink=0; _padt=0; _padb=0; _skew=0
+        fi
+        echo "  [实测] 汉字墨高 ${_hink}px：上留白 ${_padt}px、下留白 ${_padb}px → 偏 ${_skew}px"
+        if [ "$_skew" -gt 2 ]; then
+          echo "        偏下：汉字贴着行底，行顶空——要收 ASC 或抬 DESC 才显紧"
+        elif [ "$_skew" -lt -2 ]; then
+          echo "        偏上：汉字贴着行顶，行底空——要收 DESC 更有效"
+        else
+          echo "        上下基本居中"
+        fi
+      fi
+    fi
+  fi
+
+  for _spec in "32 SPACE 250" "160 NBSP 250" "8194 EN 500" "8195 EM 1000" "12288 IDEO 1000"; do
     set -- $_spec
     _cp=$1; _nm=$2; _exp=$3
     _gid=$(any_gid "$_f" "$_f12" "$_f4" "$_cp")
@@ -454,8 +600,9 @@ cmap_hits_line() {
   fi
   set -- $_cmap; _cmapo=$1
   set -- $(cmap_sub "$_f" "$_cmapo")
-  _f12=$1
-  _f4=$2
+  # cmap_sub 空结果时位置参数会消失，必须给默认值（否则 _f4 变成旧值/空，grep 报 unary）
+  _f12=${1:-}
+  _f4=${2:-}
   _got=""
   for _cp in 129739 129740 129741 129757 129771 129785 129786; do
     _g=$(any_gid "$_f" "$_f12" "$_f4" "$_cp")
@@ -563,11 +710,12 @@ if ! pick_od; then
   exit 2
 fi
 echo "od=$OD"
-echo "格子=${GRID_ASC}/${GRID_DESC} 行高=${GRID_H}  裁剪沿=${BOX_ASC}/${BOX_DESC}"
-echo "两差：格子差=现行行底-(-120)；字母差=行底-g墨底。>0 分别是撑图标 / 裁g"
+echo "判据：只看实测。行高按 typo/hhea 现值算 px@${SIZE_PX}；先看 [实测] 那行，再看 g 是否低出行底。"
 
 collect_fonts "$@"
 find_props
+
+print_ruler
 
 n_mains=$(printf '%s' "$MAINS" | grep -c . 2>/dev/null) || n_mains=0
 n_all=$(printf '%s' "$ALLF" | grep -c . 2>/dev/null) || n_all=0

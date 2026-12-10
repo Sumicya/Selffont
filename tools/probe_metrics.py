@@ -3,22 +3,28 @@
 
 把整段输出贴回来。不要靠刷一版再看图标。不要用电脑拉取。
 
-有超级用户（默认，第一行）：
-  su
-  python3 /data/local/tmp/probe_metrics.py
+★ Android 14+ 的 `su` 会清掉 PATH，`python3: inaccessible or not found` 就是这么来的：
+  Termux 的 python3 不在 root 的 PATH 里。三条命令任选一条，都能跑：
 
-模块目录已装时无参也会自己找字件和属性：
-  su
-  python3 /data/local/tmp/probe_metrics.py
+  【甲】用绝对路径调 Termux 的 python3（root 也能跑）
+    su -c '/data/data/com.termux/files/usr/bin/python3 /data/local/tmp/probe_metrics.py'
+
+  【乙】先把 PATH 补回去，再跑
+    su
+    PATH=/data/data/com.termux/files/usr/bin:$PATH
+    python3 /data/local/tmp/probe_metrics.py
+
+  【丙】完全不用 python3：同目录的壳脚本，只靠 toybox/busybox 的 od
+    su
+    sh /data/local/tmp/probe_metrics.sh
+
+  Termux 里 /data/local/tmp 可能读不到（沙盒），那就先 cp 进 Termux 家目录再跑：
+    cp /sdcard/Download/probe_metrics.py ~/ ; python3 ~/probe_metrics.py
+
+模块目录已装时无参也会自己找字件和属性。
 
 指定字件：
-  su
-  python3 /data/local/tmp/probe_metrics.py /data/adb/modules/selffont/system/fonts/*.ttf
-
-没有 python3 时跑同目录壳脚本，不要改走调试桥：
-  su
-  command -v python3 || echo NO_PYTHON3
-  sh /data/local/tmp/probe_metrics.sh
+  su -c '/data/data/com.termux/files/usr/bin/python3 /data/local/tmp/probe_metrics.py /data/adb/modules/selffont/system/fonts/*.ttf'
 """
 from __future__ import annotations
 
@@ -27,7 +33,7 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 881, -217        # 行框：框高 1098（汉字顶 880.5 + g 底 -216 的最小值）
+GRID_ASC, GRID_DESC = 881, -217        # 现行包声明值，仅作对照打印，不作判据
 GRID_H = GRID_ASC - GRID_DESC
 BOX_ASC, BOX_DESC = 881, -217          # usWin 不裁字（Noto 墨底 -549 而 win 只到 -288）
 # 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
