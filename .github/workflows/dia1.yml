@@ -1,6 +1,6 @@
 # DIA1 实验包：行框 1160/-288（母版 hhea，框高 1448）——只用于角标单调性签名。
-# 握手规则同 selffont.yml：**只留 workflow_dispatch，不挂 push**；想出一份，去 Actions 点按钮。
-# 产物只上传 Actions artifact，不发 Release、不打 tag。
+# 触发：workflow_dispatch 点按钮，或推送本文件（push）。编号同 build.yml，源只有 CI run_number（ci_version）。
+# 产物只上传 Actions artifact（5 天），不发 Release、不打 tag；本文件不过自检不入库。
 name: dia1
 
 on:
@@ -115,8 +115,29 @@ jobs:
           print("[OK] DIA1 行框 1160/-288")
           PY
       - name: 上传 artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dia1-${{ env.VERSION }}
           path: build/dia1-*.zip
           retention-days: 5
+          if-no-files-found: error
+          overwrite: true
+
+  cleanup-artifacts:
+    needs: dia1
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v7
+      - name: 清理超限产物与运行记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          CLEANUP_SCOPE: actions
+        run: python3 tools/cleanup.py
