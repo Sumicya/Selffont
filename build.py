@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝LAYOUT（974/−216，框高 1190）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
+安装副本只动：hhea＝typo＝LAYOUT（881/−120，框高 1001）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
 轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
@@ -48,7 +48,7 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# ============================ 行框：974/−216（框高 1190，框心 379.0——恢复 11-27 主人「过」档）；usWin＝1322/−549（行框之外的裁剪包络） ============================
+# ============================ 行框：881/−120（框高 1001，框心 380.5——主人点名 M1M4：12-10 行距与裁剪拆开＋现行解耦）；usWin＝1322/−549（行框之外的裁剪包络） ============================
 #
 # 2026-12-10 主人连报三次：icon 下移 → 通知上下间距过大(carrier 高) → g 被割。
 # 三次都在同一根轴上打转。约束一次性列全，不再猜。
@@ -100,8 +100,19 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 #   代价讲死：框高 1190，比 492 的 1180 还高 10，比 885/−220 高 85——「上下太高／间距过大」一轴不会变好；
 #   「图标下移／中心不对」一轴（框心 379.0 vs 885 的 332.5）是本轮买的东西。
 #   usWin 1322/−549 不动（行距与裁剪解耦保持）；head／轮廓／cmap／kern／拉丁侧距 0.60／字宽／字重／号源全不动。
-LAYOUT_ASC = 974
-LAYOUT_DESC = -216
+# 【2026-12-11（七）　主人点名 881/−120（框高 1001，框心 380.5）：照办——两条地板同时触发，按主人点名精确豁免】
+#   主人今令「1」（点选项：M1M4 = 行距 881/−120 + usWin 1322/−549 现行解耦）。hhea＝typo 974/−216 → 881/−120（框高 1190 → 1001）。
+#   两条地板同时越界（本包的已知代价，不是疏忽）：
+#   ① ASC 881 < 汉字墨顶 883（U+9205 鈅）→ 鈅顶 2 单位被切；
+#   ② DESC −120 > 拉丁墨底 −216（g／j／y）→ g 尾 96 单位压在行框底以下。框高 1001 < 1099 地板。
+#   买的东西：框心 (881−120)/2 = 380.5（≈墨心 377.4，贴近设备 380 正中带）；框高 1001（12-10 小行高档）。
+#   12-10「g 被割」的真机报出来的时候裁剪沿还是和行框同值；本包 usWin 1322/−549 解耦保持不动，
+#   这是 12-10 的 M1M4 修法（行距与裁剪拆开）在现行解耦载体上的重刷机会——g 还割不割，以真机判。
+#   豁免只认 (881, −120) 精确组合（OWNER_NAMED_FRAME_EXCEPTIONS，含 ::warning:: 记录）；
+#   任何别的低于地板的组合照常在 assert_frame_covers_ink 里炸。
+#   usWin 1322/−549 不动；head 真墨迹重算；轮廓/cmap/kern/拉丁侧距 0.60/advance-lsb/字宽/字重/号源全不动。
+LAYOUT_ASC = 881
+LAYOUT_DESC = -120
 BOX_ASC = 1322
 BOX_DESC = -549
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
@@ -449,7 +460,7 @@ def weight_ladder(axes: dict) -> list[dict]:
 
 
 def stamp_box(font: TTFont) -> None:
-    """排版钉 LAYOUT（974/−216），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
+    """排版钉 LAYOUT（881/−120），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
 
     ★ 2026-12-10 改：`head.yMax/yMin` **不再被写成行框值**。
       `head` 的这两个字段按 OpenType 规范记录的是**字形墨迹包围盒**，不是行框；
@@ -488,7 +499,7 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝LAYOUT（974/−216）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
+    """hhea＝typo＝LAYOUT（881/−120）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
 
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
@@ -543,12 +554,27 @@ HAN_INK_TOP = 883
 LATIN_INK_BOTTOM = -216
 
 
+# 主人点名可豁免的「低于不切字地板」组合——只认精确的 (ASC, DESC) 对，别的照炸。
+# 豁免不等于认可该组合：它记录「主人知道它越界、知道代价（见 CHANGELOG 2026-12-11（七）），仍然要出」。
+OWNER_NAMED_FRAME_EXCEPTIONS = {
+    (881, -120): "2026-12-11（七）主人点名 M1M4：行距 881/−120（框高 1001，框心 380.5）＋usWin 1322/−549 解耦。"
+                 "已知越界：ASC 881 < 汉字墨顶 883（鈅顶 切 2）；DESC −120 > 拉丁墨底 −216（g/j/y 切 96）；"
+                 "框高 1001 < 1099 地板。裁剪沿 1322/−549 不动。代价已知，由主人对真机裁定。",
+}
+
 def assert_frame_covers_ink(font: TTFont) -> None:
     """框高下限：汉字顶 + 拉丁下伸部必须同时装得下。这是三次返工的根。
 
     2026-12-10：主人连报三次（图标下移 → 通知间距过大 → g 被割），每次都把框高
     缩到地板以下，于是「切汉字顶」或「切 g 尾」必居其一。这条断言把地板钉住。
+
+    2026-12-11：唯一例外见 OWNER_NAMED_FRAME_EXCEPTIONS——只豁免主人逐字点名的
+    精确 (ASC, DESC) 组合，其余任意低于地板的组合照常炸。
     """
+    exception = OWNER_NAMED_FRAME_EXCEPTIONS.get((LAYOUT_ASC, LAYOUT_DESC))
+    if exception:
+        print(f"::warning::主人点名豁免（越过不切字地板，仅限本精确组合）：{exception}")
+        return
     height = LAYOUT_ASC - LAYOUT_DESC
     need = HAN_INK_TOP - LATIN_INK_BOTTOM
     assert height >= need, (
@@ -3861,11 +3887,11 @@ def repo_constants():
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
     assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
-    assert "974/−216" in readme, "README 没写现行行框（974/−216）"
-    assert "885/−220" not in readme, "README 还把上一版的 885/−220 写成现行行框"
+    assert "881/−120" in readme, "README 没写现行行框（881/−120）"
+    assert "974/−216" not in readme, "README 还把上一版的 974/−216 写成现行行框"
+    assert "885/−220" not in readme, "README 还把上上版的 885/−220 写成现行行框"
     assert "883/−216" not in readme, "README 还把上上版的 883/−216 写成现行行框"
     assert "881/−217" not in readme, "README 还把上一版的 881/−217 写成现行行框"
-    assert "881/−120" not in readme, "README 还把会割 g 的 881/−120 写成现行行框"
     assert "930/−250" not in readme, "README 还把下移的 930/−250 写成现行行框"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
     assert "1322/−549" in readme, "README 没写 usWin 解耦（1322/−549）：行框与裁剪包络不许再合成一行"

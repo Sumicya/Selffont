@@ -37,7 +37,7 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 974, -216        # 现行包声明值，仅作对照打印，不作判据
+GRID_ASC, GRID_DESC = 881, -120        # 现行包声明值，仅作对照打印，不作判据
 GRID_H = GRID_ASC - GRID_DESC
 BOX_ASC, BOX_DESC = 1322, -549         # usWin 裁剪包络＝head 真墨迹；与行框解耦（2026-12-11，主人点名）
 
