@@ -1,6 +1,6 @@
 # 热切换工作流：只编 lsp 工程里的 :hotswap（LSPosed 模块，包名 sumicya.selffont.hotswap）。
 # 产物 hotswap-<五段版本> 是可直接装的 APK。编进去的字必须与 Magisk 包同一处理链
-# （拉丁 0.60 / kern 34 / 去碎块 / 行框 881/−120；usWin＝1322/−549，行框解耦），不是母版原字节。
+# （拉丁 0.60 / kern 34 / 去碎块；行距照母版原生，2026-12-11 撤销行距手术），不是母版原字节。
 # 版本号由 tools/ci_version.py 读**本工作流自己**的运行序列（不带 SHA）；发版是手工动作，这里不建 Release。
 # 不发 Release、不打 tag：装完在 LSPosed 管理器里勾作用域，重启目标应用生效（不用重启整机）。
 name: hotswap
@@ -101,19 +101,16 @@ jobs:
           }
           python tools/prepare_install_ttf.py \
             --mother "work/${MOTHER_NAME}" \
-            --out "$dest/selffont.ttf" \
-            --stamp
+            --out "$dest/selffont.ttf"
           echo "安装字 $(stat -c%s "$dest/selffont.ttf") B"
           python - <<'PY'
           from fontTools.ttLib import TTFont
           import build
           f = TTFont("lsp/hotswap/src/main/assets/fonts/selffont.ttf")
-          want = (build.LAYOUT_ASC, build.LAYOUT_DESC)
           hhea = (f["hhea"].ascent, f["hhea"].descent)
           typo = (f["OS/2"].sTypoAscender, f["OS/2"].sTypoDescender)
-          assert hhea == want and typo == want, (hhea, typo, want)
-          build.assert_g_inside_layout(f)
-          print(f"行框 hhea={hhea} typo={typo}")
+          assert hhea == build.MOTHER_HHEA and typo == build.MOTHER_TYPO, (hhea, typo)
+          print(f"行距 hhea={hhea} typo={typo}（母版原生）")
           PY
 
       - name: 编 APK（debug 签名，可直接装）
@@ -160,10 +157,8 @@ jobs:
           import build
           f = TTFont("/tmp/apk-font.ttf")
           hhea = (f["hhea"].ascent, f["hhea"].descent)
-          want = (build.LAYOUT_ASC, build.LAYOUT_DESC)
-          assert hhea == want, (hhea, want)
-          build.assert_g_inside_layout(f)
-          print("APK 内字体行框", hhea)
+          assert hhea == build.MOTHER_HHEA, (hhea, build.MOTHER_HHEA)
+          print("APK 内字体行距", hhea, "（母版原生）")
           PY
           {
             echo "| 项 | 值 |"

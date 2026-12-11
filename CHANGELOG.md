@@ -1,3 +1,17 @@
+## 2026-12-11（八）　整份重写：撤销行距手术（行轴全删，水平手术四件保留）——「上下太高／间距过大」症状的回应
+
+- **主人令原话**：「操你妈被你改废了 重做 这一版也不行 看上游 有问就他妈提都说了看规范」。症状＝**上下太高／间距过大**；边界＝**整份重写**；上游＝[MFGA `Numbersf/MakeFontsGreatAgain`](https://github.com/Numbersf/MakeFontsGreatAgain)（fork 自改实现，不碰 hhea／行框）。
+- **根因（本轮复盘）**：整个「行框战争」（Null 空壳 930/−250 → 880/−120 → 881/−217 → 883/−216 → 885/−220 → 974/−216 → 881/−120 共七档）全部是在「缩小 hhea/typo 让行短一点」同一根轴上打转；每片都被主人刷「太高／间距过大」。`881/−120` 更越两条不切字地板（鈅顶切 2、g 尾切 96）且仅精确组合豁免。**上游 MFGA 对字件不改任何行度量，pitch 只来自字体原生 hhea**——这说明「上下太高」在根源上不是行框能压下去的（通知／锁屏间距多数是应用 `lineHeight/padding`；Statusbar／Launcher 不读该 pair 的值）。**这不是谁的锅，是问题选错了**：没有先证明「谁读我们的度量」就开打。
+- **本条撤销的（全部删除，不留常量不留断言不留豁免）**：
+  1. `LAYOUT_ASC/LAYOUT_DESC/BOX_ASC/BOX_DESC`、`HAN_INK_TOP`、`LATIN_INK_BOTTOM`、`DESCENDER_SLACK`、`OWNER_NAMED_FRAME_EXCEPTIONS`；
+  2. `stamp_box`、`normalize_metrics`、`assert_frame_covers_ink`、`assert_g_inside_layout`、`glyph_y_bounds`、`metric_normalization` 自检、`g_fits_layout` 自检；
+  3. README／design-principles 第 5 条里一切行框数字与「usWin 解耦」冻结判据（改为「照母版原生」）；`probe_metrics.py` 的 GRID/BOX 常量与 `verify_passthrough.py` 的 LAYOUT 判据改写；`prepare_install_ttf.py` 的 `--stamp`；workflows 里一切 `build.LAYOUT*` 引用与 `assert_g_inside_layout` 调用。
+- **本条保留的（水平轴四件，与行距无关）**：拉丁／西里尔侧距 `slim_mother --scale 0.60`；GPOS kern 墨距重建 `fix_latin_kern --min-ink 34`；`drop_stray_ring` 去碎块；`prune_blank_mappings` 剪空白映射；补字库（Noto Music／NotoEmoji／COLRv1）不动；汉字轮廓一个点不动，CJK advance 恒 1000。
+- **新口径**：安装副本 `hhea/typo/usWin/head/fsSelection` **照母版原生**（hhea 1160/−288、typo 880/−120、usWin 1160/288、head＝真墨迹、USE_TYPO_METRICS 不开）。空壳族与主字体同一度量。`verify_packaged_metrics` 改为逐表与源件等值断言；工作流验收改为「照母版原生」逐表断言。`--check` 从 29 项变 27 项（删 `metric_normalization`、`g_fits_layout`）。
+- **证据图**：`docs/evidence/latin-metrics-2026-12-11.png`（度量/词宽/字体像素三类对比，母版 vs 压缩产物 vs Roboto upstream）；`docs/evidence/latin-pixel-2026-12-11.png`（同一句 56px 同屏三件）。⚠️ 柱状图的「压缩前后」不代表视觉改观——压缩与行距都不是「上下太高」的答案，本条撤销整条行距路线后，`881/−120` 这类包不再出现。
+- **自检**：推前 `python3 build.py --check` **27 项全部通过**。本包**未刷**。「上下太高／间距过大」按主人真机判；本次整份重写后若仍嫌间距大，目标不该再是行框——应是具体应用的 `lineHeight` 或居中/边距策略（另文立项）。
+- **不动的**：module.prop 号源（版本只认 CI）；发版手工；selinux/文件布局；LSPosed 路径（只改行距判据）；cleanup 守卫仍未入仓（等主人点名）。
+
 ## 2026-12-11（七）　行框 974/−216 → 881/−120（框高 1001，框心 380.5）：主人点名 M1M4（12-10 修法＋现行解耦），两条地板越界按点名豁免
 
 - **主人令**：主人 2026-12-11 在「974/−216（上一条）」出包后补一句「**不过 1**」，随即在选项中逐字选中「**出 881/−120＋1322/−549 这版**」。照办，不自选替代数。

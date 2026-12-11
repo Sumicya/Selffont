@@ -47,7 +47,7 @@ Primary font usage is unrelated to the MFGA module.
 
 - 主字体（默认源）：[Maruko Gothic CJKsc Regular](https://github.com/max32002/maruko-gothic)（`max32002/maruko-gothic` 固定提交 `97e9dd4`），SIL OFL 1.1，未声明保留字体名；许可证全文随包（`licenses/MarukoGothic-OFL.txt`）。换任意字体请自行确认其许可，声明随源自带。
 - Noto Music（补回 U+1D100..U+1D1FF 中约 200 个缺失音符字形）：固定于 Google Fonts 提交 `e7db6ca603fd4862010383ff17ffd6cc4ffac1c0`，SIL OFL 1.1；只在构建时下载，不提交字体二进制，许可证随包。
-- 主字体是外部构建输入，不提交大二进制；安装副本归一行度量、剪除空壳映射、内部名改为 'Selffont Rounded SC VF'（归一与剪除属 OFL 意义上的修改，故不用母版本名发布）。2026-11-16 起默认源由文渊换回母版，文渊的许可声明与退出包同时删除。
+- 主字体是外部构建输入，不提交大二进制；安装副本进行了 OFL 意义上的修改（内部名改为 'Selffont Rounded SC VF'、剪除空壳映射、拉丁侧距收 0.60、kern 墨距重建、去碎块），故不用母版本名发布。2026-11-16 起默认源由文渊换回母版，文渊的许可声明与退出包同时删除。
 - 母版 Maruko Gothic（`max32002/maruko-gothic` 固定提交 `97e9dd4` 的 `MarukoGothicCJKsc-Regular.ttf`），SIL OFL 1.1。字体二进制不入库，构建时下载到 `build/cache/`；`--passthrough-mother` 基准件也取自它。不用母版保留名；许可证全文随包（`licenses/MarukoGothic-OFL.txt`）。
 - 自研汉字管线（`tools/design_cjk.*`、`tools/maruko_skeleton.py`、`--cjk-font`/`--preview` 与 `build()` 的 `cjk` 参数）已于 2026-11-22 全部删除，不再产生任何字件。
 - 曾试过的寒蝉全圆体/半圆体自 v2.7.0 起不在产线：其 OFL 声明也随之删除，不再随包。构建含空壳映射剪除防线。

@@ -37,9 +37,9 @@ import os
 import struct
 import sys
 
-GRID_ASC, GRID_DESC = 881, -120        # 现行包声明值，仅作对照打印，不作判据
+GRID_ASC, GRID_DESC = 1160, -288       # 母版原生（现行），仅作对照打印，不作判据
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 1322, -549         # usWin 裁剪包络＝head 真墨迹；与行框解耦（2026-12-11，主人点名）
+WIN_ASC, WIN_DESC = 1160, 288          # usWin 照母版原生
 
 # 「太高」必须有刻度：量设备自带字体的行高做对照。
 # 2026-12-11：这一段原本只在 probe_metrics.sh 里，而主人的机器上没有那个文件
@@ -427,10 +427,10 @@ def probe_one(path: str) -> list[str]:
                 lines.append(
                     f"  [OK] g 墨底 {rm['g_ymin']} 在行框底 {rm['declared'][1]} 内"
                     f"（余 {-rm['g_over']} 单位）")
-    if win_asc < BOX_ASC or win_desc < -BOX_DESC:
-        lines.append(f"  [BAD] usWin {win_asc}/{win_desc} 小于裁剪沿 {BOX_ASC}/{-BOX_DESC}")
+    if win_asc < WIN_ASC or win_desc < WIN_DESC:
+        lines.append(f"  [BAD] usWin {win_asc}/{win_desc} 小于母版原生 {WIN_ASC}/{WIN_DESC}")
     else:
-        lines.append(f"  [OK] usWin {win_asc}/{win_desc} 盖裁剪沿")
+        lines.append(f"  [OK] usWin {win_asc}/{win_desc} 照母版原生")
 
     cmap = parse_cmap(cmap_raw)
     loca, glyf = t.get(b"loca"), t.get(b"glyf")
@@ -544,7 +544,7 @@ def main(argv: list[str] | None = None) -> int:
         prop = argv[i + 1]
         del argv[i:i + 2]
     print("PROBE_METRICS icon/g/prop/mono-cmap  uid=%s" % os.getuid())
-    print("格子=%s/%s 行高=%s  裁剪沿=%s/%s" % (GRID_ASC, GRID_DESC, GRID_H, BOX_ASC, BOX_DESC))
+    print("母版基准=%s/%s 行高=%s  win=%s/%s" % (GRID_ASC, GRID_DESC, GRID_H, WIN_ASC, WIN_DESC))
     print("两差：格子差=现行行底-(%s)；字母差=行底-g墨底。>0 分别是撑图标 / 裁g" % GRID_DESC)
     print_ruler()
     mains, allf = find_fonts(argv)

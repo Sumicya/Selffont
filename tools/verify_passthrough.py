@@ -1,8 +1,8 @@
 """本地复算 `build.yml` 验收步的现行判据。
 
-判据与「验收（汉字不平移、拉丁侧距、行框 LAYOUT）」对应：
+判据与「验收（汉字不平移、拉丁侧距、行距照母版原生）」对应：
 
-1. 安装字行框已被 `normalize_metrics` 写成 LAYOUT 881/−120；usWin 钉 BOX 1322/−549（2026-12-11 解耦，与行框无关）
+1. 安装字行度量 == 母版原生（hhea 1160/−288、typo 880/−120、usWin 1160/288；2026-12-11 整份重写撤销行距手术）
 2. 汉字不被平移（碎块清理点名码位除外）
 3. 汉字 advance 仍是 1000
 4. lsb == xMin
@@ -40,20 +40,21 @@ def main() -> int:
     args = ap.parse_args()
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from build import BOX_ASC, BOX_DESC, LAYOUT_ASC, LAYOUT_DESC, normalize_metrics
+    from build import MOTHER_HHEA, MOTHER_TYPO, MOTHER_WIN
 
     before = TTFont(args.mother)
-    packed = normalize_metrics(args.version.read_bytes())
+    packed = args.version.read_bytes()
     after = TTFont(io.BytesIO(packed))
 
-    want = (LAYOUT_ASC, LAYOUT_DESC, 0)
+    want = (MOTHER_HHEA[0], MOTHER_HHEA[1], 0)
     got = (after["hhea"].ascent, after["hhea"].descent, after["hhea"].lineGap)
     typo = (after["OS/2"].sTypoAscender, after["OS/2"].sTypoDescender, after["OS/2"].sTypoLineGap)
     win = (after["OS/2"].usWinAscent, after["OS/2"].usWinDescent)
-    print(f"1. 行框 hhea = {got}，期望 {want}  {'✓' if got == want else '✗'}")
-    print(f"   typo = {typo}  usWin = {win}（BOX {BOX_ASC}/{-BOX_DESC}）")
-    ok = got == want and typo[:2] == (LAYOUT_ASC, LAYOUT_DESC)
-    ok = ok and win[0] >= BOX_ASC and win[1] >= -BOX_DESC
+    print(f"1. 行距 hhea = {got}，期望 {want}（母版原生）  {'✓' if got == want else '✗'}")
+    print(f"   typo = {typo}  usWin = {win}（期望 {MOTHER_TYPO[0]}/{MOTHER_TYPO[1]} 与 {MOTHER_WIN[0]}/{MOTHER_WIN[1]}）")
+    ok = got == want and typo[:2] == MOTHER_TYPO
+    ok = ok and win == MOTHER_WIN
+    ok = ok and after["OS/2"].fsSelection == before["OS/2"].fsSelection
 
     cmap = before.getBestCmap()
     gb, ga = before["glyf"], after["glyf"]

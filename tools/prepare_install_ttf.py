@@ -6,12 +6,9 @@
   1. slim_mother --scale 0.60     拉丁／西里尔侧距
   2. fix_latin_kern --min-ink 34  已有 kern 对墨距
   3. drop_stray_ring              点名碎块，汉字不搬家
-  4. --stamp 时再走 build.normalize_metrics
-     （hhea＝typo＝881/−120，框高 1001；usWin＝1322/−549（2026-12-11 解耦）；head 真墨迹 bbox）
 
-汉字轮廓不平移。Magisk 包由 `build.py --passthrough-mother` 自己盖度量，
-所以出包那条 `--stamp` 关掉、把 stray 件交给打包器。热切换 APK 必须 `--stamp`，
-否则编进去的仍是母版行框，和系统模块不是同一份字。
+汉字轮廓不平移。2026-12-11 整份重写撤销行距手术：此脚本不再盖任何行度量，
+字件 hhea／typo／usWin／head 照母版原生——与 Magisk 打包器（build.py --passthrough-mother）同一口径。
 """
 from __future__ import annotations
 
@@ -35,8 +32,6 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mother", type=Path, required=True, help="母版原始 TTF")
     ap.add_argument("--out", type=Path, required=True, help="写出路径")
-    ap.add_argument("--stamp", action="store_true",
-                    help="盖 LAYOUT/BOX 度量（热切换必须开；Magisk 打包器自己盖则关）")
     ap.add_argument("--scale", type=float, default=0.60)
     ap.add_argument("--min-ink", type=int, default=34)
     args = ap.parse_args()
@@ -58,12 +53,8 @@ def main() -> int:
         run([sys.executable, str(TOOLS / "drop_stray_ring.py"),
              str(kern), "-o", str(stray)])
         data = stray.read_bytes()
-        if args.stamp:
-            sys.path.insert(0, str(ROOT))
-            from build import normalize_metrics
-            data = normalize_metrics(data)
         out.write_bytes(data)
-    print(f"写出 {out}  {out.stat().st_size} B  stamp={args.stamp}")
+    print(f"写出 {out}  {out.stat().st_size} B")
     return 0
 
 
