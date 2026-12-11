@@ -78,6 +78,8 @@ jobs:
           python tools/drop_stray_ring.py "work/kern/${MOTHER_NAME}" \
             -o "work/stray/${MOTHER_NAME}"
       - name: 取版本号（五段，号源 build.yml 的 CI run_number，与正式包同一条编号线）
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION=$(python3 tools/ci_version.py --workflow build.yml)
