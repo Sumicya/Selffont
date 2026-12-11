@@ -5,6 +5,9 @@ name: dia1
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/dia1.yml'
 
 env:
   SEGMENTS: '5'
