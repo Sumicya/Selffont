@@ -18,6 +18,10 @@
     su
     sh /data/local/tmp/probe_metrics.sh
 
+  注意：设备上不一定有 probe_metrics.sh（报「No such file or directory」就别再找了）。
+  甲/乙的 .py 与丙的 .sh 现在给出同一套读数（行高、汉字墨高、g 余量、词隙、**RULER**），
+  一份 .py 就够，不必下两个文件。
+
   Termux 里 /data/local/tmp 可能读不到（沙盒），那就先 cp 进 Termux 家目录再跑：
     cp /sdcard/Download/probe_metrics.py ~/ ; python3 ~/probe_metrics.py
 
@@ -36,6 +40,35 @@ import sys
 GRID_ASC, GRID_DESC = 883, -216        # 现行包声明值，仅作对照打印，不作判据
 GRID_H = GRID_ASC - GRID_DESC
 BOX_ASC, BOX_DESC = 883, -216          # usWin 不裁字（Noto 墨底 -549 而 win 只到 -288）
+
+# 「太高」必须有刻度：量设备自带字体的行高做对照。
+# 2026-12-11：这一段原本只在 probe_metrics.sh 里，而主人的机器上没有那个文件
+# （/data/local/tmp/probe_metrics.sh: No such file or directory）。并进 .py 后，
+# 一份文件就能拿到 [实测] 与 RULER 两段；.sh 保留给零 python 的场景。
+RULER_FILES = [
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/NotoSansCJK-Regular.ttc",
+    "/system/fonts/NotoSansSC-Regular.otf",
+    "/system/fonts/NotoSansHans-Regular.otf",
+    "/system/fonts/NotoSansCJKsc-Regular.otf",
+    "/system/fonts/NotoSansMonoCJKsc-Regular.otf",
+    "/system/fonts/SourceHanSans-Regular.ttc",
+    "/system/fonts/SourceHanSansSC-Regular.otf",
+    "/system/fonts/DroidSansFallback.ttf",
+    "/system/fonts/DroidSans-Regular.ttf",
+    "/system/fonts/MiSans-Regular.ttf",
+    "/system/fonts/MiSansVF.ttf",
+    "/system/fonts/OPPOSans-Regular.ttf",
+    "/system/fonts/vivo-Regular.ttf",
+    "/system/fonts/RobotoCondensed-Regular.ttf",
+    "/system/fonts/SamsungSans-Regular.ttf",
+    "/system/fonts/SECRobotoLight-Regular.ttf",
+    "/system/fonts/HONORSans-Regular.ttf",
+    "/system/fonts/HwChinese-Regular.ttf",
+    "/product/fonts/Roboto-Regular.ttf",
+    "/product/fonts/NotoSansCJK-Regular.ttc",
+    "/system_ext/fonts/Roboto-Regular.ttf",
+]
 # 词隙期望：1/4 em。2026-12-10 之前是随侧距缩到 168，主人实机判「过窄」。
 SPACE_EM = 0.25
 
@@ -90,6 +123,80 @@ def tables(data: bytes) -> dict:
         off, ln = u32(data, o + 8), u32(data, o + 12)
         out[tag] = data[off:off + ln]
     return out
+
+
+def sfnt_tables(data: bytes):
+    """取第一张字件的表目录；TTC 也按第一面取（尺子够用）。失败返回 None。
+
+    设备上的 NotoSansCJK 是 .ttc，而 tables() 只按裸 sfnt 读（offset=0）。
+    这里单独走一条路，不碰主解析路径。
+    """
+    if data[:4] == b"ttcf":
+        try:
+            if u32(data, 8) < 1:
+                return None
+            base = u32(data, 12)
+        except struct.error:
+            return None
+    else:
+        base = 0
+    try:
+        n = u16(data, base + 4)
+        out = {}
+        for i in range(n):
+            o = base + 12 + i * 16
+            tag = data[o:o + 4]
+            off, ln = u32(data, o + 8), u32(data, o + 12)
+            out[tag] = data[off:off + ln]
+    except struct.error:
+        return None
+    return out
+
+
+def row_metrics(path: str) -> str | None:
+    """只报行高的一行摘要：拿系统自带字体当尺子。"""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    if data[:4] not in (b"\x00\x01\x00\x00", b"true", b"OTTO", b"ttcf"):
+        return None
+    t = sfnt_tables(data)
+    if not t or b"head" not in t or b"hhea" not in t or b"OS/2" not in t:
+        return None
+    head, hhea, os2 = t[b"head"], t[b"hhea"], t[b"OS/2"]
+    upm = u16(head, 18)
+    if upm <= 0:
+        return None
+    h_asc, h_desc, h_gap = i16(hhea, 4), i16(hhea, 6), i16(hhea, 8)
+    t_asc, t_desc, t_gap = i16(os2, 68), i16(os2, 70), i16(os2, 72)
+    use_typo = bool(u16(os2, 62) & 0x80)
+    asc, desc, gap = (t_asc, t_desc, t_gap) if use_typo else (h_asc, h_desc, h_gap)
+    src = "typo" if use_typo else "hhea"
+    px = ((asc - desc + gap) * 100 + upm // 2) // upm
+    return "%s  %s  %d/%d/%d  -> %dpx@100" % (os.path.basename(path), src, asc, desc, gap, px)
+
+
+def print_ruler() -> None:
+    print("RULER 系统自带字体行高（同一把尺子，比「高不高」）")
+    seen = 0
+    # PROBE_RULER_FILES 只用于本地自测；真机不设，走下面的系统路径
+    files = os.environ.get("PROBE_RULER_FILES", "").split() or RULER_FILES
+    for path in files:
+        line = row_metrics(path)
+        if line:
+            print("  " + line)
+            seen += 1
+    if seen == 0:
+        print("  [?] 没找到已知系统字件。下面这些可以手动量：")
+        try:
+            regs = sorted(f for f in os.listdir("/system/fonts")
+                          if "regular" in f.lower())[:12]
+            for f in regs:
+                print("    " + f)
+        except OSError:
+            pass
 
 
 def parse_cmap(raw: bytes) -> dict:
@@ -439,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     print("PROBE_METRICS icon/g/prop/mono-cmap  uid=%s" % os.getuid())
     print("格子=%s/%s 行高=%s  裁剪沿=%s/%s" % (GRID_ASC, GRID_DESC, GRID_H, BOX_ASC, BOX_DESC))
     print("两差：格子差=现行行底-(%s)；字母差=行底-g墨底。>0 分别是撑图标 / 裁g" % GRID_DESC)
+    print_ruler()
     mains, allf = find_fonts(argv)
     props = find_props(prop)
     if not mains and not allf and not props:

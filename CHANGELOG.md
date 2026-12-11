@@ -1,3 +1,25 @@
+## 2026-12-11（二）　probe_metrics.py 并轨 RULER：一份文件就够；.sh 缺件事故
+
+主人真机输出原话：
+
+```
+sh /data/local/tmp/probe_metrics.sh
+sh: /data/local/tmp/probe_metrics.sh: No such file or directory
+```
+
+**我给的命令假设设备上有那个文件——实际上没有。** 我只验证了仓库里有 `tools/probe_metrics.sh`，没验证他手机上`/data/local/tmp` 有什么；这是流程性错误。本轮处置：
+
+- `probe_metrics.py` 新增 `print_ruler()`：量设备自带 **22 条系统字体路径**（Roboto／NotoSansCJK／NotoSansSC／NotoSansHans／NotoSansCJKsc／DroidSans(Fallback)／SourceHanSans／MiSans／OPPOSans／vivo／Samsung／HONOR／HwChinese／Google Sans 等，覆盖 `/system`、`/product`、`/system_ext`）的 hhea/typo 行高，按 100px 换算成 px 输出一行一条，格式与 .sh 的 RULER 段一致。
+- TTC：新增 `sfnt_tables()`（.ttc 取第一面；**主解析路径不动**）。设备核心对照件 `NotoSansCJK-Regular.ttc` 从此量得到。
+- `PROBE_RULER_FILES` 环境变量仅用于本地自测；真机不设，走系统路径。
+- RULER 在 NO_FONT 提前返回之前打印——模块没装时尺子照样出。
+- 本地自测：mother.ttf → `mother.ttf hhea 1160/-288/0 -> 145px@100`；无命中时打印 `[?]` 兜底并列出 `/system/fonts` 里的 regular 供手量。
+- 文档串写明：.py 与 .sh 现在同一套读数；设备上报「No such file or directory」就别再找那个 .sh 了，用甲/乙即可。
+
+**未验证**：真机跑本分支最新 .py 出 RULER 段（需主人重新下载；他截图里那个 13% 的下载件是 19,073 字节 = 18.63 KiB，正好等于 824ea9f 的 .py，**不是本轮之后的版本**）。
+
+---
+
 ## 2026-12-11　行高定 883/−216（1099，不切字地板）；粗体回归责任口径
 
 主人 2026-12-10 贴回真机探针（500 现行 = 881/−217）：
