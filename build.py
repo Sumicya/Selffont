@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝usWin＝LAYOUT（883/−216，框高 1099）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
+安装副本只动：hhea＝typo＝LAYOUT（883/−216，框高 1099）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
 轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
@@ -48,7 +48,7 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# ============================ 行框：883/−216（框高 1099，不切字地板） ============================
+# ============================ 行框：883/−216（框高 1099，不切字地板）；usWin＝1322/−549（行框之外的裁剪包络） ============================
 #
 # 2026-12-10 主人连报三次：icon 下移 → 通知上下间距过大(carrier 高) → g 被割。
 # 三次都在同一根轴上打转。约束一次性列全，不再猜。
@@ -79,14 +79,18 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 #   「881 切鈅顶 2 单位」与「把行距往下拉」。这是「非切不可再矮」之前最后一个数。
 #   再矮只有两条路：切汉字顶（ASC<883）或切 g 尾（DESC>−216），主人未点名即不许自选。
 #
-# 【usWin 不参与裁字，别再去动它】
-#   设备自带 NotoSansSC 墨底 −549，而它自己的 win 底只到 −288（低 261 单位），
-#   Android 上照样显示正常。usWin 只影响部分平台的行高估算，**不裁字形**。
-#   上一版把 usWin 从 881/120 放大到 1313/541 是无效改动，本轮改回与行框同值。
+# 【2026-12-11 解耦：usWin 放开到 head 真墨迹包络 1322/−549，行框不动】
+#   上一条注释（12-10）判定放大 usWin「是无效改动，本轮改回与行框同值」——该判定
+#   没有一次真机验证。记录正相反：2026-11-21「角标切下沿的修复住在 usWinDescent，保留」；
+#   2026-11-05 position-fix 实录 usWin＝1322/549（按全库墨迹包络算）；v2.0.0（2026-09-26）
+#   真机角标不切数字的修复随包生效。98eeb70（12-10）一刀把 usWin 砍成 881/217、824ea9f
+#   跟进到 883/216，主人 2026-12-11 报角标变椭圆。
+#   主人点名解耦：**行框 883/−216 不动，usWin 放开到 1322/−549**（同 2026-11-05 的实录值）。
+#   Android 行距读 typo/hhea，不读 usWin；改这里不动行高、不动间距、不切字。
 LAYOUT_ASC = 883
 LAYOUT_DESC = -216
-BOX_ASC = 883
-BOX_DESC = -216
+BOX_ASC = 1322
+BOX_DESC = -549
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -432,7 +436,7 @@ def weight_ladder(axes: dict) -> list[dict]:
 
 
 def stamp_box(font: TTFont) -> None:
-    """排版钉 LAYOUT，名义墨域钉 BOX。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
+    """排版钉 LAYOUT（883/−216），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
 
     ★ 2026-12-10 改：`head.yMax/yMin` **不再被写成行框值**。
       `head` 的这两个字段按 OpenType 规范记录的是**字形墨迹包围盒**，不是行框；
@@ -471,7 +475,7 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝head＝LAYOUT（930/−250）；usWin＝BOX（974/−250）。轮廓与字宽不动。
+    """hhea＝typo＝LAYOUT（883/−216）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
 
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
@@ -3850,6 +3854,7 @@ def repo_constants():
     assert "974/−216" not in readme, "README 还把虚高的 974/−216 写成现行行框"
     assert "930/−250" not in readme, "README 还把下移的 930/−250 写成现行行框"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
+    assert "1322/−549" in readme, "README 没写 usWin 解耦（1322/−549）：行框与裁剪包络不许再合成一行"
 
 
 @check

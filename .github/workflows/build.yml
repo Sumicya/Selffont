@@ -1,4 +1,4 @@
-# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行框 883/−216（框高 1099，汉字顶与 g 尾同时装下）。
+# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行框 883/−216（框高 1099，汉字顶与 g 尾同时装下）；usWin＝1322/−549（head 真墨迹包络，2026-12-11 与行框解耦）。
 # 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作，流水线里没有这条路径。
 name: build
 
@@ -188,7 +188,7 @@ jobs:
               fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
 
           # fixed_bytes 已无人读（行框归一之后整份字节本来就该不等），删掉免得留下死变量。
-          # ★ hhea＝typo＝usWin＝LAYOUT 883/−216（框高 1099）；head＝真墨迹 bbox。
+          # ★ hhea＝typo＝LAYOUT 883/−216（框高 1099）；usWin＝BOX 1322/−549（head 真墨迹包络，与行框解耦）；head＝真墨迹 bbox。
           import build
           build.verify_packaged_metrics(packed, os.path.join("work", mother))
 
@@ -258,7 +258,7 @@ jobs:
               f"| 包大小 | {len(raw):,} B |",
               f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
               f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
-              f"| 行框 | hhea/typo/head {build.LAYOUT_ASC}/{build.LAYOUT_DESC} usWin {build.BOX_ASC}/{-build.BOX_DESC} |",
+              f"| 行框 | hhea/typo {build.LAYOUT_ASC}/{build.LAYOUT_DESC}（框高 1099）usWin {build.BOX_ASC}/−{-build.BOX_DESC}（head 真墨迹包络） |",
               f"| 汉字被平移 | {shifted}（必须 0） |",
               f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
               f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",

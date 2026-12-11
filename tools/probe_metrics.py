@@ -39,7 +39,7 @@ import sys
 
 GRID_ASC, GRID_DESC = 883, -216        # 现行包声明值，仅作对照打印，不作判据
 GRID_H = GRID_ASC - GRID_DESC
-BOX_ASC, BOX_DESC = 883, -216          # usWin 不裁字（Noto 墨底 -549 而 win 只到 -288）
+BOX_ASC, BOX_DESC = 1322, -549         # usWin 裁剪包络＝head 真墨迹；与行框解耦（2026-12-11，主人点名）
 
 # 「太高」必须有刻度：量设备自带字体的行高做对照。
 # 2026-12-11：这一段原本只在 probe_metrics.sh 里，而主人的机器上没有那个文件

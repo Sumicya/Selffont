@@ -2,7 +2,7 @@
 
 判据与「验收（汉字不平移、拉丁侧距、行框 LAYOUT）」对应：
 
-1. 安装字行框已被 `normalize_metrics` 写成 LAYOUT 883/−216，usWin 同值
+1. 安装字行框已被 `normalize_metrics` 写成 LAYOUT 883/−216；usWin 钉 BOX 1322/−549（2026-12-11 解耦，与行框无关）
 2. 汉字不被平移（碎块清理点名码位除外）
 3. 汉字 advance 仍是 1000
 4. lsb == xMin
