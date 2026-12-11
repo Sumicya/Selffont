@@ -3934,9 +3934,8 @@ def supplemental_font_reference():
 ARTIFACT_OWNER = {
     "build-": {"build.yml"},
     "selffont-": {"selffont.yml"},
-    "log-": {"build.yml", "selffont.yml", "hotswap.yml", "dia1.yml"},
+    "log-": {"build.yml", "selffont.yml", "hotswap.yml"},
     "hotswap-": {"hotswap.yml"},
-    "dia1-": {"dia1.yml"},  # 实验通道：DIA1 出包只走本分支，不混进正式产物名
 }
 
 
