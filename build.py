@@ -833,8 +833,12 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             f"空壳 hhea 必须等于母版原生：{carrier['hhea']}"
         assert carrier["win"] == [MOTHER_WIN[0], MOTHER_WIN[1]], \
             f"空壳 usWin 必须等于母版原生：{carrier['win']}"
-        packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；行度量、轮廓、cmap 不动
+        _presign = glyph_signature(primary)
+        packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；行度量、轮廓不动
         packaged, pruned = prune_blank_mappings(packaged)
+        _postsign = glyph_signature(packaged)
+        assert _presign["outlines"] == _postsign["outlines"] and _presign["axes"] == _postsign["axes"], \
+            "改名或剪空白映射不许动轮廓／轴／字宽"
         if pruned:
             warnings.append(f"剪除空壳映射 {pruned} 个（上游声称覆盖但字形空白），这些字落到回退链。")
 
@@ -850,8 +854,12 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             with TTFont(io.BytesIO(cjk_font), lazy=True) as _m:
                 glyph_count = len(_m.getGlyphOrder())
             _raw_mother = cjk_font
+            _presign = glyph_signature(_raw_mother)
             cjk_font, _mp = prune_blank_mappings(cjk_font)
-            assert_glyphs_preserved(_raw_mother, cjk_font)
+            _postsign = glyph_signature(cjk_font)
+            assert _presign["outlines"] == _postsign["outlines"] \
+                and _presign["axes"] == _postsign["axes"] and _presign["family"] == _postsign["family"], \
+                "剪空白映射不许动轮廓／轴／家族名"
             warnings.append(
                 f"汉字母版进包：hhea/typo/usWin/head 照母版原生（{MOTHER_HHEA[0]}/{MOTHER_HHEA[1]}），"
                 f"剪除空壳映射 {_mp} 个")
