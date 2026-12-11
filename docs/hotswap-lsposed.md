@@ -3,7 +3,7 @@
 Magisk 挂载四条路全断。这条只改目标进程里的 Typeface。
 
 模块包名 `sumicya.selffont.hotswap`，工作流 `hotswap`，产物 `hotswap-<五段版本>`。
-APK 里编进一份 `assets/fonts/selffont.ttf`，处理链与 Magisk 包相同（拉丁侧距 0.60、kern 墨距 ≥34、去碎块、行框 883/−216；usWin＝1322/−549 与行框解耦（2026-12-11）；汉字不平移），不是母版原字节。sans 家族和 Roboto / NotoSans / OPPOSans / MiSans 文件名走这份；emoji、等宽、serif 不动。Flutter／Skia 不走 Java Typeface，这条换不到。
+APK 里编进一份 `assets/fonts/selffont.ttf`，处理链与 Magisk 包相同（拉丁侧距 0.60、kern 墨距 ≥34、去碎块、行框 885/−220；usWin＝1322/−549 与行框解耦（2026-12-11）；汉字不平移），不是母版原字节。sans 家族和 Roboto / NotoSans / OPPOSans / MiSans 文件名走这份；emoji、等宽、serif 不动。Flutter／Skia 不走 Java Typeface，这条换不到。
 
 ```sh
 # Actions → hotswap → Artifacts → hotswap-<五段版本>

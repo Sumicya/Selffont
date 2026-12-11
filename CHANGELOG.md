@@ -22,6 +22,29 @@
 
 ---
 
+## 2026-12-11（五）　行框 883/−216 → 885/−220（框高 1105）：主人「按我的来」点名款
+
+- **主人令**：2026-12-11「他妈的按我的来」。按主人提出的 **885/−220** 出包，照办，不自选替代数。
+- **实算法**（全部可复核，未重测 PIL pitch，不妄报）：
+  - 汉字墨顶 max 883（U+9205 鈅）：885 ≥ 883，**余 2**（之前余 0，贴边）。
+  - 拉丁 g/j/y 墨底 −216：−220 ≤ −216，**余 4**（之前余 0，贴边，g 尾此前贴行框底 −216）。
+  - 框高 = 885 + 220 = **1105**（比 883/−216 的 1099 大 6 个单位；不切字地板仍是 1099，本版**不是**最小框）。
+  - 框心 = (885 − 220) / 2 = **332.5**（比现行 333.5 低 1 个单位，离设备 Noto typo 正中带 380 更远 1 个单位，约差 47.5）。
+- **这不是**：更矮的行高；向 380 框心的靠拢；新的修复策略。它买的是「两个贴边同时填到 2 和 4」。
+- **改动清单**：build.py（LAYOUT_ASC/DESC＝885/−220；docstring；分节注释加 12-11（五）说明块；stamp_box/normalize_metrics 文档串；README 自检钉 `885/−220`、禁回写 `883/−216`）／ README.md（首条改写，明确「比不切字地板高 6 单位」）／ .github/workflows/build.yml（头注＋★注释＋summary 行标签 1105）／ hotswap.yml、docs/hotswap-lsposed.md、docs/design-principles.md、tools/prepare_install_ttf.py、tools/verify_passthrough.py、tools/probe_metrics.py（GRID 现值）同步。
+- **不动的**：usWin＝1322/−549（解耦不变）；head＝glyf 真墨迹重算；汉字轮廓、cmap、kern、拉丁侧距 0.60、字宽、字重、module.prop 号源（版本只认 CI）。
+- **自检**：推前 `python3 build.py --check` 全绿（29 项）。
+
+## 2026-12-11（补记）　cleanup-artifacts 双红（795e5b7）：已删工作流针位崩溃——根因已定，修复未入仓，等主人判
+
+- **现象**：`Build`(48773350211) 与 `hotswap`(48773350283) 的 `cleanup-artifacts` job 均 `failure`，且 `::error::`-注解只有 `Process completed with exit code 1`，**没有任何 ::error:: 条目**。
+- **根因（沙箱只读复现 `CLEANUP_APPLY=false ... python3 tools/cleanup.py`）**：`.github/workflows/dia1.yml` 已删（795e5b7），`workflow_file_exists()` 返回 False → `keep=0`；`pinned_anchor()` 仍返回当日首条 dia1 run，`keep_runs()` 走锚点交换分支执行 `keep_ids.pop()`，在空列表上报 `IndexError: pop from empty list`，进程 exit 1、未执行任何删除。产物与运行记录删除动作零执行（直验：当时 live 产物仍 7 个、dia1 的 4 条 run 记录仍在）。**退出点次序即是这件事的全部**。
+- **后续进展**：随后（11:47–11:53 间，本轮无人执行删除命令）远端出现 dia1 的 4 条 run 记录与 dia1 产物 `dia1-26.12.11.1.4` 消失；本轮 `--paginate` 实查仓库当前状态：产物 live 6 个、按现行 ≤5 规则余 1 个超限（`hotswap-26.12.11.4.50`），run 每工作流 6/6 条（build 余一条 `48717944614`、hotswap 余一条 `48558505715`）。**这次消失不是本轮的 `gh` 命令做的**（本轮所有 `gh` 调用均为只读查询）；推测是主人在浏览器手动下掉 dia1 的 CI 痕迹。若非如此，请主人留意。
+- **修复内容（tools/cleanup.py，本地工作区就绪但**未入仓**）**：`keep_runs()` 锚点交换分支加 `keep > 0` 守卫——已删工作流没有号源需要保，一条不留，与该函数及 `clean_actions()` 的注释一致。守卫后 `CLEANUP_APPLY=false` 干跑通过（exit 0），计划删除剩余的 2 条超限 run（`48717944614`、`48558505715`）与 1 个最旧产物（`hotswap-26.12.11.4.50`，created 05:15:02Z），不会动任何 dia1 对象（已不存在）。
+- **等主人判**：是否允许补这枚一行守卫入仓（会改变后续 run 的 cleanup 行为：按仓库既定 ≤5 规则自动删超限对象）；未点头前不 push 该修复。
+
+---
+
 ## 2026-12-11（四）　usWin 与行框解耦：usWin＝1322/−549（行框 883/−216 不动）
 
 主人 2026-12-11 对「二选一」的回答是「2」——**批准出 usWin 解耦迷你包**。本条只动 usWin 与配套自检；行框 hhea/typo（883/−216，框高 1099，110px@100）一字未动，head 仍按 glyf 真墨迹重算，轮廓/cmap/kern/字宽/字重全部不动。

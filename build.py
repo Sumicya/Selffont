@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝LAYOUT（883/−216，框高 1099）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
+安装副本只动：hhea＝typo＝LAYOUT（885/−220，框高 1105）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
 轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
@@ -48,7 +48,7 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# ============================ 行框：883/−216（框高 1099，不切字地板）；usWin＝1322/−549（行框之外的裁剪包络） ============================
+# ============================ 行框：885/−220（框高 1105，主人 2026-12-11 点名）；usWin＝1322/−549（行框之外的裁剪包络） ============================
 #
 # 2026-12-10 主人连报三次：icon 下移 → 通知上下间距过大(carrier 高) → g 被割。
 # 三次都在同一根轴上打转。约束一次性列全，不再猜。
@@ -72,7 +72,7 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 #   880/−120  框高 1000  ①✗切3②✗切96 → 设备 Noto 刻度，要接受裁字（主人 2026-12-10 未选）
 #   881/−217  框高 1098  ①✗溢2②✓余1 → 上一版现行；鈅顶被切 2 单位（主人报「上下太高」后又判，本轮改）
 #
-# 【本轮取 883/−216：不切字的地板，框高 1099】
+# 【2026-12-11 取 883/−216：不切字的地板，框高 1099】
 #   2026-12-11：主人在完整候选表（1098/1100/1101/1131/1180/1190/1001/1000/970）里
 #   点名「883/−216（1099·110px）」。ASC 883 盖住汉字墨顶 883（余 0）；DESC −216 盖住
 #   拉丁墨底 −216（余 0，贴 g 墨底不裁）；框高 1099，比 881/−217 大 1 单位——补的就是
@@ -87,8 +87,14 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 #   跟进到 883/216，主人 2026-12-11 报角标变椭圆。
 #   主人点名解耦：**行框 883/−216 不动，usWin 放开到 1322/−549**（同 2026-11-05 的实录值）。
 #   Android 行距读 typo/hhea，不读 usWin；改这里不动行高、不动间距、不切字。
-LAYOUT_ASC = 883
-LAYOUT_DESC = -216
+# 【2026-12-11（五）　主人点名 885/−220（框高 1105）：照办】
+#   主人 2026-12-11：「按我的来」。hhea＝typo 883/−216 → 885/−220（框高 1099 → 1105）。
+#   实算：汉字墨顶 883（鈅）余 2；拉丁 g/j/y 墨底 −216 余 4；不切汉字顶，不切 g 尾。
+#   以下不是这个包买的：框心 (885−220)/2 = 332.5（比 333.5 更低 1 个单位，离设备 380 更远）；
+#   不比「不切字地板」更矮（地板是 883/−216，框高 1099）；usWin／head／轮廓／cmap／kern／字宽不动。
+#   pitch 未重测，不随口径报 110px 或 111px。
+LAYOUT_ASC = 885
+LAYOUT_DESC = -220
 BOX_ASC = 1322
 BOX_DESC = -549
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
@@ -436,7 +442,7 @@ def weight_ladder(axes: dict) -> list[dict]:
 
 
 def stamp_box(font: TTFont) -> None:
-    """排版钉 LAYOUT（883/−216），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
+    """排版钉 LAYOUT（885/−220），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
 
     ★ 2026-12-10 改：`head.yMax/yMin` **不再被写成行框值**。
       `head` 的这两个字段按 OpenType 规范记录的是**字形墨迹包围盒**，不是行框；
@@ -475,7 +481,7 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝LAYOUT（883/−216）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
+    """hhea＝typo＝LAYOUT（885/−220）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
 
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
@@ -523,7 +529,7 @@ def glyph_y_bounds(font: TTFont, codepoint: int):
 #   这里改成记录 + 上限，而不是「必须为 0」：超过 2 em 才算真异常。
 DESCENDER_SLACK = 2000
 # 拉丁下伸部实测最低墨底（母版 g/j/y = −216）。它与汉字墨顶一起把框高的下限钉死：
-#   ASC ≥ 汉字墨顶 883、DESC ≤ 本值 −216  →  框高 ≥ 1099
+#   ASC ≥ 汉字墨顶 883、DESC ≤ 本值 −216  →  框高 ≥ 1099（这是「不切字地板」，与本轮取值无关）
 # 这条是**常量**不是读字体得出的，因为 27,559 个汉字（2026-12-10 全库重算）+ 拉丁的
 # 实测值是固定的；读字体太慢（每次几十秒），而这两个数变了就说明母版换了，那时该改的是这里。
 HAN_INK_TOP = 883
@@ -3848,7 +3854,8 @@ def repo_constants():
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
     assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
-    assert "883/−216" in readme, "README 没写现行行框（883/−216）"
+    assert "885/−220" in readme, "README 没写现行行框（885/−220）"
+    assert "883/−216" not in readme, "README 还把上一版的 883/−216 写成现行行框"
     assert "881/−217" not in readme, "README 还把上一版的 881/−217 写成现行行框"
     assert "881/−120" not in readme, "README 还把会割 g 的 881/−120 写成现行行框"
     assert "974/−216" not in readme, "README 还把虚高的 974/−216 写成现行行框"
