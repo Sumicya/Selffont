@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
-安装副本只动：hhea＝typo＝LAYOUT（885/−220，框高 1105）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
+安装副本只动：hhea＝typo＝LAYOUT（974/−216，框高 1190）；usWin＝BOX（1322/−549，head 真墨迹包络，2026-12-11 解耦）；剪空白映射；改名为 RENAME。汉字轮廓一个点不动。
 轮廓 / cmap / 轴不动。不抬 g。行高底必须盖 g；收到 −120 会裁 g。
 """
 import argparse
@@ -48,7 +48,7 @@ PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
 # 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
 RETIRED_FONT = "Wen" + "Yuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# ============================ 行框：885/−220（框高 1105，主人 2026-12-11 点名）；usWin＝1322/−549（行框之外的裁剪包络） ============================
+# ============================ 行框：974/−216（框高 1190，框心 379.0——恢复 11-27 主人「过」档）；usWin＝1322/−549（行框之外的裁剪包络） ============================
 #
 # 2026-12-10 主人连报三次：icon 下移 → 通知上下间距过大(carrier 高) → g 被割。
 # 三次都在同一根轴上打转。约束一次性列全，不再猜。
@@ -93,8 +93,15 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 #   以下不是这个包买的：框心 (885−220)/2 = 332.5（比 333.5 更低 1 个单位，离设备 380 更远）；
 #   不比「不切字地板」更矮（地板是 883/−216，框高 1099）；usWin／head／轮廓／cmap／kern／字宽不动。
 #   pitch 未重测，不随口径报 110px 或 111px。
-LAYOUT_ASC = 885
-LAYOUT_DESC = -220
+# 【2026-12-11（六）　主人点名恢复 974/−216（框高 1190，框心 379.0）：照办】
+#   主人今令「2」——点名恢复 11-27 真机「过」档。hhea＝typo 885/−220 → 974/−216（框高 1105 → 1190）。
+#   实算：汉字墨顶 883（鈅）余 91；拉丁 g/j/y 墨底 −216 余 0（贴底不裁）；不切汉字顶，不切 g 尾。
+#   框心 = (974−216)/2 = 379.0（距设备 380 正中带约 1 单位；11-27 主人真机判「过」的档位）。
+#   代价讲死：框高 1190，比 492 的 1180 还高 10，比 885/−220 高 85——「上下太高／间距过大」一轴不会变好；
+#   「图标下移／中心不对」一轴（框心 379.0 vs 885 的 332.5）是本轮买的东西。
+#   usWin 1322/−549 不动（行距与裁剪解耦保持）；head／轮廓／cmap／kern／拉丁侧距 0.60／字宽／字重／号源全不动。
+LAYOUT_ASC = 974
+LAYOUT_DESC = -216
 BOX_ASC = 1322
 BOX_DESC = -549
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
@@ -442,7 +449,7 @@ def weight_ladder(axes: dict) -> list[dict]:
 
 
 def stamp_box(font: TTFont) -> None:
-    """排版钉 LAYOUT（885/−220），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
+    """排版钉 LAYOUT（974/−216），usWin 钉 BOX（1322/−549）。save 默认会按 glyf 重算 head，必须先关 recalcBBoxes。
 
     ★ 2026-12-10 改：`head.yMax/yMin` **不再被写成行框值**。
       `head` 的这两个字段按 OpenType 规范记录的是**字形墨迹包围盒**，不是行框；
@@ -481,7 +488,7 @@ def save_boxed(font: TTFont) -> bytes:
 
 
 def normalize_metrics(data: bytes, carrier: dict | None = None, characters: str = "0123456789") -> bytes:
-    """hhea＝typo＝LAYOUT（885/−220）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
+    """hhea＝typo＝LAYOUT（974/−216）；usWin＝BOX（1322/−549，head 真墨迹包络）。head 按 glyf 重算真墨迹。轮廓与字宽不动。
 
     `carrier` 只为旧调用处留形参，不再参与行框。`characters` 同样不再参与。
     """
@@ -3854,11 +3861,11 @@ def repo_constants():
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
     assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
-    assert "885/−220" in readme, "README 没写现行行框（885/−220）"
-    assert "883/−216" not in readme, "README 还把上一版的 883/−216 写成现行行框"
+    assert "974/−216" in readme, "README 没写现行行框（974/−216）"
+    assert "885/−220" not in readme, "README 还把上一版的 885/−220 写成现行行框"
+    assert "883/−216" not in readme, "README 还把上上版的 883/−216 写成现行行框"
     assert "881/−217" not in readme, "README 还把上一版的 881/−217 写成现行行框"
     assert "881/−120" not in readme, "README 还把会割 g 的 881/−120 写成现行行框"
-    assert "974/−216" not in readme, "README 还把虚高的 974/−216 写成现行行框"
     assert "930/−250" not in readme, "README 还把下移的 930/−250 写成现行行框"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
     assert "1322/−549" in readme, "README 没写 usWin 解耦（1322/−549）：行框与裁剪包络不许再合成一行"
