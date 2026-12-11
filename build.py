@@ -449,11 +449,6 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
             "head bbox 应照母版原生"
     assert _p["OS/2"].fsSelection == _s["OS/2"].fsSelection, \
         "USE_TYPO_METRICS 不许被打包器开关"
-    # 轮廓／轴必须一致；家族名是有意改的（RENAME），cmap 只允许被剪空（prune）——都不比
-    _pre = glyph_signature(open(str(src_path), 'rb').read())
-    _post = glyph_signature(packed)
-    assert _pre["outlines"] == _post["outlines"] and _pre["axes"] == _post["axes"], \
-        "压缩或改名不许动轮廓／轴／字宽"
 
 
 def assert_glyphs_preserved(original: bytes, packaged: bytes) -> None:
