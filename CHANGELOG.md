@@ -1,3 +1,14 @@
+## 2026-12-11（三）　粗体真机确认已恢复（主人原话）＋设备字库清单实录
+
+主人 2026-12-11 原话：「加粗恢复了 就是前分支乱写参数搞的」。504（build-26.12.11.4.504）刷入后，合成粗体恢复。
+
+- **归因链**（全部有 commit 背书）：v2.0.0（2026-09-26，度量空壳立项，当时真机验证过）→ 2026-11-01（ea739ac，母版 VF 直通，真字重退场，事故条件凑齐）→ 九档空壳让 Minikin 判定族内已有 700 → fakeBold 关闭 → 全局无粗体 → 6cc03e0（2026-12-10，空壳收成一档 400＋`carrier_does_not_kill_fake_bold` 自检）→ 501（含修复，未刷）/504（含该修复）→ **主人真机确认恢复**。「乱写参数」的具体落点＝空壳挂满 weight 100..900，不是某一行笔误；但那是前分支时期的产线状态，认。
+- **设备字库清单**（`su -c "ls /system/fonts | grep -iE 'regular|normal'"`，主人 2026-12-11 贴回）：CarroisGothicSC／DancingScript／NotoMusic／NotoNaskhArabic／NotoNaskhArabicUI／NotoSansAhom…NotoSansCJK-Regular.ttc／NotoMusic-Regular 等（大量 Noto* 脚本字体）。**唯一提供中文对照的只有 NotoSansCJK-Regular.ttc**，行高刻度仍为 **145px@100**（hhea 1160/−288，USE_TYPO=0）；没有第二个 CJK 参照。
+- **探针下载完整性**：`su -c 'sha256sum /data/local/tmp/probe_metrics.py'` → `d14c927f4bd9cdb6311e4bb364aa215d65b59a0da24c70804d0c004df4c7704f`，与仓库 `tools/probe_metrics.py`（23,299 B）逐字节一致。busybox wget 提示 TLS 不验证属实（常态），本次文件未被篡改（大小＋哈希双验）。
+- **未结清**：角标椭圆（12-10 usWin 砍刀待解耦，需主人点名）；检讨债 40 篇（第 1 篇已交）。粗体一项结清。
+
+---
+
 ## 2026-12-11（二）　probe_metrics.py 并轨 RULER：一份文件就够；.sh 缺件事故
 
 主人真机输出原话：
