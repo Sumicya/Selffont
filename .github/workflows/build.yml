@@ -1,10 +1,5 @@
-# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；hhea／typo／usWin／head 照母版原生（1160/−288、880/−120、1160/288，2026-12-11 整份重写撤销行距手术）。
-# 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作，流水线里没有这条路径。
-# ★ 2026-12-12：workflow_dispatch 增加 decouple_test 开关——仅手动触发勾选时出「解耦测试包」
-#   （hhea/typo 880/−120 + USE_TYPO_METRICS + usWin 1322/549，用户令「a」，供 QS WiFi 卡「已连接」
-#   与天气组件行真机对照）；同日追加 inkcenter_test 开关——仅手动触发勾选时出「ink-centered 测试包」
-#   （hhea/typo 1000/−300 + USE_TYPO_METRICS，usWin/head/轮廓不动，不切墨，供 Bilibili 推荐行
-#   图标 vs 文字墨迹对齐真机对照）。push 构建路径逐字不变，不会悄悄改掉母版原生行度量。
+# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；hhea／typo／usWin／head 照母版原生（1160/−288、880/−120、1160/288）。
+# 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作。★ 12-12：dispatch 增 decouple_test／inkcenter_test 两个实验开关（push 路径不变；inkcenter＝hhea/typo 1000/−300，不切墨，图标/文字对齐对照）。
 name: build
 
 on:
