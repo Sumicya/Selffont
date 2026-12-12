@@ -10,7 +10,7 @@
 - **README 更正**：原文写「库存 `fonts.xml` 那条路默认关着（`Selffont:skia=off`）」，与 `module/customize.sh` / `skia.sh` / `build.py` 的现行默认（安装即插）相反。改为默认开着、`off` 关、再 `on` 恢复，并写入 `sf-fonts.sh` 的用法。
 - **未做/未验证**：没有真机。477 的真实构建号、那个 NG 分支是否包含 `756916a`、出问题的网页是 Via/WebView 还是别的浏览器，都**不知道**；「NG 清理摘掉了字体覆盖」是源码推断，不是 477 的实测结论。也没有拿到 525 产物字节（Actions artifact 拉取 EOF），没有用 520/525 复现「网页用上字体」那一次。
 - **下一步（真机，按顺序）**：① 装本次 CI 产物（只改文档与探针的提交不会触发 build，需要手动 dispatch 或等下一次代码改动）；② `su -c 'sh /data/local/tmp/sf-fonts.sh'` 贴回整段；③ 结论若是「网页进程看不见」，先查那个应用的「卸载模块」与 `/data/system_de/nyazygisk/config.prop` 的 `exclude_unmount`，再考虑让 NG 放行字体覆盖（那是 NG 的上游改动，不在本仓）；④ 若是「看得见没选中」，记页面地址与 computed font-family，再谈字体侧。
-- **自检**：`python3 build.py --check` **28 项全部通过**；`tools/deadcode.py` 合计 0 处死码。本轮**未刷机**。
+- **自检**：`python3 build.py --check` **28 项全部通过**；`tools/deadcode.py` 合计 0 处死码。CI run 48998331925（build）与 48998331869（hotswap）均 success，产物 `build-26.12.13.1.526`（2026-12-13，25,803,302 B）里已带 `tools/sf-fonts.sh`，可直接装来跑判据。本轮**未刷机**。
 
 ## 2026-12-12（十）　真机反馈：525 位置没修，但网页用上字体、豆腐没了（ColorOS 17.0）
 
