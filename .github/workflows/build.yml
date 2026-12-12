@@ -1,4 +1,4 @@
-# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；hhea／typo／usWin／head 照母版原生（1160/−288、880/−120、1160/288）。
+# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行度量盖成设备原生（hhea 1048/−271、typo 850/−150、usWin 1048/271；2026-12-13 真机根因）。
 # 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作。★ 12-12：dispatch 增 decouple_test／inkcenter_test 两个实验开关（push 路径不变；inkcenter＝hhea/typo 1000/−300，不切墨，图标/文字对齐对照）。
 name: build
 
@@ -230,7 +230,7 @@ jobs:
               prop = z.read("module.prop").decode()
               fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
 
-          # ★ 2026-12-12：push 构建照 12-11 口径验包（行度量照母版原生）；仅 dispatch 勾选
+          # ★ 2026-12-12：push 构建照 12-13 口径验包（行度量＝设备原生基线）；仅 dispatch 勾选
           #   decouple_test 时，包内字件应等于解耦形态——待比对源件换成 work/decouple/。
           #   轮廓／cmap 基准仍是 work/ 下的原版母版（解耦只动行度量表，轮廓一字节不变）。
           import build
@@ -304,7 +304,7 @@ jobs:
               f"| 包大小 | {len(raw):,} B |",
               f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
               f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
-              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'实验测试形态（decouple/inkcenter 之一）' if os.environ.get('DECOUPLE_TEST') == 'true' else '母版原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
+              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'实验测试形态（decouple/inkcenter 之一）' if os.environ.get('DECOUPLE_TEST') == 'true' else '设备原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
               f"| 汉字被平移 | {shifted}（必须 0） |",
               f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
               f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",

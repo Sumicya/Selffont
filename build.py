@@ -56,6 +56,18 @@ RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名�
 MOTHER_HHEA = (1160, -288)
 MOTHER_TYPO = (880, -120)
 MOTHER_WIN = (1160, 288)
+
+# 设备原生基线（ColorOS 17 / OPPO，2026-12-13 实测自 cssobral2013/OxygenOS-ColorOS-System-Fonts）：
+#   SysSans-Hans-Regular.ttf（中文正主）hhea 1048/−271、typo 850/−150、usWin 1048/271、fsSelection 0x40
+#   SysSans-En-Regular.ttf（拉丁）      hhea 1048/−271、typo 850/−150、usWin 1048/271
+#   OPSans-En-Regular.ttf（备用拉丁）   hhea 1048/−271、typo 850/−207、usWin 928/244
+# 母版 ascent 1160 比原厂 1048 高 112 单位（0.112 em）：引擎把字画进更高的行框上沿，
+# 基线因此整体下移，屏幕上就是「字从原高度往下掉一半」（@16px 约 1.8px，@48px 约 5.4px，
+# 视觉上跨整数行距就显成半行）。这是 2026-12-13 真机根因；轮廓一个点没动。
+# 判据：安装副本 hhea/typo/usWin 必须等于下面三组值（verify_packaged_metrics 断言）。
+STOCK_HHEA = (1048, -271)
+STOCK_TYPO = (850, -150)
+STOCK_WIN = (1048, 271)
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -427,28 +439,43 @@ def glyph_signature(data: bytes) -> dict:
 
 
 def verify_packaged_metrics(packed: bytes, src_path) -> None:
-    """验收算式单源：安装副本的行度量 == 母版原生（行距手术于 2026-12-11 整份重写撤销）。
+    """验收算式单源：安装副本的**行度量 == 设备原生基线**，不是母版原生。
 
-    改动（rename／剪空白映射）不许碰 hhea／typo／usWin／head／fsSelection；
-    head 仍是母版声明的 bbox，不再有「钉行框／钉裁剪沿」这类常量断言。
+    2026-12-13 真机根因（字整段往下掉一半）：母版 hhea 1160/−288 比 ColorOS 原厂
+    SysSans-Hans 的 1048/−271 高 112 单位，引擎按更高的行框上沿摆基线 → 基线整体下移。
+    现在打包时统一盖成设备原生（`stamp_stock_metrics`），这条断言就钉这组值；
+    轮廓、hmtx、cmap、head、fsSelection 一律照旧不许动。
     """
     _p = TTFont(io.BytesIO(packed))
     _s = TTFont(str(src_path))
     assert (_p["hhea"].ascent, _p["hhea"].descent, _p["hhea"].lineGap) == \
-        (_s["hhea"].ascent, _s["hhea"].descent, _s["hhea"].lineGap), (
-        f"hhea 应照母版原生 ({_s['hhea'].ascent}, {_s['hhea'].descent})，"
-        f"实际 ({_p['hhea'].ascent}, {_p['hhea'].descent})")
+        (STOCK_HHEA[0], STOCK_HHEA[1], 0), (
+        f"hhea 应等于设备原生 ({STOCK_HHEA[0]}, {STOCK_HHEA[1]}, 0)，"
+        f"实际 ({_p['hhea'].ascent}, {_p['hhea'].descent}, {_p['hhea'].lineGap})")
     assert (_p["OS/2"].sTypoAscender, _p["OS/2"].sTypoDescender, _p["OS/2"].sTypoLineGap) == \
-        (_s["OS/2"].sTypoAscender, _s["OS/2"].sTypoDescender, _s["OS/2"].sTypoLineGap), \
-        "typo 应照母版原生（与 hhea 解耦的母版值也要照抄，不许强行对齐）"
-    assert (_p["OS/2"].usWinAscent, _p["OS/2"].usWinDescent) == \
-        (_s["OS/2"].usWinAscent, _s["OS/2"].usWinDescent), \
-        "usWin 应照母版原生"
+        (STOCK_TYPO[0], STOCK_TYPO[1], 0), (
+        f"typo 应等于设备原生 ({STOCK_TYPO[0]}, {STOCK_TYPO[1]}, 0)，"
+        f"实际 ({_p['OS/2'].sTypoAscender}, {_p['OS/2'].sTypoDescender})")
+    assert (_p["OS/2"].usWinAscent, _p["OS/2"].usWinDescent) == STOCK_WIN, \
+        f"usWin 应等于设备原生 {STOCK_WIN}，实际 " \
+        f"({_p['OS/2'].usWinAscent}, {_p['OS/2'].usWinDescent})"
+    # head bbox 是字形的真墨迹，不许被行度量改动带着重算（recalcBBoxes=False 已关）。
     if "head" in _p and "head" in _s:
         assert (_p["head"].yMin, _p["head"].yMax) == (_s["head"].yMin, _s["head"].yMax), \
-            "head bbox 应照母版原生"
+            "head bbox 应照母版原生（行度量改动不许把它带着重算）"
     assert _p["OS/2"].fsSelection == _s["OS/2"].fsSelection, \
         "USE_TYPO_METRICS 不许被打包器开关"
+
+
+def assert_metrics_did_not_touch_outlines(before: bytes, after: bytes) -> None:
+    """盖行度量只许动那两张表：轮廓、hmtx、cmap、家族名必须逐项相同。"""
+    _a, _b = glyph_signature(before), glyph_signature(after)
+    for key in ("outlines", "axes", "family"):
+        assert _a[key] == _b[key], f"盖行度量动了 {key}——那是轮廓/轴/名字，不许碰"
+    _fa, _fb = TTFont(io.BytesIO(before)), TTFont(io.BytesIO(after))
+    assert {n: _fa["hmtx"][n] for n in _fa.getGlyphOrder()} == \
+        {n: _fb["hmtx"][n] for n in _fb.getGlyphOrder()}, "盖行度量动了 hmtx（字宽）"
+    assert _fa.getBestCmap() == _fb.getBestCmap(), "盖行度量动了 cmap"
 
 
 def assert_glyphs_preserved(original: bytes, packaged: bytes) -> None:
@@ -482,6 +509,28 @@ def prune_blank_mappings(data: bytes) -> tuple[bytes, int]:
                 kept[codepoint] = glyph_name
         table.cmap = kept
     return save_plain(font), len(pruned)
+
+
+def stamp_stock_metrics(data: bytes) -> bytes:
+    """把行度量改成设备原生基线（ColorOS 的 SysSans 那一组）。
+
+    只动 hhea.ascent/descent/lineGap 与 OS/2 的 sTypo*／usWin*：**轮廓、hmtx、cmap、
+    head 一律不碰**。理由见 STOCK_* 常量注释：母版 ascent 1160 比原厂 1048 高 112 单位，
+    引擎把字排进更高的行框上沿 → 基线整体下移，就是真机报的「字往下掉一半」。
+
+    usWin 也必须一起改：Windows 口径的裁剪框若仍是 1160/288，会比行框（1048/−271）更大，
+    某些栈会按 usWin 排行，等于没改。
+    """
+    font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
+    hhea, os2 = font["hhea"], font["OS/2"]
+    hhea.ascent, hhea.descent, hhea.lineGap = STOCK_HHEA[0], STOCK_HHEA[1], 0
+    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = STOCK_TYPO[0], STOCK_TYPO[1], 0
+    os2.usWinAscent, os2.usWinDescent = STOCK_WIN[0], STOCK_WIN[1]
+    out = io.BytesIO()
+    font.recalcBBoxes = False
+    font.recalcTimestamp = False
+    font.save(out)
+    return out.getvalue()
 
 
 def rename_font(data: bytes, family: str) -> bytes:
@@ -828,12 +877,13 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         carrier = carrier_metrics(make_carrier())
         if carrier is None:
             raise ValueError("自造度量空壳不可用（含可见字形或结构损坏）")
-        assert carrier["hhea"] == [MOTHER_HHEA[0], MOTHER_HHEA[1], 0], \
-            f"空壳 hhea 必须等于母版原生：{carrier['hhea']}"
-        assert carrier["win"] == [MOTHER_WIN[0], MOTHER_WIN[1]], \
-            f"空壳 usWin 必须等于母版原生：{carrier['win']}"
+        assert carrier["hhea"] == [STOCK_HHEA[0], STOCK_HHEA[1], 0], \
+            f"空壳 hhea 必须等于设备原生：{carrier['hhea']}"
+        assert carrier["win"] == [STOCK_WIN[0], STOCK_WIN[1]], \
+            f"空壳 usWin 必须等于设备原生：{carrier['win']}"
         _presign = glyph_signature(primary)
-        packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；行度量、轮廓不动
+        packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；轮廓不动
+        packaged = stamp_stock_metrics(packaged)  # 行度量 → 设备原生（2026-12-13「字往下掉」根因）
         packaged, pruned = prune_blank_mappings(packaged)
         _postsign = glyph_signature(packaged)
         assert _presign["outlines"] == _postsign["outlines"] and _presign["axes"] == _postsign["axes"], \
@@ -848,7 +898,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             mother_path = Path(passthrough_mother)
             if not mother_path.is_file():
                 raise ValueError(f"母版直通要给一个本地文件：{passthrough_mother}")
-            cjk_font = mother_path.read_bytes()
+            cjk_font = stamp_stock_metrics(mother_path.read_bytes())
             passthrough_name = mother_path.name
             with TTFont(io.BytesIO(cjk_font), lazy=True) as _m:
                 glyph_count = len(_m.getGlyphOrder())
@@ -860,8 +910,9 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                 and _presign["axes"] == _postsign["axes"] and _presign["family"] == _postsign["family"], \
                 "剪空白映射不许动轮廓／轴／家族名"
             warnings.append(
-                f"汉字母版进包：hhea/typo/usWin/head 照母版原生（{MOTHER_HHEA[0]}/{MOTHER_HHEA[1]}），"
-                f"剪除空壳映射 {_mp} 个")
+                f"汉字母版进包：行度量已改为设备原生（hhea {STOCK_HHEA[0]}/{STOCK_HHEA[1]}、"
+                f"typo {STOCK_TYPO[0]}/{STOCK_TYPO[1]}、usWin {STOCK_WIN[0]}/{STOCK_WIN[1]}），"
+                f"轮廓未动，剪除空壳映射 {_mp} 个")
             prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont", prop, flags=re.M)
             prop = re.sub(
                 r"^description=.*$",
@@ -1180,11 +1231,11 @@ def make_carrier(visible=False, space_width=200):
     hmtx = {**dict.fromkeys(order, (500, 0)), "space": (int(space_width), 0)}
     return _simple_font(
         order, {32: "space", **({65: "A"} if visible else {})},
-        {name: TTGlyphPen(None).glyph() for name in order}, MOTHER_HHEA[0], -MOTHER_HHEA[1],
+        {name: TTGlyphPen(None).glyph() for name in order}, STOCK_HHEA[0], -STOCK_HHEA[1],
         {"familyName": "Carrier", "styleName": "Regular", "uniqueFontIdentifier": "Carrier",
          "fullName": "Carrier", "psName": "Carrier"},
-        hmtx=hmtx, win_ascent=MOTHER_WIN[0], win_descent=MOTHER_WIN[1],
-        typo=(MOTHER_TYPO[0], -MOTHER_TYPO[1]))
+        hmtx=hmtx, win_ascent=STOCK_WIN[0], win_descent=STOCK_WIN[1],
+        typo=(STOCK_TYPO[0], -STOCK_TYPO[1]))
 
 
 def base_zip(path, fonts, licenses=True):
@@ -1856,12 +1907,20 @@ def build_end_to_end():
         assert before["axes"] == after["axes"] and after["family"] == RENAME
         _src = TTFont(io.BytesIO(make_font()))
         _pkg = TTFont(io.BytesIO(packaged))
-        assert (_pkg["hhea"].ascent, _pkg["hhea"].descent) == (_src["hhea"].ascent, _src["hhea"].descent), \
-            "hhea 应照源件"
-        assert (_pkg["OS/2"].sTypoAscender, _pkg["OS/2"].sTypoDescender) == \
-            (_src["OS/2"].sTypoAscender, _src["OS/2"].sTypoDescender), "typo 应照源件"
-        assert (_pkg["OS/2"].usWinAscent, _pkg["OS/2"].usWinDescent) == \
-            (_src["OS/2"].usWinAscent, _src["OS/2"].usWinDescent), "usWin 应照源件"
+        # 行度量＝设备原生（2026-12-13「字往下掉」根因：母版 ascent 1160 比原厂 1048 高 112 单位）
+        assert (_pkg["hhea"].ascent, _pkg["hhea"].descent) == STOCK_HHEA, \
+            f"hhea 应盖成设备原生 {STOCK_HHEA}，实际 ({_pkg['hhea'].ascent}, {_pkg['hhea'].descent})"
+        assert (_pkg["OS/2"].sTypoAscender, _pkg["OS/2"].sTypoDescender) == STOCK_TYPO, \
+            f"typo 应盖成设备原生 {STOCK_TYPO}"
+        assert (_pkg["OS/2"].usWinAscent, _pkg["OS/2"].usWinDescent) == STOCK_WIN, \
+            f"usWin 应盖成设备原生 {STOCK_WIN}"
+        # 盖行度量只许动那两张表：轮廓/轴/名字/hmtx/cmap 逐项相等（算式单源）
+        #   名字在盖度量之前已由 rename_font 换掉，所以这里比的是「改名后、盖度量前」的那一份。
+        assert_metrics_did_not_touch_outlines(rename_font(make_font(), RENAME), packaged)
+        # 而这几项必须原封不动
+        assert _src["head"].yMin == _pkg["head"].yMin and _src["head"].yMax == _pkg["head"].yMax, \
+            "盖行度量动了 head bbox"
+        assert _src["OS/2"].fsSelection == _pkg["OS/2"].fsSelection, "盖行度量动了 fsSelection"
         # Skia 那份只出「插入行」：每条都是带字重与样式的静态字件行，且只列真正打进包里的文件。
         rows = [line.strip() for line in legacy.splitlines() if line.strip()]
         assert rows, "fonts-insert.xml 为空：Skia（Flutter / WebView）那条路上没有字件可读"
@@ -3896,8 +3955,10 @@ def workflow_format():
             _vsrc = _isp.getsource(verify_packaged_metrics)
             assert "LAYOUT" not in _vsrc and "BOX_ASC" not in _vsrc and "BOX_DESC" not in _vsrc, \
                 f"{path.name}: verify_packaged_metrics 还残留 LAYOUT/BOX 常量（行距手术已撤销）"
-            assert '_p["hhea"]' in _vsrc and '_s["hhea"]' in _vsrc, \
-                f"{path.name}: verify_packaged_metrics 应逐表对比母版原生"
+            assert '_p["hhea"]' in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 应检查 hhea（现行口径：设备原生基线）"
+            assert "STOCK_HHEA" in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 应钉设备原生基线 STOCK_HHEA（2026-12-13 真机根因）"
             assert "sTypoAscender" in _vsrc, f"{path.name}: 缺 typo 照母版原生断言"
             assert "usWinAscent" in _vsrc, f"{path.name}: 缺 usWin 照母版原生断言"
             assert "fsSelection" in _vsrc, f"{path.name}: 缺 fsSelection 不许动断言"
@@ -3964,6 +4025,32 @@ def run_checks(only: str | None = None) -> None:
         print(f"{failed} 个检查失败")
         sys.exit(1)
     print(f"{len(selected)} 项全部通过")
+
+
+@check
+def stock_metrics():
+    """「字整段往下掉一半」的根因判据：行度量必须是设备原生那组，且盖它不许碰字形。
+
+    2026-12-13 真机根因（实测自 ColorOS 17 的三个原厂字件，见 STOCK_* 常量）：
+      · SysSans-Hans（中文正主）hhea 1048/−271、typo 850/−150、usWin 1048/271；
+      · 母版 hhea 1160/−288，比它高 112 单位 → 引擎把字摆进更高的行框上沿 → 基线整体下移。
+    这条自检钉三件：
+      ① STOCK_* 与实测值一致（防止有人凭印象改数）；
+      ② stamp_stock_metrics 只动 hhea/OS-2 的六个字段，轮廓／hmtx／cmap／head／fsSelection 全不动；
+      ③ 盖完之后 `prefers_typo_metrics()` 仍是 False（母版与原厂都不置 bit7，不许趁改度量顺手开）。
+    """
+    assert STOCK_HHEA == (1048, -271) and STOCK_TYPO == (850, -150) and STOCK_WIN == (1048, 271), \
+        "STOCK_* 与 ColorOS 原厂实测不符（改数必须带新证据）"
+    before = make_font(axes=False)
+    after = stamp_stock_metrics(before)
+    assert_metrics_did_not_touch_outlines(before, after)
+    _a, _b = TTFont(io.BytesIO(before)), TTFont(io.BytesIO(after))
+    assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == (1048, -271, 0)
+    assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender) == (850, -150)
+    assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == (1048, 271)
+    assert _b["OS/2"].fsSelection == _a["OS/2"].fsSelection, "盖度量动了 fsSelection"
+    # 行高：1048+271 = 1319 单位 = 1.319 em（原厂 SysSans 的 FreeType 读数 133px@100px 含取整）
+    assert _b["hhea"].ascent - _b["hhea"].descent == 1319, "行盒高度不对"
 
 
 @check
@@ -4179,14 +4266,13 @@ def passthrough_font():
                 assert _ma == _mb, "直通件的 hmtx 被改了：打包不许动字宽"
                 # hhea／typo／usWin：照母版原生（行距手术已撤销，不许动）
                 _ma = TTFont(io.BytesIO(mother.read_bytes()))
+                # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
                 assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == \
-                    (_ma["hhea"].ascent, _ma["hhea"].descent, _ma["hhea"].lineGap), \
-                    "直通件 hhea 应照母版原生"
-                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender, _b["OS/2"].sTypoLineGap) == \
-                    (_ma["OS/2"].sTypoAscender, _ma["OS/2"].sTypoDescender, _ma["OS/2"].sTypoLineGap), \
-                    "直通件 typo 应照母版原生"
-                assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == \
-                    (_ma["OS/2"].usWinAscent, _ma["OS/2"].usWinDescent), "usWin 应照母版原生"
+                    (STOCK_HHEA[0], STOCK_HHEA[1], 0), "直通件 hhea 应盖成设备原生"
+                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender) == STOCK_TYPO, \
+                    "直通件 typo 应盖成设备原生"
+                assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == STOCK_WIN, \
+                    "直通件 usWin 应盖成设备原生"
                 assert _b["OS/2"].fsSelection == _ma["OS/2"].fsSelection, "fsSelection 不许动"
                 assert (_b["head"].yMin, _b["head"].yMax) == (_ma["head"].yMin, _ma["head"].yMax), \
                     "head bbox 应照母版原生"
