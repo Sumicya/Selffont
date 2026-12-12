@@ -1,5 +1,8 @@
 # 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；hhea／typo／usWin／head 照母版原生（1160/−288、880/−120、1160/288，2026-12-11 整份重写撤销行距手术）。
 # 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作，流水线里没有这条路径。
+# ★ 2026-12-12：workflow_dispatch 增加 decouple_test 开关——仅手动触发勾选时出「解耦测试包」
+#   （hhea/typo 880/−120 + USE_TYPO_METRICS + usWin 1322/549，用户令「a」，供 QS WiFi 卡「已连接」
+#   与天气组件行真机对照）。push 构建路径逐字不变，不会悄悄改掉母版原生行度量。
 name: build
 
 on:
@@ -11,6 +14,11 @@ on:
       - 'LICENSE'
       - '.gitignore'
   workflow_dispatch:
+    inputs:
+      decouple_test:
+        description: '出解耦测试包（hhea 880/−120 + USE_TYPO_METRICS + usWin 1322/549，行距手术，仅供真机对照）'
+        type: boolean
+        default: false
 
 env:
   SEGMENTS: '5'
@@ -101,6 +109,18 @@ jobs:
           python tools/drop_stray_ring.py "work/kern/${MOTHER_NAME}" \
             -o "work/stray/${MOTHER_NAME}" | tee build/stray.md
           cp build/stray.md "$GITHUB_STEP_SUMMARY"
+      - name: 解耦行度量（仅测试包）
+        # ★ 2026-12-12 主人令「a」：解耦测试包——只在手动触发勾选 decouple_test 时执行。
+        #   hhea 1160/−288 → 880/−120（默认高度解耦）；typo 照母版（本就是 880/−120）；
+        #   usWin 1160/288 → 1322/549（覆盖 head 墨迹 −549/1322）；fsSelection |= USE_TYPO_METRICS。
+        #   轮廓／cmap／head／advance 一律不动；产物仅供 QS WiFi 卡「已连接」和天气组件行真机对照。
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.decouple_test == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p work/decouple build
+          python tools/decouple_metrics.py "work/stray/${MOTHER_NAME}" \
+            -o "work/decouple/${MOTHER_NAME}" | tee build/decouple.md
+          cp build/decouple.md "$GITHUB_STEP_SUMMARY"
       - name: 取版本号（五段，不带 SHA）
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,6 +137,15 @@ jobs:
           set -euo pipefail
           # 五段 yy.m.d.当日号.总序号，全部来自上一步取号，不再自己拼日期。
           name="build-${VERSION}"
+          # ★ 2026-12-12：push 构建源件是母版原生直通件；仅 workflow_dispatch 勾选 decouple_test
+          #   时源件换成解耦件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
+          #   验收步骤不区分来源，由 DECOUPLE_TEST 标志切换待比对的源件。
+          SRC="work/stray/${MOTHER_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.decouple_test }}" = "true" ]; then
+            SRC="work/decouple/${MOTHER_NAME}"
+          fi
+          echo "SRC=${SRC}"
+          echo "NAME=${name}" >> "$GITHUB_ENV"
           # ★ 2026-11-27 诊断通道：CI 日志域名（results-receiver.actions.githubusercontent.com
           #   与 blob.core.windows.net）不在本会话沙箱白名单，run view --log 与 artifact
           #   内容都读不到，唯一能读到的是 check-runs 的 annotations。于是失败时把
@@ -124,7 +153,7 @@ jobs:
           #   `gh api .../check-runs/<id>/annotations` 就能拿到真因。
           #   背景：run 45698525799 failure 于本步骤，而我「cache 无 base.zip → 下载 EOF」
           #   的归因被 actions/caches 反证（fonts-v1-Linux 188 MB 含 base.zip），真因未知。
-          if ! python build.py --passthrough-mother "work/stray/${MOTHER_NAME}" \
+          if ! python build.py --passthrough-mother "$SRC" \
             --date "$(echo "$VERSION" | cut -d. -f1-3)" \
             --day "$(echo "$VERSION" | cut -d. -f4)" \
             --build "$(echo "$VERSION" | cut -d. -f5)" --module-id selffont \
@@ -156,9 +185,14 @@ jobs:
           # 上一版这里直接覆盖 VERSION，产物名就跟着包内版本走，号源等于被绕过。
           test "$ver" = "$VERSION" || { echo "::error::包内 version=${ver} 与取号 ${VERSION} 不一致"; exit 1; }
           echo "产物名 build-${VERSION}"
-      - name: 验收（汉字不平移、拉丁侧距、行距照母版原生）
+      - name: 验收（汉字不平移、拉丁侧距、行度量）
         run: |
           set -euo pipefail
+          DECOUPLE_TEST=false
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.decouple_test }}" = "true" ]; then
+            DECOUPLE_TEST=true
+          fi
+          export DECOUPLE_TEST
           python - <<'PY' 2>&1 | tee build/verify.md
           import hashlib, io, os, statistics, sys, traceback, zipfile
           from fontTools.ttLib import TTFont
@@ -187,9 +221,13 @@ jobs:
               prop = z.read("module.prop").decode()
               fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
 
-          # ★ 2026-12-11 整份重写：行距手术撤销。包内字件 hhea／typo／usWin／head／fsSelection 全部照母版原生（1160/−288、880/−120、1160/288）；head 真墨迹。
+          # ★ 2026-12-12：push 构建照 12-11 口径验包（行度量照母版原生）；仅 dispatch 勾选
+          #   decouple_test 时，包内字件应等于解耦形态——待比对源件换成 work/decouple/。
+          #   轮廓／cmap 基准仍是 work/ 下的原版母版（解耦只动行度量表，轮廓一字节不变）。
           import build
-          build.verify_packaged_metrics(packed, os.path.join("work", mother))
+          _verify_src = os.path.join("work", "decouple", mother) if os.environ.get("DECOUPLE_TEST") == "true" \
+              else os.path.join("work", mother)
+          build.verify_packaged_metrics(packed, _verify_src)
 
           before = TTFont(os.path.join("work", mother))
           after = TTFont(io.BytesIO(packed))
@@ -257,7 +295,7 @@ jobs:
               f"| 包大小 | {len(raw):,} B |",
               f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
               f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
-              f"| 行距 | hhea/typo {build.MOTHER_HHEA[0]}/{build.MOTHER_HHEA[1]}、{build.MOTHER_TYPO[0]}/{build.MOTHER_TYPO[1]}（母版原生）；usWin {build.MOTHER_WIN[0]}/{build.MOTHER_WIN[1]} |",
+              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'解耦测试形态' if os.environ.get('DECOUPLE_TEST') == 'true' else '母版原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
               f"| 汉字被平移 | {shifted}（必须 0） |",
               f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
               f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",
