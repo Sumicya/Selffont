@@ -3967,6 +3967,65 @@ def run_checks(only: str | None = None) -> None:
 
 
 @check
+def drop_probe():
+    """「字整段往下掉一半」判据：`tools/sf-drop.sh` 必须把「哪一份字件生效」与「引擎取哪张表」分开报。
+
+    2026-12-13 真机：主人报全部字、到处都往下掉一半。本地已证伪三条：
+      · 汉字轮廓——墨心 376.5，原厂 Noto Sans SC 378.3，差 1.8 单位；
+      · 行度量四位——hhea 1160/−288、typo 880/−120、usWin 1160/288 与原厂 Noto CJK 逐字段相同；
+      · 「只缺 USE_TYPO_METRICS」——原厂 Noto 也不置这一位，FreeType 实测两边都是 145px@100px。
+    于是剩下唯一能解释「我们的掉、原厂不掉」的分岔是「生效字件／配置不是我们以为的那一份」。
+    这条自检钉住判据的三个不许：不许无 python 时报假度量、不许把「模块内配置」当「生效配置」、
+    不许在非 root 时给结论。
+    """
+    script = ROOT / "tools/sf-drop.sh"
+    assert script.is_file(), "缺 tools/sf-drop.sh（字整段下移判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    assert "id -u" in body and "exit 3" in body, "非 root 必须拒绝给结论"
+    # 度量必须按 fsSelection bit7 选表，不许固定读一张。
+    assert "fs & 0x80" in body or "fsSelection" in body, "没有按 USE_TYPO_METRICS 位选表"
+    assert "typo" in body and "hhea" in body, "两张表都必须在结论里出现"
+    # 生效配置与模块内配置必须分两段报：混成一段就是把「装了什么」当「生效什么」。
+    assert "生效配置里的族首" in body and "框架配置（模块内）" in body, \
+        "没有把「模块内配置」与「生效配置」分开报"
+
+    with sandbox() as tmp:
+        module = tmp / "data/adb/modules/selffont"
+        (module / "system/fonts").mkdir(parents=True)
+        # 一份真字件：判据要真读表头，占位字节会走「python 读失败」分支。
+        (module / "system/fonts/Selffont-Test.ttf").write_bytes(make_font(axes=False))
+        (module / "system/fonts/Roboto-Regular.ttf").symlink_to("Selffont-Test.ttf")
+        (module / "system/etc").mkdir(parents=True)
+        (module / "system/etc/font_fallback.xml").write_text(
+            '<familyset>\n<family name="sans-serif">\n'
+            '<font weight="400">Roboto-Regular.ttf</font>\n</family>\n</familyset>\n',
+            encoding="utf-8")
+        # 系统视图（模块挂上）：sans-serif 族首仍是原厂名，但该名字已指向我们的字件。
+        (tmp / "sys/system/fonts").mkdir(parents=True)
+        (tmp / "sys/system/etc").mkdir(parents=True)
+        (tmp / "sys/system/fonts/Selffont-Test.ttf").write_bytes(make_font(axes=False))
+        (tmp / "sys/system/etc/font_fallback.xml").write_text(
+            '<familyset>\n<family name="sans-serif">\n'
+            '<font weight="400">Roboto-Regular.ttf</font>\n'
+            '<font weight="400">Selffont-Test.ttf</font>\n</family>\n</familyset>\n',
+            encoding="utf-8")
+        (tmp / "sys/system/fonts/Roboto-Regular.ttf").write_bytes(make_font(axes=False))
+        env = dict(os.environ, SELFFONT_ROOT=str(tmp), SELFFONT_SYSTEM_ROOT=str(tmp / "sys"))
+        out = sh([str(script)], env)
+        assert out.returncode == 0, out.stderr[-500:]
+        # ① 模块里「哪个名字指向哪个实体」必须报出来（软链是现行安装方式）。
+        assert "Roboto-Regular.ttf -> Selffont-Test.ttf" in out.stdout, \
+            f"软链没有解析出来：{out.stdout[-600:]}"
+        # ② 引擎取值必须按 hhea 报（这组夹具不置 bit7），并给出 144.8px@100px。
+        assert "hhea 1160/-288" in out.stdout and "144.8px@100px" in out.stdout, \
+            f"度量取值不对：{out.stdout[-800:]}"
+        # ③ 生效配置段里必须出现族首的编号列表（1./2. 就是「谁排第一」）。
+        assert "1. Roboto-Regular.ttf" in out.stdout and "2. Selffont-Test.ttf" in out.stdout, \
+            f"生效族首没列出来：{out.stdout[-800:]}"
+
+
+@check
 def font_visibility():
     """网页字体判据：`tools/sf-fonts.sh` 的分支必须真由进程视图决定，不靠字面自证。
 
