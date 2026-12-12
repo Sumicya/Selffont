@@ -1,3 +1,17 @@
+## 2026-12-13（一）　网页字体在 NyaZygisk 477 上没换：先分清「没挂上／看不见／没选中」，不是字形也不是 metrics
+
+- **主人原话**：「网页字体变换在nyaxygisk477上没有生效 可能是ng改了某些逆天的设计」；同轮指令「继承并删除前分支并遵守规范」。NG 改了什么目前只是假设，本条不改任何字体字节。
+- **观测（2026-12-12 525 / NyaZygisk 439）**：同一台机器那次出现「网页用上字体、豆腐没了」，当轮记为未归因。**推断**：重刷让安装脚本重跑了一遍 `skia.sh`（往库存 `fonts.xml` 插本包字件），不是 metrics 起作用。**不知道**：那次网页走的是 Chromium/WebView 还是 Gecko，豆腐是哪些码位，重启后是否复现。
+- **源码（NyaZygisk 2.7，`HSSkyBoy/NyaZygisk`）**：`loader/src/injector/module.cpp` 把 `webview_zygote` 当排除名单处理（`3a3f7d0`，2026-08-26，v2.5 起就在），标题是「让所有隔离进程看到同一份挂载视图」；随之的 `unshare` 钩子在子进程里切到缓存好的干净命名空间。`zygiskd/src/mount.rs` 生成干净命名空间时只按挂载来源（`magisk` / `KSU` / `APatch` / `/adb/modules` / `/data/adb/modules` / KSU 模块 loop 设备）摘挂载，**不认字体覆盖**；zygote 那条路的字体豁免（`abort_zygote_unmount` 里「font overlay detected」）只保护 zygote 本身。仓库上游 main（`38cb3b7`，2026-12-11）尚未合入的 PR #91（分支 `fix/v2.7-monitor-and-mount`，提交 `756916a`，2026-12-12 08:51Z）把同一条扫描挪到「每个子进程 unshare 之后」，注释点名「font overlays that abort the zygote unmount」。⇒ **推断**：无论 477 是哪一个号建出来的分支产物，只要带着这套「按来源摘挂载」的清理，网页渲染进程就可能拿不到 `/system/etc/fonts.xml` 与 `/system/fonts` 里的本包覆盖，于是系统界面换字、网页不换。
+- **网页为什么读那份文件**：Chromium `skia/ext/font_utils.cc` 的 `fontmgr_factory()` 在 Android 上返回 `SkFontMgr_New_Android(nullptr, SkFontScanner_Make_Fontations())`；Skia 的 Android 解析器把配置路径写死成 `/system/etc/fonts.xml`。Flutter 同样走 Skia。框架配置（`font_fallback*.xml` 等）只影响 Java `Typeface`。
+- **判据（新增，可复算）**：`tools/sf-fonts.sh`。一条命令摆出三处视图——init(1)、正在运行的网页渲染进程（`sandboxed_process` / `webview_zygote`）、本 shell 的 `/proc/<pid>/root/system/etc/fonts.xml` 与 `/system/fonts`——然后只给四种结论之一：模块没挂上、skia=off、网页进程看不见、看得见但没选中（页面 CSS/自带 webfont）。读不到的地方明说「读不到」，非 root 直接退出 3（假「看不见」比没查更坏）。`--log` 附带挂载相关 logcat。
+- **`build.py --check` 新增 `font_visibility`**：夹具造出四种真实形状逐一打靶（没挂上、看不见、看得见、skia=off），并钉住「旧版本留下的 `mode=off` 跨版本不生效」（与 `skia.sh` 的 `state()` 同一条口径）。自检 27 → **28 项**。
+- **真机探针两处与现行行为相反**：`tools/probe_device.sh` 原来找 `MFGA`、声称 fonts.xml 默认 off、看 `Selfrounds`；现行模块 id 是 `selffont`、默认定插、标记是 `Selffont-`。已改。安装时自检日志写在 `/data/adb/selffont-selftest.log`（不是 `selffont/selftest.log`）。
+- **README 更正**：原文写「库存 `fonts.xml` 那条路默认关着（`Selffont:skia=off`）」，与 `module/customize.sh` / `skia.sh` / `build.py` 的现行默认（安装即插）相反。改为默认开着、`off` 关、再 `on` 恢复，并写入 `sf-fonts.sh` 的用法。
+- **未做/未验证**：没有真机。477 的真实构建号、那个 NG 分支是否包含 `756916a`、出问题的网页是 Via/WebView 还是别的浏览器，都**不知道**；「NG 清理摘掉了字体覆盖」是源码推断，不是 477 的实测结论。也没有拿到 525 产物字节（Actions artifact 拉取 EOF），没有用 520/525 复现「网页用上字体」那一次。
+- **下一步（真机，按顺序）**：① 装本次 CI 产物（只改文档与探针的提交不会触发 build，需要手动 dispatch 或等下一次代码改动）；② `su -c 'sh /data/local/tmp/sf-fonts.sh'` 贴回整段；③ 结论若是「网页进程看不见」，先查那个应用的「卸载模块」与 `/data/system_de/nyazygisk/config.prop` 的 `exclude_unmount`，再考虑让 NG 放行字体覆盖（那是 NG 的上游改动，不在本仓）；④ 若是「看得见没选中」，记页面地址与 computed font-family，再谈字体侧。
+- **自检**：`python3 build.py --check` **28 项全部通过**；`tools/deadcode.py` 合计 0 处死码。本轮**未刷机**。
+
 ## 2026-12-12（十）　真机反馈：525 位置没修，但网页用上字体、豆腐没了（ColorOS 17.0）
 
 - **主人真机原话**：「有意外之喜 虽然位置没修但是网页用上字体了 豆腐没了」。

@@ -30,16 +30,16 @@ done
 
 echo
 echo "===== 3 模块内容（Selffont 自己的文件）"
-ls -l /data/adb/modules/MFGA/ 2>/dev/null | sed 's/^/  /'
+ls -l /data/adb/modules/selffont/ 2>/dev/null | sed 's/^/  /'
 echo "  -- system/ 下有没有带字体或 fonts.xml --"
-find /data/adb/modules/MFGA/system -type f 2>/dev/null | sed 's/^/  /'
-n_xml=$(find /data/adb/modules/MFGA -name fonts.xml 2>/dev/null | wc -l | tr -d ' ')
+find /data/adb/modules/selffont/system -type f 2>/dev/null | sed 's/^/  /'
+n_xml=$(find /data/adb/modules/selffont -name fonts.xml 2>/dev/null | wc -l | tr -d ' ')
 echo "  模块内 fonts.xml 份数：$n_xml"
-[ "$n_xml" = 0 ] && echo "  → 结论：Skia 那条路是关的（默认，正确）" || echo "  → 结论：模块里带了 fonts.xml，Flutter 会读它"
+[ "$n_xml" = 0 ] && echo "  → 结论：Skia 那条路没插（Flutter／WebView 用设备原文件）" || echo "  → 结论：模块里带了 fonts.xml，Flutter／WebView 会读它"
 
 echo
 echo "===== 4 开关状态"
-cat /data/adb/selffont-skia.state 2>/dev/null | sed 's/^/  skia.state: /' || echo "  skia.state: （无 → 默认 off）"
+cat /data/adb/selffont-skia.state 2>/dev/null | sed 's/^/  skia.state: /' || echo "  skia.state: （无 → 默认 on，安装时就插）"
 ls -l /data/adb/selffont* 2>/dev/null | sed 's/^/  /'
 
 echo
@@ -52,7 +52,9 @@ n_font=$(ls -l /system/fonts/ 2>/dev/null | grep -ci 'self\|MFGA')
 if [ "${n_font:-0}" = 0 ]; then echo "    （无 → 模块没接管字体）"
 else ls -l /system/fonts/ | grep -i 'self\|MFGA' | sed 's/^/    /'; fi
 n_self=$(grep -c 'Selfrounds' /system/etc/fonts.xml 2>/dev/null)
-echo "  /system/etc/fonts.xml 里 Selfrounds 出现次数：${n_self:-0}"
+n_self=$(grep -c 'Selffont-' /system/etc/fonts.xml 2>/dev/null)
+echo "  /system/etc/fonts.xml 里 Selffont- 出现次数：${n_self:-0}"
+echo "  （网页字体分不清「没挂上／看不见／没选中」时，跑 sf-fonts.sh 一次判完）"
 
 echo
 echo "===== 6 安装期自检日志（末尾 40 行）"

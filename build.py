@@ -3967,6 +3967,85 @@ def run_checks(only: str | None = None) -> None:
 
 
 @check
+def font_visibility():
+    """网页字体判据：`tools/sf-fonts.sh` 的分支必须真由进程视图决定，不靠字面自证。
+
+    2026-12-13 真机（NyaZygisk 477）：系统界面换了字、网页没换。根因方向不在字形或
+    metrics，而在「读 /system/etc/fonts.xml 的那个进程看不看得见模块挂载」。这条自检
+    把四种形状逐一造出来打靶：模块没挂上、网页进程看不见、网页进程看得见、skia=off。
+    """
+    script = ROOT / "tools/sf-fonts.sh"
+    assert script.is_file(), "缺 tools/sf-fonts.sh（网页字体判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    # 非 root 必须直接拒绝：/proc/<pid>/root 只有 root 读得到，假「看不见」比没查更坏。
+    assert 'id -u' in body and "exit 3" in body, "判据脚本必须自己标注非 root 的结论不可信"
+    # 开关判据只许有一份口径：状态文件的 ver 必须等于当前版本（与 skia.sh 的 state() 同源）。
+    assert 's/^ver=//p' in body and 's/^mode=//p' in body, "没有按 skia.sh 的口径读状态文件"
+
+    with sandbox() as tmp:
+        module = tmp / "data/adb/modules/selffont"
+        (module / "system/fonts").mkdir(parents=True)
+        (module / "module.prop").write_text("id=selffont\nversion=26.12.13.1.999\n", encoding="utf-8")
+        (module / "system/fonts/Selffont-MarukoGothicCJKsc.ttf").write_bytes(b"font")
+        stock = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<familyset version=\"23\">\n    <family name=\"sans-serif\">\n        <font weight=\"400\" style=\"normal\">OPPOSans-Regular.ttf</font>\n    </family>\n</familyset>\n"
+        ours = stock.replace(
+            '        <font weight="400" style="normal">OPPOSans-Regular.ttf</font>',
+            '        <font weight="400" style="normal">Selffont-MarukoGothicCJKsc.ttf</font>')
+
+        def process(pid, cmdline, xml):
+            proc = tmp / f"proc/{pid}"
+            (proc / "root/system/etc").mkdir(parents=True, exist_ok=True)
+            (proc / "root/system/fonts").mkdir(parents=True, exist_ok=True)
+            (proc / "cmdline").write_bytes(cmdline.encode() + b"\0")
+            (proc / "root/system/etc/fonts.xml").write_text(xml, encoding="utf-8")
+            return proc
+
+        def run(*args, pids=""):
+            # 夹具里 /proc 是造出来的：给 SELFFONT_PIDS 直接点名，不再扫宿主机的进程表。
+            env = dict(os.environ, SELFFONT_ROOT=str(tmp), SELFFONT_FAKE_ROOT="1",
+                       SELFFONT_PIDS=pids)
+            return sh([str(script), *args], env)
+
+        # ① 模块没挂上：三个视图都只有原厂文件。
+        (tmp / "system/etc").mkdir(parents=True)
+        (tmp / "system/fonts").mkdir(parents=True)
+        (tmp / "system/etc/fonts.xml").write_text(stock, encoding="utf-8")
+        process(1, "/system/bin/init", stock)
+        process(1000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        out = run(pids="1 1000")
+        assert "模块自身没挂上" in out.stdout, f"没挂上却给了别的结论：{out.stdout[-500:]}"
+        # ② 模块挂上、网页进程看不见（真机 477 的形状）。
+        (tmp / "system/etc/fonts.xml").write_text(ours, encoding="utf-8")
+        process(2000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        out = run(pids="2000")
+        assert "看得见" in out.stdout and "看不见" in out.stdout, out.stdout[-500:]
+        assert "网页进程看不见模块挂载（1/1）" in out.stdout, f"看不见没被判出来：{out.stdout[-500:]}"
+        # ③ 网页进程看得见：结论必须转到「页面自己指定了什么」。
+        process(2000, "/system/bin/app_process64 --type=renderer com.via", ours)
+        out = run(pids="2000")
+        assert "看得见模块挂载（1/1）" in out.stdout, out.stdout[-500:]
+        assert "问题在选择" in out.stdout, "看得见却没把方向转到选择上（会让人继续改字体）"
+        # ④ skia=off 且模块没插：先说开关，不说挂载。
+        (tmp / "system/etc/fonts.xml").write_text(stock, encoding="utf-8")
+        process(3000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        (tmp / "data/adb/selffont-skia.state").write_text("mode=off\nver=26.12.13.1.999\n",
+                                                          encoding="utf-8")
+        out = run(pids="3000")
+        assert "skia=off" in out.stdout and "网页与 Flutter 都不会变字" in out.stdout, \
+            out.stdout[-500:]
+        # 旧版本留下的 off 不算数：ver 对不上时按默认 on（与 skia.sh 同一条口径）。
+        (tmp / "data/adb/selffont-skia.state").write_text("mode=off\nver=0.0.0\n", encoding="utf-8")
+        out = run(pids="3000")
+        assert "skia 生效值：on" in out.stdout, "旧版本的 off 跨版本生效了（skia.sh 不这么读）"
+        # ⑤ 没有渲染进程在跑：不许硬下结论，要让人先打开那一页。
+        out = run(pids="")
+        assert "没有正在运行的网页渲染进程" in out.stdout, out.stdout[-500:]
+        # ⑥ 未知参数不许当默认跑。
+        assert run("--yes").returncode == 2, "未知参数没有拒绝"
+
+
+@check
 def passthrough_font():
     """母版直通：轮廓、cmap、hmtx 一个点都不许动；只允许改了名字表和（空白映射剪除的）cmap。
 

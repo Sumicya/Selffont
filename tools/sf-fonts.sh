@@ -1,0 +1,220 @@
+#!/system/bin/sh
+# Selffont 网页字体判据：一条命令分清「模块没挂上」「网页进程看不见」「看得见却没选中」。
+#
+# 为什么要有它（2026-12-13 真机：NyaZygisk 477 上系统换了字、网页没换）：
+#   本模块换字只有两处落点：
+#     · 框架配置（font_fallback*.xml / fonts_base.xml / fonts_ule.xml）——system_server 与
+#       应用里的 Typeface 读，系统界面换字就是这条在起作用；
+#     · 库存 /system/etc/fonts.xml——Skia 读，网页（Chromium / WebView 渲染进程）与 Flutter
+#       走这条（skia/ext/font_utils.cc 的 fontmgr_factory 在 Android 上返回
+#       SkFontMgr_New_Android(nullptr)，解析器把路径写死成 /system/etc/fonts.xml）。
+#   两条路都要求**读它的那个进程自己看得见模块挂载**。网页渲染进程常被放进独立 mount
+#   namespace；能不能看见，由 Zygisk 实现决定，不由字体文件决定。
+#   NyaZygisk 2.7 起多了「子进程 unshare 之后再把残留模块挂载摘一遍」的清理（2026-12-12
+#   PR #91 / 分支 fix/v2.7-monitor-and-mount，437→477 号段内的 449 就是这条），它只按
+#   挂载来源与路径判要不要摘，不认识字体覆盖（/system/etc/fonts.xml、/system/fonts 下的字件）。
+#   于是会出现一种假象：系统界面换了字，网页没换。
+#   这条命令不改任何东西，只把三处进程视图里的事实摆出来，并给出结论。
+#
+# 用法（在手机上跑，必须 root）：
+#   su -c 'sh /data/local/tmp/sf-fonts.sh'         三处视图 + 结论
+#   su -c 'sh /data/local/tmp/sf-fonts.sh --log'   另附挂载相关 logcat（只读）
+#
+# 本脚本刻意不用 2>/dev/null 闷掉读不到的地方：读不到就明说读不到，结论才可信。
+
+R=${SELFFONT_ROOT:-}                                   # 夹具用的根前缀；真机为空
+FAKE=${SELFFONT_FAKE_ROOT:-0}
+MARK=Selffont-                                         # 插入行与字件的共同标记
+MODS=${R}${SELFFONT_MODULES:-/data/adb/modules}
+MOD=$MODS/selffont
+STATE=$R${SELFFONT_SKIA_STATE:-/data/adb/selffont-skia.state}
+SELFTEST=$R/data/adb/selffont-selftest.log
+WITH_LOG=0
+case ${1:-} in
+    '') ;;
+    --log) WITH_LOG=1 ;;
+    *) printf '未知参数：%s\n用法：sh sf-fonts.sh [--log]\n' "$1"; exit 2 ;;
+esac
+
+printf 'Selffont 网页字体判据  %s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)"
+
+if [ "$FAKE" != 1 ] && [ "$(id -u)" != 0 ]; then
+    printf '\n[停] 当前不是 root。/proc/<pid>/root 只有 root 读得到，\n'
+    printf '     非 root 跑出来的「看不见」不算结论。请用 su。\n'
+    exit 3
+fi
+
+hr() { printf '\n==================== %s\n' "$1"; }
+say() { printf '  %s\n' "$*"; }
+
+# 一个文件里出现几行本模块的字件名。文件不在就是 0（不猜、也不当成错误）。
+count_hits() {
+    if [ ! -f "$1" ]; then echo 0; return; fi
+    c=$(grep -c -F "$MARK" "$1")
+    case $c in ''|*[!0-9]*) c=0 ;; esac
+    echo "$c"
+}
+
+# 一个目录里以本模块字件名开头的文件数。目录不在就是 0。
+count_files() {
+    n=0
+    if [ -d "$1" ]; then
+        for f in "$1"/*; do
+            [ -f "$f" ] || continue
+            case ${f##*/} in
+                "$MARK"*) n=$((n + 1)) ;;
+            esac
+        done
+    fi
+    echo "$n"
+}
+
+# 某个 pid 看到的根（/proc/<pid>/root 是内核按它那份挂载表解析出来的）。
+root_of() { printf '%s/proc/%s/root' "$R" "$1"; }
+
+# skia 开关的生效值：口径与 module/skia.sh 的 state() 相同（状态文件的 ver 必须等于当前版本）。
+state_eff() {
+    st=''; ver=''; cur=''
+    [ -f "$STATE" ] && st=$(sed -n 's/^mode=//p' "$STATE" | tail -n 1) && ver=$(sed -n 's/^ver=//p' "$STATE" | tail -n 1)
+    [ -f "$MOD/module.prop" ] && cur=$(sed -n 's/^version=//p' "$MOD/module.prop" | head -n 1)
+    if [ -n "$st" ] && [ "$ver" = "$cur" ]; then
+        case $st in off) echo off ;; *) echo on ;; esac
+    else
+        echo on
+    fi
+}
+
+hr '① 模块与开关'
+if [ -f "$MOD/module.prop" ]; then
+    say "模块 id=$(sed -n 's/^id=//p' "$MOD/module.prop") 版本=$(sed -n 's/^version=//p' "$MOD/module.prop")"
+else
+    say "[读不到] $MOD/module.prop（模块没装，或 id 不是 selffont）"
+fi
+say "模块内字件 $(count_files "$MOD/system/fonts") 个（$MARK*）"
+if [ -f "$STATE" ]; then
+    say "skia 状态文件：$(sed -n 's/^mode=//p' "$STATE" | tail -n 1) / ver=$(sed -n 's/^ver=//p' "$STATE" | tail -n 1)"
+else
+    say 'skia 状态文件：没有（默认 on）'
+fi
+say "skia 生效值：$(state_eff)"
+# 真机上这几份判据脚本不会自己出现在 /data/local/tmp，装完要手动推一次；方向写在这里，
+# 免得下次又对着「文件不存在」猜是谁没装。
+if [ "$FAKE" != 1 ] && [ "${SELFFONT_REPO:-}" != 1 ]; then
+    say '（真机运行：本脚本与 probe_device.sh 在仓库 tools/ 下，'
+    say '  用 adb push tools/sf-fonts.sh /data/local/tmp/ 或管理器跑仓库版本）'
+fi
+if [ -f "$SELFTEST" ]; then
+    say "安装自检（末尾几行）："
+    tail -n 6 "$SELFTEST" | while IFS= read -r line; do
+        printf '    %s\n' "$line"
+    done
+else
+    say "[读不到] $SELFTEST（装的不是本模块出包，或装完没写日志）"
+fi
+
+hr '② 本 shell 的视图（模块挂上时这里就该看得见）'
+if [ -f "$R/system/etc/fonts.xml" ]; then
+    OWN=$(count_hits "$R/system/etc/fonts.xml")
+    say "/system/etc/fonts.xml：$MARK 行 $OWN"
+else
+    OWN=0
+    say '[不存在] /system/etc/fonts.xml（这台机器没有 Skia 那份配置）'
+fi
+say "/system/fonts：$MARK* 字件 $(count_files "$R/system/fonts") 个"
+for dir in system system_ext product; do
+    for name in font_fallback.xml fonts_base.xml fonts_ule.xml; do
+        p=$R/$dir/etc/$name
+        [ -f "$p" ] || continue
+        say "/$dir/etc/$name：$MARK 行 $(count_hits "$p")"
+    done
+done
+
+hr '③ 进程视图（网页渲染进程读的是它自己那份挂载表）'
+INI=$(root_of 1)
+say "init(1)：/system/etc/fonts.xml 里 $MARK 行 $(count_hits "$INI/system/etc/fonts.xml")；/system/fonts 里字件 $(count_files "$INI/system/fonts") 个"
+RENDERERS=''
+if [ -n "${SELFFONT_PIDS:-}" ]; then
+    RENDERERS=$(printf '%s\n' $SELFFONT_PIDS)
+else
+    for d in "$R"/proc/[0-9]*; do
+        [ -d "$d" ] || continue
+        [ -f "$d/cmdline" ] || continue
+        cmd=$(tr '\0' ' ' < "$d/cmdline")
+        case $cmd in
+            *sandboxed_process*|*webview_zygote*) RENDERERS="$RENDERERS ${d##*/}" ;;
+        esac
+    done
+fi
+TOTAL=0; SEEN=0; BLIND=0
+for pid in $RENDERERS; do
+    TOTAL=$((TOTAL + 1))
+    pr=$(root_of "$pid")
+    cmd=$(tr '\0' ' ' < "$R/proc/$pid/cmdline")
+    short=$(printf '%s' "$cmd" | cut -c 1-64)
+    h=$(count_hits "$pr/system/etc/fonts.xml")
+    nf=$(count_files "$pr/system/fonts")
+    if [ "$h" -gt 0 ]; then
+        SEEN=$((SEEN + 1)); tag=看得见
+    else
+        BLIND=$((BLIND + 1)); tag=看不见
+    fi
+    say "pid $pid [$tag] $MARK 行 $h / 字件 $nf  ← $short"
+    if [ "$TOTAL" -ge 5 ]; then
+        say "（只列前 5 个；共 $TOTAL 个或更多）"
+        break
+    fi
+done
+if [ "$TOTAL" = 0 ]; then
+    say '没有正在运行的网页渲染进程（--type=renderer / sandboxed_process / webview_zygote 都没找到）'
+    say '先打开出问题的那一页，再跑一次这条命令。'
+fi
+
+hr '④ 排除列表（被排除的应用会拿到干净命名空间）'
+CFG=$R/data/system_de/nyazygisk/config.prop
+if [ -f "$CFG" ]; then
+    got=0
+    while IFS= read -r line; do
+        case $line in
+            exclude_apps=*|exclude_unmount=*) say "$line"; got=1 ;;
+        esac
+    done < "$CFG"
+    [ "$got" = 1 ] || say '（config.prop 里没有 exclude_apps / exclude_unmount：没有排除任何应用）'
+else
+    say "没有 $CFG（不是 NyaZygisk，或工作目录不同）"
+    say 'KernelSU 自带卸载看管理器里该应用的「卸载模块」开关；开着它的应用一样会看不见模块字件。'
+fi
+
+ST=$(state_eff)
+hr '⑤ 结论'
+if [ ! -f "$R/system/etc/fonts.xml" ]; then
+    say '这机器没有 /system/etc/fonts.xml：Skia 那条路不存在，网页字体只由框架配置与页面自己决定。'
+    say '系统界面换了字而网页没换时，先抓页面自己指定了什么家族（devtools 的 computed font-family）。'
+elif [ "$OWN" = 0 ] && [ "$ST" = off ]; then
+    say 'skia=off：库存 fonts.xml 那条路是关的，网页与 Flutter 都不会变字。'
+    say "开：su -c 'sh /data/adb/modules/selffont/skia.sh on'，然后重启。"
+elif [ "$OWN" = 0 ]; then
+    say '模块自身没挂上：本 shell 视图里 /system/etc/fonts.xml 没有我们的行。'
+    say '先解决挂载（模块已启用、已重启、没有被「卸载模块」），字体选择无从谈起。'
+elif [ "$TOTAL" = 0 ]; then
+    say "模块已挂上（$OWN 行），但这次没看到网页渲染进程：先打开出问题的那一页再跑一次。"
+elif [ "$BLIND" -gt 0 ]; then
+    say "网页进程看不见模块挂载（$BLIND/$TOTAL）：问题在命名空间，不在字体文件。"
+    say 'Zygisk 实现清理子进程挂载时只按挂载来源判，不认识字体覆盖（NyaZygisk 2.7 起的「子进程再扫一遍」就是这条），'
+    say '渲染进程读到的仍是原厂 /system/etc/fonts.xml，所以网页保持原样、系统界面却换了字。'
+    say '先查那个应用的「卸载模块」与 ④ 的 exclude_unmount；改完重启该应用即可，不必重启整机。'
+else
+    say "网页进程看得见模块挂载（$SEEN/$TOTAL），$MARK 行也插在 /system/etc/fonts.xml 里。"
+    say '那么问题在选择：页面 CSS 指定的家族，或网页自带 webfont（@font-face）优先于系统字体。'
+    say '记下那一页的地址与 computed font-family，再决定要不要动字体侧。'
+fi
+
+if [ "$WITH_LOG" = 1 ]; then
+    hr '⑥ 挂载相关 logcat（只读）'
+    if command -v logcat >/dev/null; then
+        logcat -d -v brief | grep -iE 'ZygiskContext|zygiskd|MountNamespace|unmount|fonts\.xml' | tail -n 40
+    else
+        say '没有 logcat 命令'
+    fi
+fi
+
+printf '\n完。把上面整段贴回来。\n'

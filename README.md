@@ -35,7 +35,7 @@ su -c reboot
 
 若 `cp` 被 SELinux 拦：先在 Termux 里 `cp "$ZIP" ~/storage/downloads/`（`termux-setup-storage` 给的软链），再 `su -c 'cp /sdcard/Download/<文件名> /data/local/tmp/'` 后照上装。
 
-安装脚本替换设备实际会读的框架配置（AOSP 的 `font_fallback*.xml`、ColorOS 的 `fonts_base.xml` / `fonts_ule.xml`；`fonts_customization.xml` 不碰；一份都没有的设备中止安装）。库存 `fonts.xml` 那条路默认关着（`Selffont:skia=off`：Skia 的逐字回退只判码位，Flutter／WebView 插主字体会大片没字），要试 `su -c 'sh /data/adb/modules/selffont/skia.sh on'`、撤回换 `off`，重启生效。包内附 `coverage.txt`：哪些字件打包、哪些名字只是引用由设备自带——覆盖缺口照单查，不靠猜。网页字体由浏览器决定（模块不提供浏览器专用开关），改模块后须重启生效。
+安装脚本替换设备实际会读的框架配置（AOSP 的 `font_fallback*.xml`、ColorOS 的 `fonts_base.xml` / `fonts_ule.xml`；`fonts_customization.xml` 不碰；一份都没有的设备中止安装）。库存 `/system/etc/fonts.xml` 那条路默认**开着**：安装时把本包字件插进设备自己那份的 `sans-serif` 族首（只插不换，OEM 字件一行不删），Flutter／网页（Chromium、WebView）走这条；撤回用 `su -c 'sh /data/adb/modules/selffont/skia.sh off'`、恢复换 `on`，重启生效。包内附 `coverage.txt`：哪些字件打包、哪些名字只是引用由设备自带——覆盖缺口照单查，不靠猜。网页字体由浏览器决定（模块不提供浏览器专用开关），改模块后须重启生效。系统界面换了字而网页没换时，先跑 `su -c 'sh /data/local/tmp/sf-fonts.sh'`：它把 init、网页渲染进程、本 shell 三处视图摆出来，直接给出「模块没挂上／网页进程看不见／看得见没选中」里的一种（读不到的地方会明说读不到，非 root 直接拒绝）。
 
 装完验证：设置里随便看几行字——字形变圆即生效，通知栏角标数字不再偏低／切下沿。字体没变时按序查：管理器里模块已启用且已重启；`su -c 'for f in /system/etc/font_fallback.xml /system_ext/etc/fonts_base.xml /system_ext/etc/fonts_ule.xml; do [ -f "$f" ] && echo "$f Selffont=$(grep -c Selffont "$f")"; done'`（设备读了哪份就该有哪份被换）；`mount | grep selffont`。卡在第一屏（安全模式，症状是卡住不是崩溃）时，开机守卫连续 3 次未到 `boot-completed` 会自动 `disable`，恢复：`su -c 'rm -f /data/adb/modules/*selffont*/disable'` 后重启，守卫日志 `/data/adb/selffont/guard.log`。
 
