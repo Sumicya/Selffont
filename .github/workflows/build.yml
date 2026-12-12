@@ -2,7 +2,9 @@
 # 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作，流水线里没有这条路径。
 # ★ 2026-12-12：workflow_dispatch 增加 decouple_test 开关——仅手动触发勾选时出「解耦测试包」
 #   （hhea/typo 880/−120 + USE_TYPO_METRICS + usWin 1322/549，用户令「a」，供 QS WiFi 卡「已连接」
-#   与天气组件行真机对照）。push 构建路径逐字不变，不会悄悄改掉母版原生行度量。
+#   与天气组件行真机对照）；同日追加 inkcenter_test 开关——仅手动触发勾选时出「ink-centered 测试包」
+#   （hhea/typo 1000/−300 + USE_TYPO_METRICS，usWin/head/轮廓不动，不切墨，供 Bilibili 推荐行
+#   图标 vs 文字墨迹对齐真机对照）。push 构建路径逐字不变，不会悄悄改掉母版原生行度量。
 name: build
 
 on:
@@ -17,6 +19,10 @@ on:
     inputs:
       decouple_test:
         description: '出解耦测试包（hhea 880/−120 + USE_TYPO_METRICS + usWin 1322/549，行距手术，仅供真机对照）'
+        type: boolean
+        default: false
+      inkcenter_test:
+        description: '出 ink-centered 测试包（hhea/typo 1000/−300 + USE_TYPO_METRICS，不切墨，仅供图标/文字对齐真机对照）'
         type: boolean
         default: false
 
@@ -109,16 +115,24 @@ jobs:
           python tools/drop_stray_ring.py "work/kern/${MOTHER_NAME}" \
             -o "work/stray/${MOTHER_NAME}" | tee build/stray.md
           cp build/stray.md "$GITHUB_STEP_SUMMARY"
-      - name: 解耦行度量（仅测试包）
+      - name: 行度量实验包（仅测试包）
         # ★ 2026-12-12 主人令「a」：解耦测试包——只在手动触发勾选 decouple_test 时执行。
         #   hhea 1160/−288 → 880/−120（默认高度解耦）；typo 照母版（本就是 880/−120）；
         #   usWin 1160/288 → 1322/549（覆盖 head 墨迹 −549/1322）；fsSelection |= USE_TYPO_METRICS。
         #   轮廓／cmap／head／advance 一律不动；产物仅供 QS WiFi 卡「已连接」和天气组件行真机对照。
-        if: github.event_name == 'workflow_dispatch' && github.event.inputs.decouple_test == 'true'
+        # ★ 2026-12-12 追加 inkcenter_test：hhea/typo → 1000/−300（行盒中心对齐数字 ink 中心）；
+        #   usWin/head/轮廓不动，不切墨；fsSelection |= USE_TYPO_METRICS；
+        #   产物仅供 Bilibili 推荐行图标 vs 文字墨迹对齐真机对照。
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true')
         run: |
           set -euo pipefail
+          VARIANT=decouple
+          if [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; then VARIANT=inkcenter; fi
           mkdir -p work/decouple build
           python tools/decouple_metrics.py "work/stray/${MOTHER_NAME}" \
+            --variant "$VARIANT" \
             -o "work/decouple/${MOTHER_NAME}" | tee build/decouple.md
           cp build/decouple.md "$GITHUB_STEP_SUMMARY"
       - name: 取版本号（五段，不带 SHA）
@@ -138,10 +152,10 @@ jobs:
           # 五段 yy.m.d.当日号.总序号，全部来自上一步取号，不再自己拼日期。
           name="build-${VERSION}"
           # ★ 2026-12-12：push 构建源件是母版原生直通件；仅 workflow_dispatch 勾选 decouple_test
-          #   时源件换成解耦件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
+          #   或 inkcenter_test 时源件换成对应实验件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
           #   验收步骤不区分来源，由 DECOUPLE_TEST 标志切换待比对的源件。
           SRC="work/stray/${MOTHER_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.decouple_test }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; }; then
             SRC="work/decouple/${MOTHER_NAME}"
           fi
           echo "SRC=${SRC}"
@@ -189,7 +203,7 @@ jobs:
         run: |
           set -euo pipefail
           DECOUPLE_TEST=false
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.decouple_test }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; }; then
             DECOUPLE_TEST=true
           fi
           export DECOUPLE_TEST
@@ -295,7 +309,7 @@ jobs:
               f"| 包大小 | {len(raw):,} B |",
               f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
               f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
-              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'解耦测试形态' if os.environ.get('DECOUPLE_TEST') == 'true' else '母版原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
+              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'实验测试形态（decouple/inkcenter 之一）' if os.environ.get('DECOUPLE_TEST') == 'true' else '母版原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
               f"| 汉字被平移 | {shifted}（必须 0） |",
               f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
               f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",
