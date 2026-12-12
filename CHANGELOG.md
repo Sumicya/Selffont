@@ -1,3 +1,11 @@
+## 2026-12-12（十）　真机反馈：525 位置没修，但网页用上字体、豆腐没了（ColorOS 17.0）
+
+- **主人真机原话**：「有意外之喜 虽然位置没修但是网页用上字体了 豆腐没了」。
+- **环境（NyaZygisk Diagnostics 原文收录）**：NyaZygisk v2.7（439-1bb0d70-release，439）；KernelSU ksud 3.3.2（uapi:7）；ColorOS 17.0；Kernel 6.6.118-android15-8-g9bc34d5b0c79-abogki537459655-4k；Android SDK 37；ABI arm64-v8a；monitor=agent、zygote64=not_injected、daemon64=running；配置 anonymous_memory=1、custom_linker=0、init_agent=1、plt_engine=yukiplt、exclude_unmount=1；Excluded apps=0。生效模块（3）：ZN Audit Patch v1.2.0（target=name=logd）、HMA-OSS Zygisk oss-179、LSPosed v2.2.2（7954；target=path=/system_ext/bin/hyos_spawner、name=artd、name=installd）。
+- **已关闭**：Bilibili 推荐行图标 vs 文字墨迹「差半个字高」——ink-centered 盒（1000/−300）**未修复**；六行图标锚点在 app drawable 内缩/基线几何，Metrics 按预期是哑杠杆。不在字体侧继续追。
+- **意外之喜（未归因，勿当结论）**：网页开始使用 Selffont、豆腐消失。525 与 520 的差仅为 hhea/typo/fsSelection 四个标量，不动轮廓/cmap/回退表——**豆腐消失的成因大概率是重刷触发模块重走一遍（customize.sh 的 fonts.xml 插入/写回：匿名族、Roboto 族、GGAT 写回），而非 Metrics 本身**。待核：重启后是否复现；WebView 还是 Gecko；豆腐原先是哪些码位。
+- **悬挂**：af3bee7 去留；519/520 处置；QS 停稳截图；十篇检讨/罚款 632 账未动。
+
 ## 2026-12-12（九）　ink-centered 实验包：Bilibili 推荐行图标 vs 文字墨迹「差半个字高」
 
 - **主人令**：2026-12-12「你找不到就算了按解决这个的出一版出来 你自己看视频图标和字是不是差一半高度 播放量图标」，选项确认「a」（方案 A）。
