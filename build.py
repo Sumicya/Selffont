@@ -4026,6 +4026,44 @@ def drop_probe():
 
 
 @check
+def drop_probe_one():
+    """`tools/sf-drop-one.sh`：不落地版判据，必须只用 shell 就能解出与 python 相同的行度量。
+
+    2026-12-13 真机回执 `No such file or directory`：`tools/*.sh` 从不进安装包
+    （`write_module` 只打包 `module/`），所以「拷到 /data/local/tmp 再跑」这条路在手机上多半断。
+    本自检钉住三件：① 不用嵌套 heredoc（`su -c` 下不可靠）；② 纯 shell 解 hhea/OS-2 的读数
+    必须与 fontTools 一致；③ 不按固定表读——fsSelection 位决定取 hhea 还是 typo。
+    """
+    script = ROOT / "tools/sf-drop-one.sh"
+    assert script.is_file(), "缺 tools/sf-drop-one.sh（不落地版判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    assert "<<'SH'" not in body and "<<'PY'" not in body, \
+        "嵌套 heredoc 在 `su -c` 下解析不了（真机回执过的坑），判据必须自包含"
+    assert "fs / 128" in body or "(_fs / 128)" in body, "没有按 fsSelection bit7 选表"
+
+    # 真读一份字体：纯 shell 读数必须与 fontTools 一致，且两个方向都测
+    for use_typo in (False, True):
+        with sandbox() as tmp:
+            data = make_font(axes=False)          # hhea 1160/−288、typo 880/−120
+            font = TTFont(io.BytesIO(data))
+            font["OS/2"].fsSelection |= 0x80 if use_typo else 0
+            out = io.BytesIO(); font.save(out)
+            module = tmp / "modules/selffont/system/fonts"
+            module.mkdir(parents=True)
+            (module / "Selffont-T.ttf").write_bytes(out.getvalue())
+            (module / "Roboto-Regular.ttf").symlink_to("Selffont-T.ttf")
+            result = sh([str(script)], dict(os.environ, SELFFONT_MODULE=str(tmp / "modules/selffont")))
+            assert result.returncode == 0, result.stderr[-400:]
+            text = result.stdout
+            assert "hhea 1160/-288" in text and "typo 880/-120" in text, text[-600:]
+            if use_typo:
+                assert "引擎按 typo 取值：880/-120" in text and "100px" in text, text[-600:]
+            else:
+                assert "引擎按 hhea 取值：1160/-288" in text and "145px" in text, text[-600:]
+
+
+@check
 def font_visibility():
     """网页字体判据：`tools/sf-fonts.sh` 的分支必须真由进程视图决定，不靠字面自证。
 

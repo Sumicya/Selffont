@@ -8,9 +8,20 @@
   3. **不是「母版缺 USE_TYPO_METRICS 位」**。母版 `fsSelection=0x40`（未置 0x80），原厂 Noto CJK 也**同样未置**这一位。FreeType 控制变量（同字节只翻这一位）：置位后 `ascender 88 / descender −12`、行盒 **100px**，但那会让行距变得更紧——与「掉一半」方向不符，且原厂同样不置位却没人报掉一半，所以这不是根因。Skia 侧源码原位（`src/ports/SkFontHost_FreeType.cpp:1698-1706`）确实按这一位选 typo/hhea，两条链路口径一致，但没有解释「我们的掉、原厂的掉」这个差异。
 - **因此剩下的唯一分岔**：`sans-serif` 族里排第一的名字（模块里 `Roboto-Regular.ttf`、ColorOS 上还有 `SysSans-En-Regular.ttf` / `OPSans-En-Regular.ttf`）——安装脚本把这三个名字**软链**到 `Selffont-*.ttf`。如果这些软链在某个进程/某条回退链里没生效，那个界面拿到的仍是**原厂字件**，或者「字体名与实体不一致」导致引擎把它当成另一份字体、用它的度量去排行——两种都会表现为整段错位，且与轮廓、与度量四位无关。这是**推断**，尚未在真机上验证。
 - **判据（新增）**：`tools/sf-drop.sh`。一条命令摆出六段事实：模块字件（含软链指向）、模块内被替换的配置及引用数、**生效配置**里 `sans-serif` 族首的前三个字件、每份字件的 `hhea/typo/usWin/fsSelection` 与「引擎按哪张表取值、行高多少 px@100px」、三个同名文件在「模块视图 vs 系统视图」里分别解析到哪个实体、以及正在跑的字体消费者进程。非 root 直接退出 3；没有 python3 时明说「只报文件存在」，不编度量。
-- **`build.py --check` 新增 `drop_probe`**：夹具造出「模块里是软链、系统里族首仍是原厂名」的真实形状，钉住三件事——软链必须解析出来、引擎取值必须按 `fsSelection` 位选表并算出 144.8px@100px、生效族首必须按 1./2. 编号列出。自检 28 → **29 项**。`tools/deadcode.py` 合计 0 处。
+- **不落地版（新增，2026-12-13 真机回执后）**：`tools/sf-drop-one.sh`——**只用 shell**（不依赖 python、不用嵌套 heredoc，`su -c` 下可靠），四段：同名文件在模块里指向谁、生效配置里 `sans-serif` 族首前三个、模块字件的 `hhea/typo/usWin/fsSelection` 与「引擎按哪张表取值、行高多少 px@100px」、正在跑的字体消费者。本地对母版实读：`hhea 1160/-288  typo 880/-120  usWin 1160/288  fsSelection 0x0040  useTypo=0 → 按 hhea，145px@100px`，与 fontTools 逐位一致。
+- **`build.py --check` 新增两项**：`drop_probe`（夹具造出「模块里是软链、系统里族首仍是原厂名」的真实形状，钉住软链解析、按位选表算式 144.8px@100px、生效族首按 1./2. 编号列出）与 `drop_probe_one`（对同一夹具的 `useTypo` 两态各跑一遍，钉住纯 shell 解表两个方向都与 fontTools 一致，并禁止嵌套 heredoc）。自检 28 → **30 项**。`tools/deadcode.py` 合计 0 处。
 - **不知道**：526 里那三个软链在你的机子上到底解析到了哪里；ColorOS 的 `fonts_base.xml` 里 `sans-serif` 与实际中文族（`lang=zh-Hans`）是否与预期一致；477 是否包含 `756916a`。这三件只有真机能答。
-- **下一步（真机，一条命令）**：把 `tools/sf-drop.sh` 拷到 `/data/local/tmp/`（或直接从本仓取），`su -c 'sh /data/local/tmp/sf-drop.sh'`，把**整段输出**贴回。若第 5 段显示三个名字在模块视图里指向 `Selffont-*.ttf`、但第 3 段 `sans-serif` 族首不是本包，那就是配置覆盖顺序的问题；若第 5 段显示它们仍指向原厂文件，那就是软链没进挂载视图（可由模块侧改实体文件解决，不必碰度量）。
+- **部署纠正（2026-12-13 真机回执「No such file or directory」）**：`build.py` 的 `write_module` **从不打包 `tools/*.sh`**——它们只是自检的对象，不是安装物。上一轮「526 里已带 `sf-fonts.sh`」是错的，同一句要一并改正：`sf-fonts.sh` 与 `sf-drop.sh` 都只能由人手动放上手机，或走下面的 `adb` 命令。这也解释了为什么 `su -c 'sh /data/local/tmp/sf-drop.sh'` 报文件不存在。
+- **真机部署（两条命令，任选）**：
+  ```sh
+  # A. 有电脑、开了 USB 调试，把本仓的判据推进手机
+  curl -fsSL -o sf-drop.sh https://raw.githubusercontent.com/Sumicya/Selffont/arena/8fbe16f3-selffont/tools/sf-drop.sh
+  adb push sf-drop.sh /data/local/tmp/ && adb shell su -c 'sh /data/local/tmp/sf-drop.sh'
+  # B. 手机自己能下载（Termux/浏览器另存），再
+  su -c 'sh /data/local/tmp/sf-drop.sh'
+  ```
+- **不落地版用法（推荐，手机不需装任何文件）**：`su` 之后把 `tools/sf-drop-one.sh` 的内容**整段贴进终端**即可；它只用 shell，不依赖 python，也不用嵌套 heredoc（`su -c` 下会解析失败，这条已写成自检）。
+- **下一步（真机）**：把 `sf-drop-one.sh` 的输出**整段贴回**。关键是第 1、2 段——它决定「中文到底有没有用本包字件」，这一条定下来，才谈得上改字体侧。若第 5 段显示三个名字在模块视图里指向 `Selffont-*.ttf`、但第 3 段 `sans-serif` 族首不是本包，那就是配置覆盖顺序的问题；若第 5 段显示它们仍指向原厂文件，那就是软链没进挂载视图（可由模块侧改实体文件解决，不必碰度量）。
 
 ## 2026-12-13（一）　网页字体在 NyaZygisk 477 上没换：先分清「没挂上／看不见／没选中」，不是字形也不是 metrics
 
