@@ -117,17 +117,22 @@ esac
 PRIMARY_FONT_FILE=$(ls -1 "$MODPATH/system/fonts"/Selffont-*.ttf 2>/dev/null | head -n 1)
 if [ -n "$PRIMARY_FONT_FILE" ]; then
     PRIMARY_BASE=$(basename "$PRIMARY_FONT_FILE")
+    # 只保留 Roboto-Regular.ttf 这一条：它是 ColorOS 在 fonts.xml 里给 WebView 准备的
+    # 「度量空壳」（设备 font_fallback.xml 第 40-42 行原文写着「使用空壳字体文件"Roboto"
+    # 提供度量参数，防止出现偏移」），按名请求 Roboto 的地方（FlClash 之类）要走这里。
+    #
+    # 2026-12-13 主人令「roboto 就 roboto 不要我们的字，实事求是」→ 「那还是删2没用的吧」：
+    # SysSans-En-Regular.ttf / OPSans-En-Regular.ttf 这两条软链删掉。依据是设备那份
+    # fonts.xml 里**一个族都没有引用这两个文件名**（逐族扫过），建了也永远没人读。
     ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/Roboto-Regular.ttf"
-    ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/SysSans-En-Regular.ttf"
-    ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/OPSans-En-Regular.ttf"
 fi
 
 # 安装结果落盘：安装日志在管理器里一闪而过，真机上没人抢得到这几行。
 # 落到 /data/adb（不在模块里，卸载模块也还在），重启后 `cat` 就能回答「到底换了没、换了几处」。
 # 判据脚本推到 /data/local/tmp：这两条要 root 跑，装完就能直接 `su -c 'sh /data/local/tmp/sf-fonts.sh'`。
 # 2026-12-13 真机反馈过 `cp .../tools/sf-fonts.sh` 报 No such file —— 那时它们根本不进包。
-for _probe in sf-fonts.sh probe_device.sh; do
-    [ -f "$MODPATH/tools/$_probe" ] && cp -f "$MODPATH/tools/$_probe" /data/local/tmp/ 2>/dev/null
+for _probe in "$MODPATH"/tools/*.sh; do
+    [ -f "$_probe" ] && cp -f "$_probe" /data/local/tmp/ 2>/dev/null
 done
 SELFTEST=/data/adb/selffont-selftest.log
 {

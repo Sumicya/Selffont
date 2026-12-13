@@ -66,7 +66,7 @@ MOTHER_WIN = (1160, 288)
 # 视觉上跨整数行距就显成半行）。这是 2026-12-13 真机根因；轮廓一个点没动。
 # 判据：安装副本 hhea/typo/usWin 必须等于下面三组值（verify_packaged_metrics 断言）。
 STOCK_HHEA = (1048, -271)
-STOCK_TYPO = (850, -150)
+STOCK_TYPO = (850, -150, 200)  # 第三项是 sTypoLineGap：原厂 200，不是 0
 STOCK_WIN = (1048, 271)
 
 # 原厂墨迹框（head.yMin/yMax）。Skia 的 fTop/fBottom 就是它的反号（SkFontHost_FreeType.cpp:
@@ -499,7 +499,7 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
         f"hhea 应等于设备原生 ({STOCK_HHEA[0]}, {STOCK_HHEA[1]}, 0)，"
         f"实际 ({_p['hhea'].ascent}, {_p['hhea'].descent}, {_p['hhea'].lineGap})")
     assert (_p["OS/2"].sTypoAscender, _p["OS/2"].sTypoDescender, _p["OS/2"].sTypoLineGap) == \
-        (STOCK_TYPO[0], STOCK_TYPO[1], 0), (
+        STOCK_TYPO, (
         f"typo 应等于设备原生 ({STOCK_TYPO[0]}, {STOCK_TYPO[1]}, 0)，"
         f"实际 ({_p['OS/2'].sTypoAscender}, {_p['OS/2'].sTypoDescender})")
     assert (_p["OS/2"].usWinAscent, _p["OS/2"].usWinDescent) == STOCK_WIN, \
@@ -840,7 +840,12 @@ def stamp_stock_metrics(data: bytes) -> bytes:
     font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
     hhea, os2 = font["hhea"], font["OS/2"]
     hhea.ascent, hhea.descent, hhea.lineGap = STOCK_HHEA[0], STOCK_HHEA[1], 0
-    os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = STOCK_TYPO[0], STOCK_TYPO[1], 0
+    os2.sTypoAscender, os2.sTypoDescender = STOCK_TYPO[0], STOCK_TYPO[1]
+    # sTypoLineGap 原厂是 200，不是 0。2026-12-13 真机 539 仍然偏下，逐项比对才发现这一项被
+    # 写成常量 0 —— 「fsSelection bit7 没开时引擎不读 typo」这条只是**部分引擎**成立，
+    # Android 的 OPPO 定制里 Minikin 的 FontMetrics 仍会把 sTypoLineGap 计入行距。
+    # 既然原厂是 200，就照原厂写 200；这是「照抄设备原生值」，不是换算。
+    os2.sTypoLineGap = STOCK_TYPO[2]
     os2.usWinAscent, os2.usWinDescent = STOCK_WIN[0], STOCK_WIN[1]
     font.recalcBBoxes = False
     font.recalcTimestamp = False
@@ -1483,13 +1488,12 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         for path in sorted((ROOT / "module").rglob("*")):
             if path.is_file() and path.name != "module.prop":
                 destination.write(path, path.relative_to(ROOT / "module").as_posix())
-        # 真机判据脚本随包走：`tools/` 不进包（那是仓库工具），但这两条是**在手机上跑**的，
-        # 只存在于仓库里就等于「主人拿不到」。用户实测反馈过 `cp .../tools/sf-fonts.sh` 报
-        # No such file or directory——那条路本来就不存在。
-        for _probe_name in ("sf-fonts.sh", "probe_device.sh"):
-            _src = ROOT / "tools" / _probe_name
-            if _src.is_file():
-                destination.writestr(f"tools/{_probe_name}", _src.read_bytes())
+        # 真机判据脚本全部随包走。2026-12-13 真机反馈 `cp .../tools/sf-fonts.sh` 报
+        # No such file or directory：那时打包只收 `module/`，`tools/` 整个目录不进包，
+        # 文档却让人去手机上拿。主人令「进吧」——全部 `.sh` 一起进，10 个脚本合计约 104 KB。
+        # 只收 `.sh`：`.py` 是仓库侧工具（要 .venv、fontTools），手机上跑不了。
+        for _probe_src in sorted((ROOT / "tools").glob("*.sh")):
+            destination.writestr(f"tools/{_probe_src.name}", _probe_src.read_bytes())
         destination.write(ROOT / "LICENSES.md", "LICENSES.md")
         if "LICENSES.md" in archive.namelist():  # 基础包归属说明，只取文本不取代码
             destination.writestr("licenses/MFGA-base-LICENSES.md", archive.read("LICENSES.md"))
@@ -2217,14 +2221,17 @@ def probe_scripts_packaged():
     `tools/` 整个目录根本不进包。脚本写在仓库里、文档里让人去手机上跑，却进不了包，
     等于这条判据对真机永远不可达。
     """
-    for name in ("sf-fonts.sh", "probe_device.sh"):
-        src = ROOT / "tools" / name
-        assert src.is_file(), f"缺 tools/{name}"
+    scripts = sorted((ROOT / "tools").glob("*.sh"))
+    assert len(scripts) >= 10, f"tools/ 下的 .sh 只有 {len(scripts)} 个，判据脚本不该越删越少"
+    for src in scripts:
         body = src.read_text(encoding="utf-8")
-        assert body.startswith("#!"), f"tools/{name} 没有 shebang"
-        # 必须在打包函数里被点名，否则又回到「只在仓库里」。
-        assert f'"{name}"' in (ROOT / "build.py").read_text(encoding="utf-8"), \
-            f"tools/{name} 没进打包清单"
+        assert body.startswith("#!"), f"tools/{src.name} 没有 shebang"
+    # 打包段必须仍按 `*.sh` 通配收全部，不能退回「只点名两个」。
+    packer = (ROOT / "build.py").read_text(encoding="utf-8")
+    assert '(ROOT / "tools").glob("*.sh")' in packer, "打包没按 *.sh 收全部判据脚本"
+    # 两条最常用的必须确实能落地（其余脚本靠上面的通配）。
+    for name in ("sf-fonts.sh", "probe_device.sh"):
+        assert (ROOT / "tools" / name).is_file(), f"缺 tools/{name}"
 
 
 @check
@@ -2344,7 +2351,8 @@ def build_end_to_end():
         # 行度量＝设备原生（2026-12-13「字往下掉」根因：母版 ascent 1160 比原厂 1048 高 112 单位）
         assert (_pkg["hhea"].ascent, _pkg["hhea"].descent) == STOCK_HHEA, \
             f"hhea 应盖成设备原生 {STOCK_HHEA}，实际 ({_pkg['hhea'].ascent}, {_pkg['hhea'].descent})"
-        assert (_pkg["OS/2"].sTypoAscender, _pkg["OS/2"].sTypoDescender) == STOCK_TYPO, \
+        assert (_pkg["OS/2"].sTypoAscender, _pkg["OS/2"].sTypoDescender,
+                _pkg["OS/2"].sTypoLineGap) == STOCK_TYPO, \
             f"typo 应盖成设备原生 {STOCK_TYPO}"
         assert (_pkg["OS/2"].usWinAscent, _pkg["OS/2"].usWinDescent) == STOCK_WIN, \
             f"usWin 应盖成设备原生 {STOCK_WIN}"
@@ -4626,14 +4634,15 @@ def stock_metrics():
       ② stamp_stock_metrics 只动 hhea/OS-2 的六个字段，轮廓／hmtx／cmap／head／fsSelection 全不动；
       ③ 盖完之后 `prefers_typo_metrics()` 仍是 False（母版与原厂都不置 bit7，不许趁改度量顺手开）。
     """
-    assert STOCK_HHEA == (1048, -271) and STOCK_TYPO == (850, -150) and STOCK_WIN == (1048, 271), \
+    assert STOCK_HHEA == (1048, -271) and STOCK_TYPO == (850, -150, 200) and STOCK_WIN == (1048, 271), \
         "STOCK_* 与 ColorOS 原厂实测不符（改数必须带新证据）"
     before = make_font(axes=False)
     after = stamp_stock_metrics(before)
     assert_metrics_did_not_touch_outlines(before, after)
     _a, _b = TTFont(io.BytesIO(before)), TTFont(io.BytesIO(after))
     assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == (1048, -271, 0)
-    assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender) == (850, -150)
+    assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender,
+            _b["OS/2"].sTypoLineGap) == (850, -150, 200)
     assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == (1048, 271)
     assert _b["OS/2"].fsSelection == _a["OS/2"].fsSelection, "盖度量动了 fsSelection"
     # 行高：1048+271 = 1319 单位 = 1.319 em（原厂 SysSans 的 FreeType 读数 133px@100px 含取整）
@@ -4850,10 +4859,10 @@ def passthrough_font():
             assert_advance_only_latin(mother.read_bytes(), packed)
             with TTFont(io.BytesIO(packed)) as _b, TTFont(io.BytesIO(mother.read_bytes())) as _ma:
                 # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
-                # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
                 assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == \
                     (STOCK_HHEA[0], STOCK_HHEA[1], 0), "直通件 hhea 应盖成设备原生"
-                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender) == STOCK_TYPO, \
+                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender,
+                        _b["OS/2"].sTypoLineGap) == STOCK_TYPO, \
                     "直通件 typo 应盖成设备原生"
                 assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == STOCK_WIN, \
                     "直通件 usWin 应盖成设备原生"

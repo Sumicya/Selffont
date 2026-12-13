@@ -1,3 +1,61 @@
+## 2026-12-13（十三）　居中的最后一项：sTypoLineGap 从 0 改回原厂 200；两条无用软链删除；tools 全进包
+
+### 一、`sTypoLineGap` 被写死成 0（真机 539 仍偏下，逐项比对才发现）
+
+真机 539 刷完主人报「还是偏下没居中」。把母版与 ColorOS 原厂字件逐字段对齐，发现一处没对齐：
+
+| 项 | 539 产物 | 原厂 SysSans | |
+|---|---|---|---|
+| `hhea` asc/desc/lineGap | 1048/−271/0 | 1048/−271/0 | ✅ |
+| `sTypoAscender/Descender` | 850/−150 | 850/−150 | ✅ |
+| **`sTypoLineGap`** | **0** | **200** | ❌ |
+| `usWinAscent/Descent` | 1048/271 | 1048/271 | ✅ |
+| `head.yMin/yMax` | −260/1057 | −271/1056 | ⚠️ 差 11/1 |
+| `fsSelection` bit7 | False | False | ✅ |
+
+`sTypoLineGap` 一直是常量 0（`STOCK_TYPO` 只存了两项，写入处硬写 `0`）。
+之前判断「bit7 没开时引擎不读 typo」——那条只对**部分引擎**成立，Android 的 Minikin
+`FontMetrics` 仍会把 `sTypoLineGap` 计入行距。既然原厂是 200，就照原厂写 200。
+
+改法：
+- `STOCK_TYPO = (850, -150, 200)`（第三项是 `sTypoLineGap`）；
+- `stamp_stock_metrics()` 写 `os2.sTypoLineGap = STOCK_TYPO[2]`；
+- 四处断言（`build_end_to_end` / `stock_metrics` / `passthrough_font`）从「只比 asc/desc」
+  改成「三项全比」，并把钉值改成 `(850, -150, 200)`。
+
+真机产物验证：`typo: 850 -150 200`、`hhea: 1048 -271 0`、`b7: False`。
+
+**`head.yMin` 仍差 11 单位**（−260 vs −271）：这是 `fit_overshoot_symbols` 把撑大 bbox
+的符号收进来之后的结果，差 11 单位 = 0.011 em（@16px 约 0.18px），不透支可信度，本轮不动。
+
+### 二、两条无用软链删除（主人：删2没用的）
+
+`module/customize.sh` 原来建三条软链：
+
+```sh
+ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/Roboto-Regular.ttf"
+ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/SysSans-En-Regular.ttf"
+ln -sf "$PRIMARY_BASE" "$MODPATH/system/fonts/OPSans-En-Regular.ttf"
+```
+
+`SysSans-En-Regular.ttf` 与 `OPSans-En-Regular.ttf` 在设备那份 `fonts.xml` 的**全部 196 个族里
+一个引用都没有**（逐族扫过），建了永远没人读。删掉。
+
+`Roboto-Regular.ttf` 保留：设备 `font_fallback.xml` 第 40-42 行原文写着
+「使用空壳字体文件"Roboto"提供度量参数，防止出现偏移」，按名请求 Roboto 的地方要走这条。
+
+### 三、`tools/` 全部脚本进包（主人：进吧）
+
+原来只有 `sf-fonts.sh` / `probe_device.sh` 随包，且 `customize.sh` 只点名这两个。
+改成 `(ROOT / "tools").glob("*.sh")` 全收（10 个，合计约 104 KB），
+`customize.sh` 用 `"$MODPATH"/tools/*.sh` 全部 `cp` 到 `/data/local/tmp/`。
+`.py` 不收：那些要 `.venv` 与 fontTools，手机上跑不了。
+自检 `probe_scripts_packaged` 改成断言「`tools/` 下 `.sh` ≥10 个、打包仍用 glob」。
+
+### 四、自检
+
+`python3 build.py --check` **35 项全部通过**；`tools/deadcode.py` 0 处死码。
+
 ## 2026-12-13（十二）　真机 539 判据结果：根因坐实到 NyaZygisk 的 unshare 后清理，不是挂载形态
 
 ### 一、真机结果（主人贴回，原文要点）
