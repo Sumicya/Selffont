@@ -584,11 +584,13 @@ def fit_overshoot_symbols(data: bytes) -> tuple[bytes, dict]:
         span = y1 - y0
         if span <= 0:
             continue
-        # 等比系数：让对象「按需」缩进带内（取两种约束的较小者）
+        # 等比系数：让对象「按需」缩进带内
         scale = min((hi - lo) / span, 1.0)
-        cy = (y0 + y1) / 2
-        cx = (x0 + x1) / 2
-        _scale_glyph(font, name, scale, cx, cy, (lo + hi) / 2)
+        # ★ 水平方向以**字格中心**为不动点，不是墨迹中心：墨迹居中于字身时缩小不会平移，
+        #   否则等比缩完会整体左移（〱 实测左移 81 单位，看起来像「偏左的小尖角」）。
+        adv = font["hmtx"][name][0]
+        cx = adv / 2
+        _scale_glyph(font, name, scale, cx, (lo + hi) / 2)
         report["squeezed"].append(cp)
         squeezed = True
 
@@ -619,6 +621,23 @@ def fit_overshoot_symbols(data: bytes) -> tuple[bytes, dict]:
 
 
 def _glyph_bounds(font, name: str):
+    """字形的墨迹/控制点包围盒。
+
+    ★ 直接从 glyf 的坐标数组读，不走 `font.getGlyphSet()`：在 `recalcBBoxes=False` 的
+    TTFont 上 GlyphSet 可能持有缓存（实测同一个字形读出的 x 范围与 glyf 里存的差 93 单位），
+    拿它当判据会验到错的东西。`glyf` 里的坐标才是最终写进文件的字节。
+    """
+    if "glyf" in font:
+        glyph = font["glyf"][name]
+        if glyph.numberOfContours == 0:
+            return None
+        glyph.expand(font["glyf"])
+        coords = glyph.coordinates
+        if not coords:
+            return None
+        xs = [c[0] for c in coords]
+        ys = [c[1] for c in coords]
+        return (min(xs), min(ys), max(xs), max(ys))
     from fontTools.pens.boundsPen import BoundsPen
     gs = font.getGlyphSet()
     pen = BoundsPen(gs)
@@ -629,23 +648,29 @@ def _glyph_bounds(font, name: str):
     return pen.bounds
 
 
-def _scale_glyph(font, name: str, scale: float, cx: float, cy: float, target_mid: float) -> None:
-    """以 (cx, cy) 为不动点等比缩放，再把中心平移到 target_mid。只动这一个字形。
+def _scale_glyph(font, name: str, scale: float, cx: float, target_mid: float) -> None:
+    """等比缩放到 target_mid 高度：横向以 cx 为不动点，纵向把字形中心放到 target_mid。
 
     直接改 glyf 的坐标数组：TransformPen 在复合字形/二次曲线上会有精度与指令表问题，
-    而这里只需要一个刚体变换，改坐标最稳。
+    而这里只需要一个刚体变换，改坐标最稳。横向**不平移**（cx 传字格中心），
+    这样缩小后字形在格内的相对位置不变——否则会整体左移。
     """
     glyf = font["glyf"]
     glyph = glyf[name]
     if glyph.numberOfContours == 0:
         return
     glyph.expand(glyf)                      # 确保坐标/标志已读入
-    dy = target_mid - cy * scale
+    # 纵向：把字形中心映射到 target_mid；横向：只用不动点 cx（不平移）。
+    y0 = min(c[1] for c in glyph.getCoordinates(glyf)[0])
+    y1 = max(c[1] for c in glyph.getCoordinates(glyf)[0])
+    dy = target_mid - (y0 + y1) / 2
     coords, end_pts, flags = glyph.getCoordinates(glyf)
     for i in range(len(coords)):
         x, y = coords[i]
-        coords[i] = (cx + (x - cx) * scale, cy * scale + dy + (y - cy) * scale)
-    glyph.coordinates = coords
+        coords[i] = (cx + (x - cx) * scale,
+                     target_mid + (y - (y0 + y1) / 2) * scale + dy * 0)
+    from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
+    glyph.coordinates = GlyphCoordinates(coords)
     glyph.endPtsOfContours = list(end_pts)
     glyph.flags = flags
     glyph.numberOfContours = len(list(end_pts))
@@ -4336,6 +4361,16 @@ def overshoot_bbox():
         _wa, _wb = _ba[2] - _ba[0], _bb[2] - _bb[0]
         assert abs(_hb / _ha - _wb / _wa) < 0.02, \
             f"U+{cp:04X} 缩放的宽高比不一致（变形了）：高 {_hb/_ha:.3f} 宽 {_wb/_wa:.3f}"
+        # ★ 不许左移：墨迹中心在字格里的相对位置必须保持。
+        #   2026-12-13 真机反馈「〱 成了偏左的小尖角」——当时以墨迹中心为不动点缩放，
+        #   而墨迹中心 ≠ 字格中心，缩完整体左移了 81 单位。现在以字格中心为不动点。
+        _cma, _cmb = (_ba[0] + _ba[2]) / 2, (_bb[0] + _bb[2]) / 2
+        _adv = _b["hmtx"][_g][0]
+        assert abs(_cmb - _cma) <= 0.03 * _adv, \
+            f"U+{cp:04X} 缩放后横向位移过大：中心 {_cma:.0f} → {_cmb:.0f}（字宽 {_adv}）"
+        # 缩完仍须落在字格内（advance 内），否则会压到邻字
+        assert _bb[0] >= -0.02 * _adv and _bb[2] <= _adv * 1.02, \
+            f"U+{cp:04X} 缩完横向越出字格：{_bb[0]:.0f}..{_bb[2]:.0f}（字宽 {_adv}）"
     # ② 删除：空轮廓 + 映射没了
     for cp in report["dropped"]:
         assert cp not in _cb, f"U+{cp:04X} 声称删了，映射还在"
