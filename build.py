@@ -475,10 +475,16 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
     assert (_p["OS/2"].usWinAscent, _p["OS/2"].usWinDescent) == STOCK_WIN, \
         f"usWin 应等于设备原生 {STOCK_WIN}，实际 " \
         f"({_p['OS/2'].usWinAscent}, {_p['OS/2'].usWinDescent})"
-    # head bbox 是字形的真墨迹，不许被行度量改动带着重算（recalcBBoxes=False 已关）。
-    if "head" in _p and "head" in _s:
-        assert (_p["head"].yMin, _p["head"].yMax) == (_s["head"].yMin, _s["head"].yMax), \
-            "head bbox 应照母版原生（行度量改动不许把它带着重算）"
+    # ★ head bbox 就是 Skia 的 fTop/fBottom（取反号），**必须**收缩到原厂量级：
+    #   母版被 12 个废弃符号撑到 −549/1322（行高 1.871 em），原厂 1.327 em。
+    #   剔除后实测 −258/1057（1315）。这里钉「行高落在原厂 ±64 单位内」。
+    _stock_height = STOCK_BBOX[1] - STOCK_BBOX[0]
+    _packed_height = _p["head"].yMax - _p["head"].yMin
+    assert abs(_packed_height - _stock_height) <= 64, (
+        f"head 行高应回到原厂量级（{_stock_height}±64），实际 {_packed_height}"
+        f"（{_p['head'].yMin}/{_p['head'].yMax}）——越界符号没剔干净？")
+    assert _p["head"].yMax <= STOCK_BBOX[1] + 8, \
+        f"head.yMax {_p['head'].yMax} 超过原厂 {STOCK_BBOX[1]}+8：还有字形撑着上界"
     assert _p["OS/2"].fsSelection == _s["OS/2"].fsSelection, \
         "USE_TYPO_METRICS 不许被打包器开关"
 
