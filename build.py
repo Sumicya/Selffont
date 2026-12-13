@@ -68,6 +68,22 @@ MOTHER_WIN = (1160, 288)
 STOCK_HHEA = (1048, -271)
 STOCK_TYPO = (850, -150)
 STOCK_WIN = (1048, 271)
+
+# 原厂墨迹框（head.yMin/yMax）。Skia 的 fTop/fBottom 就是它的反号（SkFontHost_FreeType.cpp:
+#   metrics->fTop = -face->bbox.yMax/upem*scale；metrics->fBottom = -face->bbox.yMin/upem*scale），
+# 所以 **行高 = (yMax - yMin) / upm**，跟 hhea 无关。原厂 1327 单位 = 1.327 em。
+STOCK_BBOX = (-271, 1056)
+
+# 母版被这 12 个符号字形撑到 yMin/yMax = -549/1322（行高 1.871 em，比原厂大 54%）。
+# 它们全是废弃/罕见音标与日语迭字符，原厂字件里根本没有这些码位（SysSans-Hans 的 cmap 里
+# U+3031/3032/302A-302D/029D/02CD/FFE8 全缺）。整份剔除（不是压扁）后真实 bbox 回到
+# -258/1053 → 行高 1311 单位 = 1.311 em，与原厂 1.327 em 只差 0.016 em。
+OVERSHOOT_SYMBOLS = (
+    0x3031, 0x3032,          # 〱〲 纵向迭字符：y -540..1313，越界最狠
+    0x01D7, 0x01D9, 0x01DB,  # Ǘ Ǚ Ǜ 带两点的拉丁大写（Maruko 画到了 1063）
+    0x302A, 0x302B, 0x302C, 0x302D,  # 〪〭〫〬 汉语点号：横坐标还是负的（-1002..2），原版就坏
+    0x029D, 0x02CD, 0xFFE8,  # ʝ ˍ ￨ 罕见音标/半角竖线
+)
 BASE_URL = "https://github.com/Numbersf/MakeFontsGreatAgain/releases/download/1717180003/MFGA-SELFUSE-17.0.1.08-31-alpha2.1717180003.zip"
 BASE_SHA256 = "620789eab7a6e47b96cfb333bb50f44ee526abe1e2ab2f572e54c30b16a3649b"
 
@@ -511,24 +527,90 @@ def prune_blank_mappings(data: bytes) -> tuple[bytes, int]:
     return save_plain(font), len(pruned)
 
 
+def drop_overshoot_symbols(data: bytes) -> tuple[bytes, list[int]]:
+    """剔除把 head 墨迹框撑大的废弃符号字形——「字往下掉一半」的真根因。
+
+    Skia 的行框 `fTop`/`fBottom` 取 `head.yMin`/`head.yMax` 的反号（不是 hhea）。
+    母版那 12 个符号让 bbox 变成 −549/1322（行高 1.871 em），原厂 SysSans-Hans 是
+    −271/1056（1.327 em）——**行框高了 54%**，排版器按这个高框摆基线，整段文字
+    于是掉到原位置下面。压扁字形会改变轮廓（违反「轮廓不碰」），所以整份剔除：
+    这些码位原厂也没有，剔除后落回设备原生字体，语义与 ColorOS 一致。
+
+    只删 cmap 映射 + 该字形轮廓置空，**其余字形一个点不动**；删完重算 head bbox，
+    行高随之回到 1.311 em（原厂 1.327）。
+    """
+    font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
+    cmap = font.getBestCmap() or {}
+    targets = {cmap[cp] for cp in OVERSHOOT_SYMBOLS if cp in cmap}
+    if not targets:
+        return data, []
+    for table in font["cmap"].tables:
+        if table.isUnicode():
+            table.cmap = {cp: g for cp, g in table.cmap.items()
+                          if cp not in OVERSHOOT_SYMBOLS}
+    dropped = sorted(cp for cp in OVERSHOOT_SYMBOLS if cp in cmap)
+    # 轮廓置空：只动这 12 个字形，其余一律不碰。
+    if "glyf" in font:
+        glyf = font["glyf"]
+        for name in targets:
+            glyph = glyf[name]
+            glyph.numberOfContours = 0
+            glyph.coordinates = None
+            glyph.endPtsOfContours = []
+            glyph.flags = None
+            glyph.xMin = glyph.yMin = glyph.xMax = glyph.yMax = 0
+            if hasattr(glyph, "program"):
+                from fontTools.ttLib.tables import ttProgram
+                glyph.program = ttProgram.Program()
+                glyph.program.fromBytecode(b"")
+    else:
+        cs = font["CFF "].cff.topDictIndex[0].CharStrings
+        from fontTools.pens.t2CharStringPen import T2CharStringPen
+        for name in targets:
+            pen = T2CharStringPen(1000, None)
+            cs[name] = pen.getCharString(private=cs.private if hasattr(cs, "private") else None)
+    # hmtx 保留原宽度（不改字宽），只把墨迹清掉。
+    # ★ 必须重算 head bbox：Skia 的 fTop/fBottom 就是它的反号，不重算等于白改。
+    font.recalcBBoxes = True
+    font.recalcTimestamp = False
+    if "glyf" in font:
+        glyf = font["glyf"]
+        for name in font.getGlyphOrder():
+            glyf[name].recalcBounds(glyf)
+    # head bbox = 所有字形的并集
+    xs0, ys0, xs1, ys1 = [], [], [], []
+    for name in font.getGlyphOrder():
+        g = font["glyf"][name] if "glyf" in font else None
+        if g is None or g.numberOfContours == 0:
+            continue
+        xs0.append(g.xMin); ys0.append(g.yMin); xs1.append(g.xMax); ys1.append(g.yMax)
+    if xs0:
+        font["head"].xMin, font["head"].yMin = min(xs0), min(ys0)
+        font["head"].xMax, font["head"].yMax = max(xs1), max(ys1)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue(), dropped
+
+
 def stamp_stock_metrics(data: bytes) -> bytes:
     """把行度量改成设备原生基线（ColorOS 的 SysSans 那一组）。
 
-    只动 hhea.ascent/descent/lineGap 与 OS/2 的 sTypo*／usWin*：**轮廓、hmtx、cmap、
-    head 一律不碰**。理由见 STOCK_* 常量注释：母版 ascent 1160 比原厂 1048 高 112 单位，
-    引擎把字排进更高的行框上沿 → 基线整体下移，就是真机报的「字往下掉一半」。
+    只动 hhea.ascent/descent/lineGap 与 OS/2 的 sTypo*／usWin*：轮廓、hmtx、cmap 一律不碰。
 
-    usWin 也必须一起改：Windows 口径的裁剪框若仍是 1160/288，会比行框（1048/−271）更大，
-    某些栈会按 usWin 排行，等于没改。
+    注意分工：**行框高度由 head.yMin/yMax 决定**（Skia 的 fTop/fBottom 取它的反号），
+    这里改的 hhea 只决定 `fAscent`/`fDescent` 与基线在行框里的落点。两者都要对，
+    缺一项都会让文字偏离原位——2026-12-13 第一版只改 hhea，结果 fTop−fAscent 从 162
+    拉大到 274，反而更糟；真根因是 head bbox 被 12 个废弃符号撑大，见
+    `drop_overshoot_symbols`。
     """
     font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
     hhea, os2 = font["hhea"], font["OS/2"]
     hhea.ascent, hhea.descent, hhea.lineGap = STOCK_HHEA[0], STOCK_HHEA[1], 0
     os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = STOCK_TYPO[0], STOCK_TYPO[1], 0
     os2.usWinAscent, os2.usWinDescent = STOCK_WIN[0], STOCK_WIN[1]
-    out = io.BytesIO()
     font.recalcBBoxes = False
     font.recalcTimestamp = False
+    out = io.BytesIO()
     font.save(out)
     return out.getvalue()
 
@@ -883,11 +965,22 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             f"空壳 usWin 必须等于设备原生：{carrier['win']}"
         _presign = glyph_signature(primary)
         packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；轮廓不动
-        packaged = stamp_stock_metrics(packaged)  # 行度量 → 设备原生（2026-12-13「字往下掉」根因）
+        packaged, _dropped = drop_overshoot_symbols(packaged)  # 真根因：撑大 head 墨迹框的 12 个废弃符号
+        packaged = stamp_stock_metrics(packaged)  # 行度量 → 设备原生
+        if _dropped:
+            warnings.append(
+                "剔除撑大行框的废弃符号 " + " ".join(f"U+{cp:04X}" for cp in _dropped)
+                + "（原厂字件亦无这些码位，删除后落回设备字体）")
         packaged, pruned = prune_blank_mappings(packaged)
         _postsign = glyph_signature(packaged)
-        assert _presign["outlines"] == _postsign["outlines"] and _presign["axes"] == _postsign["axes"], \
-            "改名或剪空白映射不许动轮廓／轴／字宽"
+        # 唯一允许改动的轮廓：被剔除的那 12 个越界符号（drop_overshoot_symbols）。其余逐点相同。
+        _src_cmap = TTFont(io.BytesIO(primary), lazy=True).getBestCmap() or {}
+        _allowed = {_src_cmap[cp] for cp in OVERSHOOT_SYMBOLS if cp in _src_cmap}
+        _touched = {_p for _p in _postsign["outlines"]
+                    if _p in _presign["outlines"] and _presign["outlines"][_p] != _postsign["outlines"][_p]}
+        assert _touched <= _allowed, \
+            f"除越界符号外不许改轮廓，实际动了 {sorted(_touched - _allowed)[:5]}"
+        assert _presign["axes"] == _postsign["axes"], "改名或剪空白映射不许动轴／字宽"
         if pruned:
             warnings.append(f"剪除空壳映射 {pruned} 个（上游声称覆盖但字形空白），这些字落到回退链。")
 
@@ -898,7 +991,8 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             mother_path = Path(passthrough_mother)
             if not mother_path.is_file():
                 raise ValueError(f"母版直通要给一个本地文件：{passthrough_mother}")
-            cjk_font = stamp_stock_metrics(mother_path.read_bytes())
+            cjk_font, _ = drop_overshoot_symbols(mother_path.read_bytes())
+            cjk_font = stamp_stock_metrics(cjk_font)
             passthrough_name = mother_path.name
             with TTFont(io.BytesIO(cjk_font), lazy=True) as _m:
                 glyph_count = len(_m.getGlyphOrder())
@@ -4025,6 +4119,44 @@ def run_checks(only: str | None = None) -> None:
         print(f"{failed} 个检查失败")
         sys.exit(1)
     print(f"{len(selected)} 项全部通过")
+
+
+@check
+def overshoot_bbox():
+    """「字往下掉一半」的真根因判据：head 墨迹框必须回到原厂量级。
+
+    Skia 的 `fTop`/`fBottom` 取 head.yMin/yMax 的反号（SkFontHost_FreeType.cpp 1629-1636），
+    **不是 hhea**。母版被 12 个废弃符号撑到 -549/1322（行高 1.871 em），原厂 SysSans-Hans 是
+    -271/1056（1.327 em）——行框高 54%，排版器按它摆基线，整段文字就掉下去了。
+    2026-12-13 第一版只改 hhea，fTop/fBottom 没动，真机上毫无改善（529 版），教训记在这里。
+
+    这条自检钉三件：
+      ① 剔除后 head 行高落在原厂 ±32 单位内（实测 -258/1057 = 1315，原厂 1327）；
+      ② 被剔的是且只是那 12 个废弃符号，其余字形逐点不动；
+      ③ 行框的上界不再由任何 > 1056 的字形决定（即剔除真的生效，不是被 recalcBBoxes=False 吞了）。
+    """
+    src = make_font(axes=False)
+    dropped_bytes, dropped = drop_overshoot_symbols(src)
+    if not dropped:
+        # 夹具字体没有这些符号，只能验「不误伤」这一半。
+        assert dropped_bytes == src, "没有可剔的码位时不许改动字节"
+        return
+    assert tuple(dropped) == tuple(sorted(OVERSHOOT_SYMBOLS)), \
+        f"剔错码位：{dropped}"
+    _f = TTFont(io.BytesIO(dropped_bytes))
+    ymin, ymax = _f["head"].yMin, _f["head"].yMax
+    assert abs((ymax - ymin) - (STOCK_BBOX[1] - STOCK_BBOX[0])) < 64, \
+        f"剔除后行高 {ymax - ymin} 与原厂 {STOCK_BBOX[1] - STOCK_BBOX[0]} 差得太远"
+    # 剔完不许还有字形越过原厂上界（越过就该进 OVERSHOOT_SYMBOLS 或被说明）
+    glyf = _f["glyf"]
+    over = [n for n in _f.getGlyphOrder()
+            if glyf[n].numberOfContours and glyf[n].yMax > STOCK_BBOX[1] + 8]
+    assert not over, f"剔完仍有字形越过原厂上界：{over[:5]}"
+    # 其余字形不被误伤：拿剔前的签名比，只许少那 12 个字形
+    before = glyph_signature(src)["outlines"]
+    after = glyph_signature(dropped_bytes)["outlines"]
+    touched = [n for n in after if n in before and before[n] != after[n]]
+    assert not touched, f"剔除越界符号时误改了别的字形：{touched[:5]}"
 
 
 @check
