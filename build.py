@@ -4857,6 +4857,30 @@ def hotswap_same_font():
     assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
     assert "setup-gradle@v4" not in yml, "hotswap.yml 还在用 node20 的 setup-gradle@v4"
     assert "setup-gradle@v5" in yml or "setup-gradle@v6" in yml, "热切换必须钉 node24 的 setup-gradle"
+    # ★ 2026-12-13：Kotlin 支持**嵌套注释**，`/*` 出现在 `/** */` 里会开启第二层注释，
+    #   整个文件报 "Unclosed comment"，而 Python 侧看不到任何异常。真机上第一次编译
+    #   就撞上了（StatusActivity.kt:119）。这里静态扫一遍：注释块内部的 `/*` 一律不许有。
+    for kt_path in sorted((ROOT / "lsp").rglob("*.kt")):
+        text = kt_path.read_text(encoding="utf-8")
+        depth, i, in_str, in_char = 0, 0, False, False
+        while i < len(text):
+            ch = text[i]
+            if depth == 0:
+                if ch == '"' and not in_str:
+                    in_str = True
+                elif ch == '"' and in_str and text[i - 1] != "\\":
+                    in_str = False
+                elif not in_str and text.startswith("/*", i):
+                    depth, i = 1, i + 2
+                    continue
+            else:
+                if text.startswith("/*", i):
+                    raise AssertionError(
+                        f"{kt_path.name}: 注释块里又出现 /*（Kotlin 会当成嵌套注释，整份文件报 Unclosed comment）")
+                if text.startswith("*/", i):
+                    depth, i = 0, i + 2
+                    continue
+            i += 1
     kt = (ROOT / "lsp/hotswap/src/main/kotlin/sumicya/selffont/hotswap/Hotswap.kt").read_text(encoding="utf-8")
     assert "setSystemFontMap" not in kt, "整表替换 sSystemFontMap 真机会崩"
     note = (ROOT / "lsp/hotswap/src/main/assets/fonts/README.txt").read_text(encoding="utf-8")

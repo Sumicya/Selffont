@@ -14,7 +14,7 @@ import java.util.zip.ZipFile
  *
  * 为什么要有它：热切换是纯 LSPosed 模块，原来连启动器入口都没有。装完在桌面上找不到，
  * 就没法回答「到底换没换」——只能靠 logcat。这里把三件事摆出来：
- *   ① 模块 APK 里 `assets/fonts/*.ttf` 的条目名与字节数（字体真在包里的正面证据）；
+ *   ① 模块 APK 里 assets/fonts 下 .ttf 的条目名与字节数（字体真在包里的正面证据）；
  *   ② 解出来的缓存路径与字节数（读不出来会明说是哪一步失败）；
  *   ③ 本进程里 Typeface 家族表被换掉多少个（在作用域内的应用才 >0）。
  *
@@ -52,10 +52,10 @@ class StatusActivity : Activity() {
     }
 
     private fun fontInApk(): String {
-        val apk = runCatching {
-            val info = applicationInfo
-            File(info.sourceDir ?: info.publicSourceDir ?: return@runCatching null)
-        }.getOrNull() ?: return "取不到本 APK 的路径。"
+        val info = applicationInfo
+        val path: String? = info.sourceDir ?: info.publicSourceDir
+        if (path == null) return "取不到本 APK 的路径。"
+        val apk = File(path)
         if (!apk.isFile) return "本 APK 路径不是文件：${apk.absolutePath}"
         return runCatching {
             ZipFile(apk).use { zip ->
@@ -83,16 +83,24 @@ class StatusActivity : Activity() {
     }
 
     private fun processState(): String {
-        val mapped = runCatching {
-            val field = android.graphics.Typeface::class.java.getDeclaredField("sSystemFontMap")
-            field.isAccessible = true
-            val map = field.get(null) as? Map<*, *> ?: return@runCatching "家族表取到了但不是 Map"
-            val mine = map.values.count { it === android.graphics.Typeface.DEFAULT }
-            "家族表 ${map.size} 项，其中 ${mine} 项是系统默认（未替换时它们都不会指向本模块）"
-        }.getOrElse { "读家族表失败：${it.javaClass.simpleName}: ${it.message}" }
+        val mapped: String = try {
+            getFontMapSummary()
+        } catch (t: Throwable) {
+            "读家族表失败：${t.javaClass.simpleName}: ${t.message}"
+        }
         return "本页自己的进程：$mapped\n" +
             "注意：本页**没有**被勾进作用域，所以它显示的是「未替换」的状态。\n" +
             "要看替换后的效果，请到被勾选的那个 App 里看字形。"
+    }
+
+    /** 反射读 `Typeface.sSystemFontMap`，只用于显示规模；读不到就让调用方报错。 */
+    private fun getFontMapSummary(): String {
+        val field = android.graphics.Typeface::class.java.getDeclaredField("sSystemFontMap")
+        field.isAccessible = true
+        val map = field.get(null) as? Map<*, *>
+            ?: return "家族表取到了，但类型是 ${field.get(null)?.javaClass?.name}"
+        val mine = map.values.count { it === android.graphics.Typeface.DEFAULT }
+        return "家族表 ${map.size} 项，其中 ${mine} 项是系统默认（未替换时它们都不会指向本模块）"
     }
 
     private fun head(text: String) = TextView(this).apply {
