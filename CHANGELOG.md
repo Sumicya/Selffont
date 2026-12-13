@@ -1,3 +1,63 @@
+## 2026-12-13（十二）　真机 539 判据结果：根因坐实到 NyaZygisk 的 unshare 后清理，不是挂载形态
+
+### 一、真机结果（主人贴回，原文要点）
+
+```text
+③ pid 4663 [看不见] Selffont- 行 0 / 字件 0  ← webview_zygote
+④ KSU on /system/fonts type overlay (ro,seclabel,relatime,lowerdir=…/selffont/system/fonts:/system/fonts,…)
+   ⇒ 含 /font
+⑤ config.prop 里没有 exclude_apps / exclude_unmount：没有排除任何应用
+```
+
+系统侧一切正常（`font_fallback.xml` / `fonts_base.xml` / `fonts_ule.xml` 各 7 行，`/system/etc/fonts.xml` 2 行，
+skia on，`10/10` 字件可读，火狐已接入）。**只有 `webview_zygote` 看不见。**
+
+### 二、④ 段原判据被真机证伪，已删
+
+原判据：「挂载点含 `/font` ⇒ NyaZygisk 的字体救援会命中 ⇒ 网页看得见」。
+真机：挂载点明明含 `/font`，`webview_zygote` 仍然看不见。**判据错，不是脚本读错。**
+
+原因（源码，`HSSkyBoy/NyaZygisk` main）：
+
+- `module.cpp` 的 `abort_zygote_unmount()` 里那条 `/font` 救援，只在
+  **`nativeForkAndSpecialize_pre`** 这条路上被调用——它保护的是 **zygote 自己**。
+- `webview_zygote` 走的是 **`app_specialize_pre`** 里的 `flags |= DO_REVERT_UNMOUNT`（`module.cpp:547`）。
+- 这个标志在 **`hook.cpp` 的 `unshare` 钩子**里生效（`:164-174`）：`should_unmount` 为真时置
+  `clean_after_unshare = true`，`unshare()` 成功后调 `ZygiskContext::clean_module_mount_traces()`。
+- **`clean_module_mount_traces()`（`module.cpp:772`）里没有任何字体豁免**：
+
+```cpp
+auto traces = check_zygote_traces(g_ctx->info_flags, 0);
+if (traces.empty()) return false;
+if (mount(nullptr, "/", nullptr, MS_SLAVE | MS_REC, nullptr) != 0) { ...; return false; }
+for (const auto &trace : traces) {
+    umount2(trace.target.c_str(), MNT_DETACH);   // 无条件，不查 /font
+}
+```
+
+⇒ **只要进程是 `webview_zygote`，字体覆盖就注定被摘，与挂载点形态无关。**
+这不是配置问题，也不是字体文件问题，是 NG 的设计（`3a3f7d08`，2026-08-26「Present a uniform
+mount view across all isolated processes」——它要的正是让 WebView 子进程看到**干净**视图）。
+
+### 三、`sf-fonts.sh` 相应改动
+
+- ④ 段标题从「这条决定 NyaZygisk 的字体救援会不会命中」改为「只作记录，不是判据」，
+  并把上面这条纠正原样写进注释（含被证伪的原判据，免得下次又有人照它推）。
+- 结论段在「网页进程看不见」时改为引用 `hook.cpp` 的 `unshare` 钩子与
+  `clean_module_mount_traces()`，并明说「与挂载点形态无关」。
+
+### 四、这件事对「修不修」的意义
+
+字体侧**没有任何可做的事**：系统界面、`font_fallback.xml`、`/system/etc/fonts.xml`、
+skia 开关、字件可读性全部正常，唯一被摘的是 WebView 进程的命名空间视图。
+要改只能在 NyaZygisk 里改（给 `clean_module_mount_traces()` 加字体豁免，或把
+`webview_zygote` 从 `DO_REVERT_UNMOUNT` 里摘出来）——那是上游的事，不在本仓。
+
+### 五、自检
+
+`python3 build.py --check` **35 项全部通过**；`tools/deadcode.py` 0 处死码。
+真机产物 `build-26.12.13.14.539`（CI `build` job success）。
+
 ## 2026-12-13（十一）　判据脚本进包；「插 Noto 前卡开机」降级为未验证假设
 
 ### 一、`sf-fonts.sh` 到不了真机（主人实测报错）

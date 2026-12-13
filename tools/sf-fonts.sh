@@ -168,13 +168,19 @@ if [ "$TOTAL" = 0 ]; then
     say '先打开出问题的那一页，再跑一次这条命令。'
 fi
 
-hr '④ 本模块的挂载点（这条决定 NyaZygisk 的字体救援会不会命中）'
-# NyaZygisk loader/src/injector/module.cpp 的 abort_zygote_unmount() 里有一条救援：
-#   trace.target.find("/font") != npos  ⇒ 有字体覆盖，**取消**卸载 zygote 的模块挂载
-# 只检查这一个子串。所以：挂载点里有 /system/fonts（含 /font）才会拦住；
-# 如果模块只让 /system/etc/fonts.xml 露出来而 /system/fonts 被别的东西盖住，
-# 救援不命中，zygote 与它的 sandboxed 子进程就被摘成干净视图，网页回到原厂字。
-# mount 一律只读（不 -a 也不要权限之外的动作）。
+hr '④ 本模块的挂载点（只作记录，不是判据——见下面 2026-12-13 真机纠正）'
+# ⚠️ 2026-12-13 真机 539 实测，本段原来那句判据是**错的**，已删：
+#   原判据写「挂载点含 /font ⇒ NyaZygisk 的字体救援会命中 ⇒ 网页看得见」。
+#   真机结果：`KSU on /system/fonts type overlay` 明明含 /font，webview_zygote 仍然看不见。
+#   原因是救援与清理在**两条不同的路**上（NyaZygisk 源码）：
+#     · module.cpp `abort_zygote_unmount()` 的 /font 救援保护的是 **zygote 自己**，
+#       它只在 `nativeForkAndSpecialize_pre` 那条路上被调用；
+#     · `webview_zygote` 走的是 `app_specialize_pre` 里的 `DO_REVERT_UNMOUNT`，
+#       而 hook.cpp 的 `unshare` 钩子对带这个标志的进程会在 **unshare 之后**再调一次
+#       `clean_module_mount_traces()`，把模块挂载从这个进程的私有命名空间里摘掉。
+#   所以**只要进程是 webview_zygote，字体覆盖就注定被摘**，与挂载点长什么样无关。
+# 这一段仍然留着，因为它记录了实际的挂载形态（overlay 来源、lowerdir 顺序），
+# 排查「同一份文件被别的模块盖住」时有用。mount 只读。
 if command -v mount >/dev/null 2>&1; then
     _mp=$(mount 2>/dev/null | grep -F selffont || true)
     if [ -n "$_mp" ]; then
@@ -226,10 +232,11 @@ elif [ "$TOTAL" = 0 ]; then
     say "模块已挂上（$OWN 行），但这次没看到网页渲染进程：先打开出问题的那一页再跑一次。"
 elif [ "$BLIND" -gt 0 ]; then
     say "网页进程看不见模块挂载（$BLIND/$TOTAL）：问题在命名空间，不在字体文件。"
-    if [ "${_hasfont:-0}" != 1 ]; then
-        say '而且 ④ 显示模块挂载点里没有 /font 子串 ⇒ NyaZygisk 的字体救援不会命中。'
-        say '这解释了「系统界面换字、网页不换」：网页子进程拿到的是干净命名空间。'
-    fi
+    say '源码依据（NyaZygisk loader/src/injector/hook.cpp 的 unshare 钩子）：'
+    say '  带 DO_REVERT_UNMOUNT 的进程（webview_zygote 就是）在 unshare 之后会再调一次'
+    say '  clean_module_mount_traces()，把模块挂载从它自己的私有命名空间里摘掉；'
+    say '  module.cpp 的 /font 救援只保护 zygote 自己，管不到这条。'
+    say '⇒ 只要进程是 webview_zygote，字体覆盖就注定被摘，与挂载点形态无关。' 
     say 'Zygisk 实现清理子进程挂载时只按挂载来源判，不认识字体覆盖（NyaZygisk 2.7 起的「子进程再扫一遍」就是这条），'
     say '渲染进程读到的仍是原厂 /system/etc/fonts.xml，所以网页保持原样、系统界面却换了字。'
     say '先查那个应用的「卸载模块」与 ⑤ 的 exclude_unmount；改完重启该应用即可，不必重启整机。'
