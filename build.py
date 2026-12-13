@@ -1097,7 +1097,7 @@ def stamp_version(prop: str, build: str | None, day: str | None = None, date: st
     return re.sub(r"^versionCode=.*$", f"versionCode={build}", prop, flags=re.M)
 
 
-# 取号只有一份实现：`tools/ci_version.py`（纯标准库，selfrounds／hotswap 两条工作流没有
+# 取号只有一份实现：`tools/ci_version.py`（纯标准库，selfrounds 那条工作流没有
 # fontTools 也能直接跑）。这里只导入，不复制——两处各写一遍，迟早会算出差一个数。
 TOOLS = ROOT / "tools"
 if str(TOOLS) not in sys.path:
@@ -2185,6 +2185,55 @@ def coverage_ledger():
         assert len(covered) > 20000, f"只统计到 {len(covered)} 个码位，补充字库没进统计"
 
 
+@check
+def firefox_bridge():
+    """火狐桥必须在包里，且名单把本字体排在前面——Gecko 不读 fonts.xml，只有这条能改它。
+
+    2026-12-13 主人报「火狐未修」：这个桥在 `7da96af`（2026-12-09「移除字体模块额外功能」）
+    被整批删掉了，`build_end_to_end` 当时还断言「不该有 firefox.sh」——所以删得毫无阻力，
+    真机上火狐就一直用 Gecko 自带名单。这次把判据反过来钉住。
+
+    源码依据（不是偏好）：Gecko 按 `font.name-list.<generic>.<lang>` 里的**家族名**去
+    Android 系统字体清单找字体，路径是 `/data/local/tmp/<包名>-geckoview-config.yaml`，
+    且要求该应用是 Android「调试应用」。
+    """
+    conf_path = ROOT / "module/geckoview-config.yaml"
+    sh_path = ROOT / "module/firefox.sh"
+    assert conf_path.is_file(), "少了 module/geckoview-config.yaml：火狐不会用本字体"
+    assert sh_path.is_file(), "少了 module/firefox.sh：装了也没人把配置放到 /data/local/tmp"
+    text = conf_path.read_text(encoding="utf-8")
+    assert "prefs:" in text, "配置缺 prefs 段"
+    names = [ln for ln in text.splitlines() if "font.name-list." in ln and ":" in ln]
+    assert len(names) >= 20, f"字体名单只有 {len(names)} 条，覆盖不足"
+    # 家族名必须和 rename_font 写进去的一致，否则名单里写了个系统里不存在的名字。
+    missing = [ln for ln in names if RENAME not in ln]
+    assert not missing, f"这些名单没带本字体家族名 {RENAME!r}：{missing[:3]}"
+    # sans-serif 必须排在第一位（前置），否则简体正文还是落到 Roboto。
+    for lang in ("zh-CN", "x-unicode", "x-western"):
+        key = f"font.name-list.sans-serif.{lang}:"
+        row = next((ln for ln in names if key in ln), None)
+        assert row is not None, f"缺 sans-serif.{lang}"
+        first = row.split(":", 1)[1].strip().strip('"').split(",")[0].strip()
+        assert first == RENAME, f"sans-serif.{lang} 第一位是 {first!r}，不是本字体"
+    # monospace / cursive / fantasy 保持本来字体在前（2026-10-07 主人令），本字体只兜 CJK。
+    for generic, native in (("monospace", "Droid Sans Mono"),
+                            ("cursive", "Dancing Script"),
+                            ("fantasy", "Coming Soon")):
+        key = f"font.name-list.{generic}.x-western:"
+        row = next((ln for ln in names if key in ln), None)
+        assert row is not None, f"缺 {generic}.x-western"
+        first = row.split(":", 1)[1].strip().strip('"').split(",")[0].strip()
+        assert first == native, f"{generic} 该以 {native!r} 开头（本来字体优先），实际 {first!r}"
+    # 脚本要能自己把配置写到 Gecko 读的位置，并设调试应用。
+    body = sh_path.read_text(encoding="utf-8")
+    assert "/data/local/tmp" in body and "geckoview-config.yaml" in body
+    assert "set-debug-app" in body, "没设调试应用：非 debuggable 的火狐读不到这份配置"
+    assert "clear-debug-app" in body, "remove 没撤销调试应用"
+    assert "geckoview-config.yaml" in body and "TEMPLATE" in body, "脚本该从模块自带模板生成"
+    # 打包会自动收 module/ 下的文件，这里只确认它没被别的规则排除。
+    assert "module" in (ROOT / "build.py").read_text(encoding="utf-8")
+
+
 # ---------------------------------------------------------------- 端到端构建 + 自由化 + 信任边界
 
 @check
@@ -2221,13 +2270,13 @@ def build_end_to_end():
         with zipfile.ZipFile(output) as archive:
             members = set(archive.namelist())
             for expected in ("module.prop", "LICENSES.md", "customize.sh",
-                             "skia.sh",
+                             "skia.sh", "firefox.sh", "geckoview-config.yaml",
                              "font_fallback.xml", "fonts-insert.xml",
                              "system/fonts/NotoMusic-Regular.ttf", "licenses/NotoMusic-OFL.txt",
                              "system/fonts/P-Regular.ttf",
                              "system/fonts/NotoSansPro.otf", "licenses/MFGA-base-LICENSES.md"):
                 assert expected in members, f"缺成员 {expected}"
-            for absent in ("action.sh", "hotswap.sh", "gms-fonts.sh", "firefox.sh", "web-fonts.sh", "geckoview-config.yaml", "report.json", "system/fonts/DeadWeight.ttf",
+            for absent in ("action.sh", "hotswap.sh", "gms-fonts.sh", "web-fonts.sh", "report.json", "system/fonts/DeadWeight.ttf",
                            "fonts.xml", "font_fallback_cjkvf.xml"):
                 assert absent not in members, f"不该有的成员 {absent}"
             # 文渊下线（2026-11-16 主人令）：包里任何一个成员名都不许带它，字件、许可、配置都算。
@@ -4140,12 +4189,11 @@ def supplemental_font_reference():
 
 
 # 三条产物三条工作流：build 出母版 Magisk（id=selffont）、selffont 出 Selfrounds Magisk（同 id，冻着）、
-# hotswap 出热切换 APK。Selfrounds 字件本身不单开 CI：字体未合格，预览四字不是交付物。
+# Selfrounds 字件本身不单开 CI：字体未合格，预览四字不是交付物。
 ARTIFACT_OWNER = {
     "build-": {"build.yml"},
     "selffont-": {"selffont.yml"},
-    "log-": {"build.yml", "selffont.yml", "hotswap.yml"},
-    "hotswap-": {"hotswap.yml"},
+    "log-": {"build.yml", "selffont.yml"},
 }
 
 
@@ -4836,66 +4884,6 @@ def passthrough_font():
         with zipfile.ZipFile(override) as archive:
             over_prop = archive.read("module.prop").decode()
         assert "id=tmp-override" in over_prop, over_prop
-
-
-@check
-def hotswap_same_font():
-    """热切换 APK 必须编进与 Magisk 同一处理链的安装字，不许母版原字节，不许整表换家族表。"""
-    yml = (ROOT / ".github/workflows/hotswap.yml").read_text(encoding="utf-8")
-    assert "tools/prepare_install_ttf.py" in yml, "hotswap.yml 没走 prepare_install_ttf"
-    assert "--stamp" not in yml, "hotswap.yml 不该再盖行框（行距手术已撤销）"
-    assert "LAYOUT_DESC" not in yml and "assert_g_inside_layout" not in yml, \
-        "hotswap.yml 不该再引用已撤销的行距手术符号"
-    assert "PYTHONPATH=" in yml, "验收 cwd 是 lsp，import build 必须带 PYTHONPATH"
-    assert "编进与 Magisk 同份的安装字" in yml
-    # ★ 2026-12-13：验收断言曾经要求「行距 == 母版原生」，那会让热切换永远装不上修正版
-    #   （母版 head bbox −549/1322 → 行框 1.871 em → 字往下掉）。必须是设备原生。
-    assert "build.MOTHER_HHEA" not in yml, \
-        "hotswap.yml 还在验收母版行度量；热切换的字必须与 Magisk 包同口径（设备原生）"
-    assert "build.STOCK_HHEA" in yml, "hotswap.yml 应验收设备原生行度量"
-    assert "STOCK_BBOX" in yml, "hotswap.yml 应验收 head bbox 已收回带内"
-    assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
-    assert "setup-gradle@v4" not in yml, "hotswap.yml 还在用 node20 的 setup-gradle@v4"
-    assert "setup-gradle@v5" in yml or "setup-gradle@v6" in yml, "热切换必须钉 node24 的 setup-gradle"
-    # ★ 2026-12-13：Kotlin 支持**嵌套注释**，`/*` 出现在 `/** */` 里会开启第二层注释，
-    #   整个文件报 "Unclosed comment"，而 Python 侧看不到任何异常。真机上第一次编译
-    #   就撞上了（StatusActivity.kt:119）。这里静态扫一遍：注释块内部的 `/*` 一律不许有。
-    for kt_path in sorted((ROOT / "lsp").rglob("*.kt")):
-        text = kt_path.read_text(encoding="utf-8")
-        depth, i, in_str, in_char = 0, 0, False, False
-        while i < len(text):
-            ch = text[i]
-            if depth == 0:
-                if ch == '"' and not in_str:
-                    in_str = True
-                elif ch == '"' and in_str and text[i - 1] != "\\":
-                    in_str = False
-                elif not in_str and text.startswith("/*", i):
-                    depth, i = 1, i + 2
-                    continue
-            else:
-                if text.startswith("/*", i):
-                    raise AssertionError(
-                        f"{kt_path.name}: 注释块里又出现 /*（Kotlin 会当成嵌套注释，整份文件报 Unclosed comment）")
-                if text.startswith("*/", i):
-                    depth, i = 0, i + 2
-                    continue
-            i += 1
-    kt = (ROOT / "lsp/hotswap/src/main/kotlin/sumicya/selffont/hotswap/Hotswap.kt").read_text(encoding="utf-8")
-    assert "setSystemFontMap" not in kt, "整表替换 sSystemFontMap 真机会崩"
-    note = (ROOT / "lsp/hotswap/src/main/assets/fonts/README.txt").read_text(encoding="utf-8")
-    assert "不是母版原字节" in note
-    prep = (ROOT / "tools/prepare_install_ttf.py").read_text(encoding="utf-8")
-    # ★ 2026-12-13：prepare_install_ttf 曾经自己拼一条链（slim_mother → fix_latin_kern →
-    #   drop_stray_ring），与打包器分叉——APK 里的字不含 533/534/535 三个修复。
-    #   现在必须直接调 build.py 的同名函数，且调用顺序与打包器一致。
-    for step in ("fit_overshoot_symbols", "zero_combining_advance",
-                 "fit_latin_advance", "stamp_stock_metrics", "prune_blank_mappings"):
-        assert step in prep, f"prepare_install_ttf 没走 {step}：热切换的字会与 Magisk 包不一致"
-    assert "slim_mother" not in prep, \
-        "prepare_install_ttf 不许再走 slim_mother：先缩 0.6 再按墨迹自量，比 Magisk 包窄一截"
-    assert "fix_latin_kern" not in prep, "同上：字偶距口径必须交给打包器"
-    assert "normalize_metrics" not in prep, "prepare_install_ttf 不该再盖行框（行距手术已撤销）"
 
 
 def main() -> None:

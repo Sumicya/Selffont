@@ -103,6 +103,17 @@ insert="$MODPATH/fonts-insert.xml"
 skia=$(sh "$MODPATH/skia.sh" apply 2>&1)
 case $skia in *未插*) ;; *) ui_print "$skia" ;; esac
 
+# 火狐（/data/local/tmp/<包名>-geckoview-config.yaml + am set-debug-app）**默认接**。
+# 依据是 Gecko 源码：它不读 fonts.xml，只按 font.name-list.* 里的家族名去系统字体清单找字，
+# 那条通道要求应用是 Android「调试应用」。所以不接这个文件，火狐永远用它自己的名单
+# （2026-12-13 主人报「火狐未修」，就是这个桥在 2026-12-09 被整批删掉）。
+# 失败不 abort：火狐装没装、有没有 root 都不该让整个模块装不上。
+firefox=$(sh "$MODPATH/firefox.sh" install 2>&1)
+case $firefox in
+    *已接入*) ui_print "$(printf '%s\n' "$firefox" | head -n 1)" ;;
+    *) ui_print "火狐接入未完成：$(printf '%s\n' "$firefox" | head -n 1)" ;;
+esac
+
 PRIMARY_FONT_FILE=$(ls -1 "$MODPATH/system/fonts"/Selffont-*.ttf 2>/dev/null | head -n 1)
 if [ -n "$PRIMARY_FONT_FILE" ]; then
     PRIMARY_BASE=$(basename "$PRIMARY_FONT_FILE")
@@ -118,6 +129,7 @@ SELFTEST=/data/adb/selffont-selftest.log
     echo "时刻 $(date +%Y-%m-%dT%H:%M:%S%z 2>/dev/null || echo 未知)"
     echo "框架配置 $count 份：$replaced"
     echo "Skia /system/etc/fonts.xml：$skia"
+    echo "火狐：$(printf '%s' "$firefox" | head -n 1)"
     echo "插入行 $(grep -c '<font ' "$insert" 2>/dev/null || echo 0) 条（字重逐档，来自 fonts-insert.xml）"
     echo "模块内字件 $(ls -1 "$MODPATH/system/fonts" 2>/dev/null | wc -l) 个"
     echo "覆盖清单：见模块目录 coverage.txt（打包了哪些、哪些靠设备自带）"

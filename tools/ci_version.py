@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """版本取号（纯标准库，不 import fontTools）。
 
-`build.py` 与 `hotswap.yml` 共用这一份：号源只有一处，规则只有一份实现。
-放在 tools/ 而不是 build.py 里，是因为 hotswap 工作流没有装 fontTools，
+`build.py` 与 `selffont.yml`／`build.yml` 共用这一份：号源只有一处，规则只有一份实现。
+放在 tools/ 而不是 build.py 里，是因为取号这一步不该依赖 fontTools，
 它只需要「算出版本串」这一件事。
 
 直接跑（CI 里）：
-  VERSION=$(python3 tools/ci_version.py --workflow hotswap.yml)
+  VERSION=$(python3 tools/ci_version.py --workflow build.yml)
 读 `CI_WORKFLOW` 或 `--workflow`，默认 `build.yml`；打印 `yy.m.d.当日序号.总序号` 到 stdout，
 取号的明细（head / run_number / R_first）打到 stderr。取不到就退出，不降级、不编数。
 """
@@ -19,13 +19,12 @@ from datetime import date, datetime, timedelta, timezone
 CLOCK = timezone(timedelta(hours=8))   # 版本号里的日期按 UTC+8（否则 CI 在 UTC 下会差一天）
 PROJECT = "selffont"                   # 产物名的项目段：<项目名>-<版本>
 
-# 每条工作流只认**自己**那一类产物当前导锚点。全仓四类产物同名同段，混着读会把两条号源搅在一起：
+# 每条工作流只认**自己**那一类产物当前导锚点。全仓三类产物同名同段，混着读会把两条号源搅在一起：
 # build.yml 出的是 `build-*`，2026-11-06 之前这里写死 `selffont-`，于是母版那条永远找不到锚点——
 # 混着读会让母版那条永远找不到锚点、当日运行攒满 5 条就不出包。实测踩出来的。
 ARTIFACT_PREFIX = {
     "build.yml": "build-",
     "selffont.yml": "selffont-",
-    "hotswap.yml": "hotswap-",
 }
 
 

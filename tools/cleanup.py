@@ -79,7 +79,7 @@ def workflow_file_exists(path: str) -> bool:
     2026-11-06 的现场：main 上只剩 `.github/workflows/build.yml`，另外六个工作流文件早就删了，
     但 `/actions/workflows` 仍把它们列成 7 个、运行记录仍挂在名下——历史不会自己消失。
 
-    只看默认分支会误杀：`selfrounds.yml`／`hotswap.yml`／`selffont.yml` 只活在会话分支上，
+    只看默认分支会误杀：`selfrounds.yml`／`selffont.yml` 只活在会话分支上，
     在 main 上查不到，于是**正在跑的那条也被别的 job 的清理当成「只剩历史」删掉**（实测
     `42136626218` 直接 404、`42136626046` 被标 cancelled）。所以先按本次运行的 `GITHUB_SHA`
     查：文件在，就是活着的工作流，按常规保留 5 条；两个 ref 都查不到，才算真的只剩历史。

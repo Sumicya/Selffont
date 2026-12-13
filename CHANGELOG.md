@@ -1,3 +1,78 @@
+## 2026-12-13（十）　删掉热切换；火狐接入（Gecko 名单）恢复
+
+### 一、热切换（LSPosed APK）按主人令删除
+
+主人问「热切换不是全局吗 不是就删了」。核实结论：
+
+- **字体字节完全相同**（`sha256` 一致，`c789d0108c0d417f`）——两者只是同一份字的两种投放方式。
+- **生效范围不同**：Magisk 模块是开机挂载、**全局**；热切换只对 LSPosed 里勾选的 App 生效。
+- 既然不是全局、且字体没有额外价值，按主人令整条删除：`lsp/hotswap/**`、
+  `.github/workflows/hotswap.yml`、`docs/hotswap-lsposed.md`、`tools/prepare_install_ttf.py`、
+  `hotswap_same_font` 自检、`ARTIFACT_OWNER` 里的 `hotswap-`、`ci_version.py` 里的前缀。
+  自检从 34 项变 33 项（后又因新增火狐自检回到 34）。
+
+### 二、火狐没修好（主人原话「火狐未修」）——真因与修复
+
+**真因**：火狐桥（`module/geckoview-config.yaml` + `module/firefox.sh`）在 `7da96af`
+（2026-12-09「移除字体模块额外功能」）被整批删掉，而 `build_end_to_end` 当时**还断言
+「包里不该有 firefox.sh」**——所以删得毫无阻力，此后每个版本火狐都回到它自己的名单。
+
+**机制（源码依据，不是偏好）**：
+
+- Gecko **不读系统的 `fonts.xml`** 选定家族。它按 `font.name-list.<generic>.<lang>` 里的
+  **家族名**去 Android 系统字体清单里找字体（`gfx/thebes/gfxAndroidPlatform.cpp` →
+  `AndroidSystemFontIterator`）。所以在 `fonts.xml` 里插行、或换 Magisk 挂载，都不影响火狐。
+- 官方通道是 GeckoView 调试配置：
+  `GeckoRuntime.java` 里 `CONFIG_FILE_PATH_TEMPLATE = "/data/local/tmp/%s-geckoview-config.yaml"`，
+  前提是该应用 `android:debuggable="true"` **或**它是当前 Android「调试应用」。
+  火狐正式版不是 debuggable，故用 `am set-debug-app --persistent`。
+- 文件里 `prefs:` 是任意 Gecko 偏好表（`DebugConfig.java` 的 `putMapPropertyType("prefs", …)`），
+  因此 `font.name-list.*` 直接生效。
+
+**恢复的做法**：
+
+- `module/geckoview-config.yaml` 从 `7da96af^` 取回（40 条 `font.name-list`，
+  家族名 `Selffont Rounded SC VF` 与当前 `RENAME` 一致）。
+- `module/firefox.sh` 重写：原版依赖已删除的 `web-fonts.sh`，现在**自带**从模板生成配置
+  （`sed` 改 `browser.display.use_document_fonts`，默认 `0` 压掉站点 webfont；
+  设 `SELFFONT_KEEP_WEB_FONTS=1` 则保留）、`am set-debug-app`、`clear-debug-app`。
+  三个子命令 `install` / `remove` / `status`，本地实测全通。
+- `module/customize.sh` 装完自动接一次（失败不 `abort`：火狐没装、没 root 都不该让模块装不上），
+  并把结果写进 `/data/adb/selffont-selftest.log`。
+
+**新增自检 `firefox_bridge`**（防止第三次被删）：断言两个文件在、`font.name-list` ≥20 条、
+每条都带 `RENAME`、`sans-serif` 三个语言组**本字体排第一**、`monospace`/`cursive`/`fantasy`
+**本来字体排第一**（2026-10-07 主人令：被篡改的才恢复，本来是什么就保持什么）、
+脚本含 `/data/local/tmp` 与 `set-debug-app`。变异测试两条（把 `sans-serif.zh-CN` 改成
+`Roboto` 在前、把 `monospace.x-western` 改成本字体在前）都能 FAIL，还原即 PASS。
+
+### 三、「居中还没修」——量完了，字体侧已经没有可改的
+
+主人选的是「文字在列表行/按钮里不居中」。实测（FreeType 26.6 定点数换算）：
+
+| 项 | 原厂 SysSans | 当前成品 537 |
+| --- | --- | --- |
+| ascender | 1048 | **1048** |
+| descender | −271 | **−271** |
+| height | 1319 | **1319** |
+| `国` 墨迹上沿 | 772 | 805 |
+| `国` 墨迹下沿 | −89 | −62 |
+
+**行框三个值与原厂逐位相同**，汉字墨迹在行框里的上留白 66267 / 下留白 17282，
+原厂是 66300 / 17255——我们的字反而**更靠上**（墨迹中心 372 对原厂 342）。
+
+另外核过三件容易出错的：
+
+- `fsSelection` bit 7（USE_TYPO_METRICS）母版/原厂/成品**都是 False**，三边一致；
+- 原厂 `sTypoLineGap=200`、我们 0——但这一位没开时 FreeType **不用** typo 值
+  （`src/sfnt/sfobjs.c:1381` 的 else 分支走 `hhea.ascent − hhea.descent + hhea.lineGap`），
+  所以它不影响行框；
+- 全字形行高 1319 单位 = **1.319 em**，若某处把 `lineHeight` 写死成 1.2 或 1.3 em 就会裁，
+  但那是应用自己的取值，不在字体里。
+
+⇒ 剩下的可能都在应用层（`lineHeight` / `gravity` / 自定义行盒）。**需要主人指认具体界面**
+（哪个 App、哪个控件）才能继续；在字体侧继续调只会把已经对齐的行度量推歪。
+
 ## 2026-12-13（九）　热切换与 Magisk 包重新对齐；给热切换加状态页
 
 - **主人问「应该没有待办了」——有，而且是最要命的一个**：`tools/prepare_install_ttf.py`
