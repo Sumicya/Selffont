@@ -1,3 +1,69 @@
+## 2026-12-13（十一）　判据脚本进包；「插 Noto 前卡开机」降级为未验证假设
+
+### 一、`sf-fonts.sh` 到不了真机（主人实测报错）
+
+主人按文档跑 `cp /data/adb/modules/selffont/tools/sf-fonts.sh`，报
+`No such file or directory`。**不是装错了，是那条路本来就不存在**：打包只收 `module/` 下的
+文件（`build.py` 的 `destination.write` 循环），`tools/` 整个目录不进包。脚本写在仓库里、
+文档里让人去手机上跑，等于这条判据对真机永远不可达。
+
+修法（三处）：
+- `build.py` 打包时写 `tools/sf-fonts.sh` 与 `tools/probe_device.sh` 进 zip 的 `tools/`；
+- `module/customize.sh` 装完 `cp` 到 `/data/local/tmp/`，直接 `su -c 'sh /data/local/tmp/sf-fonts.sh'` 就能跑；
+- 新增自检 `probe_scripts_packaged`（脚本在、有 shebang、打包函数里被点名）。自检 34 → **35 项**。
+
+### 二、`sf-fonts.sh` 新增「挂载点」判据（这是 NG 字体救援的开关）
+
+NyaZygisk `loader/src/injector/module.cpp` 的 `abort_zygote_unmount()` 里有：
+
+```cpp
+bool has_font_overlay = std::any_of(traces.begin(), traces.end(), [](const mount_info &trace) {
+    return trace.target.find("/font") != std::string::npos;
+});
+if (has_font_overlay) { LOGV("abort unmounting zygote: font overlay detected"); return true; }
+```
+
+`return true` = **取消**卸载 zygote 的模块挂载。判据只有一个：`trace.target` 里有没有
+`/font` 子串。所以模块的挂载点里如果只有 `/system/etc/fonts.xml` 而没有 `/system/fonts`，
+救援**不会**命中，zygote 与它的 sandboxed 子进程就被摘成干净视图，网页回到原厂字。
+
+脚本新增 ④ 段：`mount | grep selffont` 列出本模块挂载点，并明确判 `⇒ 含 /font` /
+`⇒ 不含 /font`。结论段在「网页进程看不见」时追加这一条。段号顺延（原 ④⑤⑥ → ⑤⑥⑦）。
+
+### 三、`swap_fonts` 那条「卡开机」注释降级（主人当场纠正）
+
+主人原话：「卡开机只能确定是排序（这个我也是猜的）不能确定根因 你自己也没找到 我看到了」。
+
+照实改写 `build.py:917` 起那段：撤掉那三处前置**同时变了三个变量，一个都没分离验证**——
+① 族内顺序 ② 族内条目数 ③ `supportedAxes` 与 `index/weight` 的写法混用。主人自己也说
+「排序是猜的」。所以「不许混」是**当前保守取法**，不是已证因果。
+
+同时把 `build.py:1745` 那句「真机只实测了语言区混族卡开机」旁边补上同一句纠正，并写明
+要证它需要的实验设计：**只改排序，条目数与写法都不变**。
+
+源码侧只留可疑点、不留结论（`aosp-mirror/platform_frameworks_base`，`FontFamily.java`）：
+`analyzeAndResolveVariableType()` 在 `fonts.size() == 1` 时调
+`FontFileUtil.getSupportedAxes(buffer, ttcIndex)`；后者在 `TTC_TAG` 分支按 `ttcIndex`
+取 `0x0C + 4*index` 处的 face 偏移，找不到 `fvar` 返回空集。混族时那个用 `supportedAxes`
+声明的字件**是否真读到 fvar**、`.ttc` 的 index 语义会不会串到别的 face，都是可疑点，
+**没有日志、没有对照实验，不是已证因**。
+
+### 四、本轮的已知未知（写下来免得下次又当结论）
+
+- 439 上「WebView 汉字是 Maruko」到底靠什么：`skia.sh` 重刷、NG 那层字体救援命中、
+  还是别的，**没有定论**。上一轮 CHANGELOG 记的「推断是 skia.sh 重跑」是推断。
+- 447 上「WebView 汉字不是 Maruko」的机制：源码指向
+  `module.cpp:547` 的 `webview_zygote → DO_REVERT_UNMOUNT`（`3a3f7d08`，2026-08-26 引入，
+  目的是让 WebView 隔离子进程与其它隔离进程看到同一份挂载视图，**和字体模块天然冲突**），
+  但 447 那个构建号对应哪个提交**不知道**（TG 频道构建号不在 GitHub release 里）。
+- `exclude_unmount=1`（主人的 NyaZygisk 配置里就是这个值）与这条的关系**未验证**。
+
+### 五、自检
+
+`python3 build.py --check` **35 项全部通过**；`tools/deadcode.py` 0 处死码。
+本地真机构建（`--build 14`）产物含 `tools/sf-fonts.sh`（12,031 B，755）与
+`tools/probe_device.sh`（4,394 B，755）。
+
 ## 2026-12-13（十）　删掉热切换；火狐接入（Gecko 名单）恢复
 
 ### 一、热切换（LSPosed APK）按主人令删除

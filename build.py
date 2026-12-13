@@ -914,9 +914,23 @@ def swap_fonts(family: ET.Element, font_name: str, ladder: list[dict],
                keep_languages: frozenset[str] = frozenset()) -> None:
     """CJK 语言区：删掉旧主字体与度量空壳；清空了的族换成主字体单字件，还有别的字件的族一个不动。
 
-    真机实测（ColorOS 16，26.10.7.4.98）：把主字体（supportedAxes）前置进 NotoSansCJK 的 .ttc 族、
-    Hentaigana 族，也就是同一族里混 supportedAxes 字件与带 index/weight 的字件，开机卡第一屏重启；
-    去掉这三处前置后正常开机。所以语言区族只能是纯主字体，或原样不动，不许混。
+    真机观察（ColorOS 16，26.10.7.4.98）：把主字体（supportedAxes）前置进 NotoSansCJK 的 .ttc 族、
+    Hentaigana 族时开机卡第一屏；撤掉这三处前置后能开机。
+
+    ★ 2026-12-13 主人纠正，这一条**必须照实写**：这是「撤掉后就好了」的**相关性**，不是根因。
+      撤掉那三处同时变了三个变量，一个都没分离验证：
+        ① 族内**顺序**（前置 → 不前置）
+        ② 族内**条目数**（多一条 supportedAxes 字件）
+        ③ **写法混用**（supportedAxes 与 index/weight 同族）
+      主人自己也说「排序这个我也是猜的」。所以下面「不许混」是**当前保守取法**，不是已证因果。
+
+    源码侧能查到的是（aosp-mirror/platform_frameworks_base，`FontFamily.java`）：
+      `analyzeAndResolveVariableType()` 在 `fonts.size() == 1` 时调
+      `FontFileUtil.getSupportedAxes(buffer, ttcIndex)`；后者在 `TTC_TAG` 分支里按
+      `ttcIndex` 取 `0x0C + 4*index` 处的 face 偏移，找不到 `fvar` 就返回空集。
+      ⇒ 混族时那个「用 supportedAxes 声明的字件」**是否真读到 fvar**、
+      以及 `.ttc` 的 index 语义会不会串到别的 face 上，**是可疑点但不是已证因**。
+    要证它，得造一个只改排序、条目数与写法都不变的对照包去真机试。
     不丢覆盖：单字件族在文件里排在 Noto 同语言族之前，同语言缺字仍先落主字体。
 
     `keep_languages`：这一族带的语言里有本包**一个码位都没有**的那种（现在只有 ko，母版
@@ -1469,6 +1483,13 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         for path in sorted((ROOT / "module").rglob("*")):
             if path.is_file() and path.name != "module.prop":
                 destination.write(path, path.relative_to(ROOT / "module").as_posix())
+        # 真机判据脚本随包走：`tools/` 不进包（那是仓库工具），但这两条是**在手机上跑**的，
+        # 只存在于仓库里就等于「主人拿不到」。用户实测反馈过 `cp .../tools/sf-fonts.sh` 报
+        # No such file or directory——那条路本来就不存在。
+        for _probe_name in ("sf-fonts.sh", "probe_device.sh"):
+            _src = ROOT / "tools" / _probe_name
+            if _src.is_file():
+                destination.writestr(f"tools/{_probe_name}", _src.read_bytes())
         destination.write(ROOT / "LICENSES.md", "LICENSES.md")
         if "LICENSES.md" in archive.namelist():  # 基础包归属说明，只取文本不取代码
             destination.writestr("licenses/MFGA-base-LICENSES.md", archive.read("LICENSES.md"))
@@ -1730,8 +1751,10 @@ def fonts_xml():
                 if UNWANTED_FONTS.search((node.text or "").strip())], "配置里还留着不要的厂商字体"
     assert all(family.findall("font") for family in root.findall("family")), "有空家族节点"
     assert [f.get("lang") for f in root.findall("family") if f.get("lang") == "zh"] == ["zh"], "zh 语言区应保留"
-    # 真机只实测了语言区混族卡开机；这里对全部族一视同仁，是保守护栏（命名族 / 默认族 / 匿名族 /
-    # 语言区）。哪天确需混写，先拿证据改这条，不要绕过它。
+    # 真机只实测了**语言区**混族卡开机，而且「撤掉就好了」——顺序/条目数/写法三变量没分离，
+    # 根因未定（2026-12-13 主人纠正）。这里对全部族一视同仁，是保守护栏，不是已证规律
+    # （命名族 / 默认族 / 匿名族 / 语言区）。哪天确需混写，先拿证据改这条，不要绕过它；
+    # 要证这条，实验设计是「只改排序，条目数与写法都不变」。
     for family in root.findall("family"):
         kinds = {node.get("supportedAxes") is not None for node in family.findall("font")}
         assert len(kinds) == 1, f"族 {family.attrib} 混了 supportedAxes 字件与普通字件（真机实测语言区会卡开机）"
@@ -2183,6 +2206,25 @@ def coverage_ledger():
         # 补充字库汉字区为零这件事要在台账里看得见（它是「招牌靠设备兜底」的根源），
         # 做法是断言这七支里至少有一支被统计进 cmap 并集——否则说明统计根本没读到它们。
         assert len(covered) > 20000, f"只统计到 {len(covered)} 个码位，补充字库没进统计"
+
+
+@check
+def probe_scripts_packaged():
+    """两条真机判据脚本必须在包里，且路径就是 `tools/`——主人照着文档 `cp` 才拿得到。
+
+    2026-12-13 真机反馈：`cp /data/adb/modules/selffont/tools/sf-fonts.sh` 报
+    `No such file or directory`。原因不是没装，是那时打包只收 `module/` 下的文件，
+    `tools/` 整个目录根本不进包。脚本写在仓库里、文档里让人去手机上跑，却进不了包，
+    等于这条判据对真机永远不可达。
+    """
+    for name in ("sf-fonts.sh", "probe_device.sh"):
+        src = ROOT / "tools" / name
+        assert src.is_file(), f"缺 tools/{name}"
+        body = src.read_text(encoding="utf-8")
+        assert body.startswith("#!"), f"tools/{name} 没有 shebang"
+        # 必须在打包函数里被点名，否则又回到「只在仓库里」。
+        assert f'"{name}"' in (ROOT / "build.py").read_text(encoding="utf-8"), \
+            f"tools/{name} 没进打包清单"
 
 
 @check

@@ -25,8 +25,7 @@
 R=${SELFFONT_ROOT:-}                                   # 夹具用的根前缀；真机为空
 FAKE=${SELFFONT_FAKE_ROOT:-0}
 MARK=Selffont-                                         # 插入行与字件的共同标记
-MODS=${R}${SELFFONT_MODULES:-/data/adb/modules}
-MOD=$MODS/selffont
+MOD=${R}${SELFFONT_MODULES:-/data/adb/modules}/selffont
 STATE=$R${SELFFONT_SKIA_STATE:-/data/adb/selffont-skia.state}
 SELFTEST=$R/data/adb/selffont-selftest.log
 WITH_LOG=0
@@ -169,7 +168,35 @@ if [ "$TOTAL" = 0 ]; then
     say '先打开出问题的那一页，再跑一次这条命令。'
 fi
 
-hr '④ 排除列表（被排除的应用会拿到干净命名空间）'
+hr '④ 本模块的挂载点（这条决定 NyaZygisk 的字体救援会不会命中）'
+# NyaZygisk loader/src/injector/module.cpp 的 abort_zygote_unmount() 里有一条救援：
+#   trace.target.find("/font") != npos  ⇒ 有字体覆盖，**取消**卸载 zygote 的模块挂载
+# 只检查这一个子串。所以：挂载点里有 /system/fonts（含 /font）才会拦住；
+# 如果模块只让 /system/etc/fonts.xml 露出来而 /system/fonts 被别的东西盖住，
+# 救援不命中，zygote 与它的 sandboxed 子进程就被摘成干净视图，网页回到原厂字。
+# mount 一律只读（不 -a 也不要权限之外的动作）。
+if command -v mount >/dev/null 2>&1; then
+    _mp=$(mount 2>/dev/null | grep -F selffont || true)
+    if [ -n "$_mp" ]; then
+        printf '%s\n' "$_mp" | while IFS= read -r line; do say "$line"; done
+        _hasfont=0
+        printf '%s\n' "$_mp" | grep -qE '/system/fonts|/font' && _hasfont=1
+        if [ "$_hasfont" = 1 ]; then
+            say "⇒ 含 /font：NyaZygisk 的字体救援**应该**命中（abort zygote unmount）"
+        else
+            say "⇒ 不含 /font：救援**不会**命中，zygote 与网页子进程会被摘成干净视图"
+        fi
+    else
+        say '[读不到] mount 输出里没有 selffont 字样（可能用了 overlay/别的挂法）'
+        say '  改看 /proc/self/mountinfo：'
+        grep -F selffont "$R/proc/self/mountinfo" 2>/dev/null | head -n 10 \
+            | while IFS= read -r line; do printf '    %s\n' "$line"; done
+    fi
+else
+    say '没有 mount 命令'
+fi
+
+hr '⑤ 排除列表（被排除的应用会拿到干净命名空间）'
 CFG=$R/data/system_de/nyazygisk/config.prop
 if [ -f "$CFG" ]; then
     got=0
@@ -185,7 +212,7 @@ else
 fi
 
 ST=$(state_eff)
-hr '⑤ 结论'
+hr '⑥ 结论'
 if [ ! -f "$R/system/etc/fonts.xml" ]; then
     say '这机器没有 /system/etc/fonts.xml：Skia 那条路不存在，网页字体只由框架配置与页面自己决定。'
     say '系统界面换了字而网页没换时，先抓页面自己指定了什么家族（devtools 的 computed font-family）。'
@@ -199,9 +226,13 @@ elif [ "$TOTAL" = 0 ]; then
     say "模块已挂上（$OWN 行），但这次没看到网页渲染进程：先打开出问题的那一页再跑一次。"
 elif [ "$BLIND" -gt 0 ]; then
     say "网页进程看不见模块挂载（$BLIND/$TOTAL）：问题在命名空间，不在字体文件。"
+    if [ "${_hasfont:-0}" != 1 ]; then
+        say '而且 ④ 显示模块挂载点里没有 /font 子串 ⇒ NyaZygisk 的字体救援不会命中。'
+        say '这解释了「系统界面换字、网页不换」：网页子进程拿到的是干净命名空间。'
+    fi
     say 'Zygisk 实现清理子进程挂载时只按挂载来源判，不认识字体覆盖（NyaZygisk 2.7 起的「子进程再扫一遍」就是这条），'
     say '渲染进程读到的仍是原厂 /system/etc/fonts.xml，所以网页保持原样、系统界面却换了字。'
-    say '先查那个应用的「卸载模块」与 ④ 的 exclude_unmount；改完重启该应用即可，不必重启整机。'
+    say '先查那个应用的「卸载模块」与 ⑤ 的 exclude_unmount；改完重启该应用即可，不必重启整机。'
 else
     say "网页进程看得见模块挂载（$SEEN/$TOTAL），$MARK 行也插在 /system/etc/fonts.xml 里。"
     say '那么问题在选择：页面 CSS 指定的家族，或网页自带 webfont（@font-face）优先于系统字体。'
@@ -209,7 +240,7 @@ else
 fi
 
 if [ "$WITH_LOG" = 1 ]; then
-    hr '⑥ 挂载相关 logcat（只读）'
+    hr '⑦ 挂载相关 logcat（只读）'
     if command -v logcat >/dev/null; then
         logcat -d -v brief | grep -iE 'ZygiskContext|zygiskd|MountNamespace|unmount|fonts\.xml' | tail -n 40
     else
