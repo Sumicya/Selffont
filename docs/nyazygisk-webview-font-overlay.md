@@ -124,9 +124,9 @@ loader/src/injector/module.cpp  +30 -0
 - 不是字体文件：同一批字件在系统界面被正常使用。
 - 不是 `skia` 开关：`/system/etc/fonts.xml` 里我们的行确实写进去了（2 行，10/10 字件可读）。
 
-## 推测的原因（请确认）
+## 为什么 `/font` 豁免救不了
 
-`loader/src/injector/module.cpp` 里那条 `/font` 救援（`abort_zygote_unmount()`）：
+`module.cpp` 的 `abort_zygote_unmount()` 里确实有一条字体豁免：
 
 ```cpp
 bool has_font_overlay = std::any_of(traces.begin(), traces.end(), [](const mount_info &trace) {
@@ -138,43 +138,19 @@ if (has_font_overlay) {
 }
 ```
 
-看起来**只保护 zygote 自己**，因为它只在 `nativeForkAndSpecialize_pre` 这条路上被调用。
-而 `webview_zygote` 走的是另一条：
-
-`module.cpp:547`
-```cpp
-if (process != nullptr && strcmp(process, "webview_zygote") == 0) {
-    flags |= DO_REVERT_UNMOUNT;
-}
-```
-
-这个标志在 `loader/src/injector/hook.cpp` 的 `unshare` 钩子里生效（`:164-174`）：
-
-```cpp
-if (should_unmount) {
-    if (!is_zygote_clean) {
-        ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
-    }
-    clean_after_unshare = true;
-}
-...
-if (ret == 0 && clean_after_unshare) {
-    ZygiskContext::clean_module_mount_traces();
-}
-```
-
-而 `clean_module_mount_traces()`（`module.cpp:772`）里**没有任何字体豁免**：
+但这**只保护 zygote 自己**——它只在 `nativeForkAndSpecialize_pre` 这条路上被调用。
+`webview_zygote` 走的是 `app_specialize_pre` 里的 `DO_REVERT_UNMOUNT`（`module.cpp:547`），
+而 `d09fb454` 新增的 `clean_module_mount_traces()` 发生在**子进程 unshare 之后**，
+是另一条路径，绕过了上面那个豁免：
 
 ```cpp
 auto traces = check_zygote_traces(g_ctx->info_flags, 0);
 if (traces.empty()) return false;
+if (mount(nullptr, "/", nullptr, MS_SLAVE | MS_REC, nullptr) != 0) { ...; return false; }
 for (const auto &trace : traces) {
-    umount2(trace.target.c_str(), MNT_DETACH);   // 无条件
+    umount2(trace.target.c_str(), MNT_DETACH);   // 无条件，不查 /font
 }
 ```
-
-所以只要进程是 `webview_zygote`，字体覆盖就必定被摘掉，
-上面那条 `/font` 救援根本走不到。
 
 ## 期望行为
 
