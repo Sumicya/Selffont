@@ -22,6 +22,101 @@
 ⑤ config.prop 无 exclude_apps、无 exclude_unmount
 ```
 
+## 版本对照（439 能通，447 不通）——源码级差异
+
+439 = 最新 GH release **v2.7**（2026-12-06，提交 `1bb0d706`）。
+447 = TG 频道构建，晚于 v2.7，包含 main 上的新改动。
+
+同一函数 `loader/src/injector/hook.cpp` 的 `unshare` 钩子，两个版本对比：
+
+**v2.7（439，`1bb0d706`）**
+
+```cpp
+DCL_HOOK_FUNC(static int, unshare, int flags) {
+    int saved_errno = errno;
+    if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE)) {
+        bool should_unmount = !(g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) &&
+                              (g_ctx->flags & DO_REVERT_UNMOUNT);
+        if (!should_unmount && g_hook->zygote_unmounted_times > 0) {
+            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
+        }
+        bool is_zygote_clean =
+            g_hook->zygote_unmounted_times > 0 && g_hook->zygote_traces.size() == 0;
+        if (should_unmount && !is_zygote_clean) {
+            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
+        }
+    }
+    errno = saved_errno;
+    return old_unshare(flags);      // ← 之后什么都不做
+}
+```
+
+**main（447 及之后）**
+
+```cpp
+DCL_HOOK_FUNC(static int, unshare, int flags) {
+    int saved_errno = errno;
+    bool clean_after_unshare = false;                                    // ← 新增
+    if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE)) {
+        bool should_unmount = ...;
+        if (!should_unmount && g_hook->zygote_unmounted_times > 0) {
+            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
+        }
+        bool is_zygote_clean = ...;
+        if (should_unmount) {
+            if (!is_zygote_clean) {
+                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
+            }
+            clean_after_unshare = true;                                  // ← 新增
+        }
+    }
+    errno = saved_errno;
+    const int ret = old_unshare(flags);
+    if (ret == 0 && clean_after_unshare) {                               // ← 新增
+        ZygiskContext::clean_module_mount_traces();                      // ← 新增
+    }
+    return ret;
+}
+```
+
+**差异的意义**：
+
+- v2.7 只做 `setns()` 到事先缓存好的干净命名空间（`MountNamespace::Clean`）。
+  而 `abort_zygote_unmount()` 里的 `/font` 救援会让 zygote 的卸载被取消，
+  `zygiskd/src/mount.rs` 生成那个缓存命名空间时**没有摘干净的字体覆盖**，
+  所以 setns 过去仍能看到 `/system/fonts`。
+- main 新增的 `clean_module_mount_traces()` 是**进入 unshare 之后主动 `umount2()`**，
+  逐个摘 `check_zygote_traces()` 找到的模块挂载，**没有任何字体豁免**。
+  这一层绕过了 `/font` 救援，于是 WebView 子进程再也看不到字体覆盖。
+
+`clean_module_mount_traces()` 在 v2.7 的 `module.cpp` 里**不存在**（全文 grep 无此符号）。
+
+### 回归点：`d09fb454`（2026-12-13，PR #91）
+
+```
+fix(monitor,injector): add cooperative bootstrap deadline and isolate late mount cleanup (#91)
+loader/src/injector/hook.cpp    +18 -3
+loader/src/injector/module.cpp  +30 -0
+```
+
+该提交的 patch 里新增的正是这几行：
+
+```diff
++    bool clean_after_unshare = false;
++            clean_after_unshare = true;
++    if (ret == 0 && clean_after_unshare) {
++        ZygiskContext::clean_module_mount_traces();
+```
+
+`module.cpp` 的 `+30` 就是 `clean_module_mount_traces()` 这个函数本身。
+
+⇒ **回归点是 `d09fb454`，不是 `webview_zygote → DO_REVERT_UNMOUNT`**
+（那条 v2.7 就有，439 上能正常显示替换后的字体）。
+
+这个提交的意图（从注释看）是修「模块在扫描轮次跑完之后才 bind-mount 上去，于是
+在 DenyList 进程里仍然可见」这一类**泄漏**。代价是：**任何在扫描之后挂载的覆盖都会被摘**，
+字体模块正好属于这一类，而 `clean_module_mount_traces()` 里没有 `/font` 豁免。
+
 ## 已排除的
 
 - 不是排除列表：`config.prop` 里 `exclude_apps` / `exclude_unmount` 都没有，WebUI 里也没排除该应用。
@@ -94,8 +189,9 @@ for (const auto &trace : traces) {
 
 ## 环境
 
-- NyaZygisk：由 TG 频道构建，构建号 `447`（不在 GitHub release 列表里，无法对应到具体提交）
-- 上一版 `439`（同渠道）上 WebView 里汉字**是**被替换的，说明这条路曾经能通
+- NyaZygisk `439` = **最新 GH release v2.7**（2026-12-06，`1bb0d706`）——此版本上 WebView 里汉字**是**被替换的
+- NyaZygisk `447` = TG 频道构建，晚于 v2.7（具体提交未知）
+- 结论：这是 **v2.7 之后的回归**，回归点在 `unshare` 钩子新增的 `clean_after_unshare` 分支
 - KernelSU，ColorOS 17.0，Android SDK 37，arm64-v8a
 
 如果需要，我可以补 `logcat`（`ZygiskContext|zygiskd|MountNamespace|unmount` 过滤）或指定提交下的复现脚本。
