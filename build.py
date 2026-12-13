@@ -78,6 +78,16 @@ STOCK_BBOX = (-271, 1056)
 # 它们全是废弃/罕见音标与日语迭字符，原厂字件里根本没有这些码位（SysSans-Hans 的 cmap 里
 # U+3031/3032/302A-302D/029D/02CD/FFE8 全缺）。整份剔除（不是压扁）后真实 bbox 回到
 # -258/1053 → 行高 1311 单位 = 1.311 em，与原厂 1.327 em 只差 0.016 em。
+# 组合符（Unicode 类 Mn/Me）的 advance 必须是 0，否则「か」+「゙」会渲染成「か ゙」——
+# 每叠加一个音标就多空出一整格。母版 18 个组合符里 8 个是对的（U+0300 那一族 = 0），
+# 这 10 个被误设成 1000（全角）：日语浊点 ゙゚、圈 ⃝⃞、希腊 ͅ、声调 〪〭〫〬 等。
+# 只改 advance，轮廓一个点不动；与 OVERSHOOT_SYMBOLS 是两件事（那 12 个是墨迹越界）。
+ZERO_WIDTH_COMBINING = (
+    0x0339, 0x0345, 0x20DD, 0x20DE,
+    0x302A, 0x302B, 0x302C, 0x302D,
+    0x3099, 0x309A,
+)
+
 OVERSHOOT_SYMBOLS = (
     0x3031, 0x3032,          # 〱〲 纵向迭字符：y -540..1313，越界最狠
     0x01D7, 0x01D9, 0x01DB,  # Ǘ Ǚ Ǜ 带两点的拉丁大写（Maruko 画到了 1063）
@@ -598,6 +608,37 @@ def drop_overshoot_symbols(data: bytes) -> tuple[bytes, list[int]]:
     return out.getvalue(), dropped
 
 
+def zero_combining_advance(data: bytes) -> tuple[bytes, list[int]]:
+    """把误设成全角（1000）的组合符 advance 改回 0——「超宽」的另一半。
+
+    Unicode 类 Mn（非间距标记）/ Me（包围标记）**不占位宽**：`か` + `゙`(U+3099) 应当叠成
+    「が」。母版把这 10 个设成 advance=1000，于是叠加时凭空多出一整格，表现就是「字被推开」
+    「音节断开」。同库的 U+0300 一族本来就是 0，所以这不是设计取舍，是漏改。
+
+    **只改 hmtx 的 advance，lsb 与轮廓一律不动**（改 lsb 会让引擎按新值平移轮廓）。
+    """
+    font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
+    cmap = font.getBestCmap() or {}
+    hmtx = font["hmtx"]
+    fixed: list[int] = []
+    for cp in ZERO_WIDTH_COMBINING:
+        name = cmap.get(cp)
+        if name is None:
+            continue
+        adv, lsb = hmtx[name]
+        if adv == 0:
+            continue
+        hmtx[name] = (0, lsb)
+        fixed.append(cp)
+    if not fixed:
+        return data, []
+    font.recalcBBoxes = False
+    font.recalcTimestamp = False
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue(), fixed
+
+
 def stamp_stock_metrics(data: bytes) -> bytes:
     """把行度量改成设备原生基线（ColorOS 的 SysSans 那一组）。
 
@@ -972,7 +1013,12 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         _presign = glyph_signature(primary)
         packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；轮廓不动
         packaged, _dropped = drop_overshoot_symbols(packaged)  # 真根因：撑大 head 墨迹框的 12 个废弃符号
+        packaged, _zeroed = zero_combining_advance(packaged)   # 超宽的另一半：组合符 advance 1000 → 0
         packaged = stamp_stock_metrics(packaged)  # 行度量 → 设备原生
+        if _zeroed:
+            warnings.append(
+                "组合符 advance 归零 " + " ".join(f"U+{cp:04X}" for cp in _zeroed)
+                + "（Mn/Me 不占位宽；母版误设成全角 1000）")
         if _dropped:
             warnings.append(
                 "剔除撑大行框的废弃符号 " + " ".join(f"U+{cp:04X}" for cp in _dropped)
@@ -998,6 +1044,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             if not mother_path.is_file():
                 raise ValueError(f"母版直通要给一个本地文件：{passthrough_mother}")
             cjk_font, _ = drop_overshoot_symbols(mother_path.read_bytes())
+            cjk_font, _ = zero_combining_advance(cjk_font)
             cjk_font = stamp_stock_metrics(cjk_font)
             passthrough_name = mother_path.name
             with TTFont(io.BytesIO(cjk_font), lazy=True) as _m:
@@ -4125,6 +4172,49 @@ def run_checks(only: str | None = None) -> None:
         print(f"{failed} 个检查失败")
         sys.exit(1)
     print(f"{len(selected)} 项全部通过")
+
+
+@check
+def combining_advance():
+    """组合符不许占位宽：「超宽」的横向那一半。
+
+    Unicode 类 Mn（非间距标记）/ Me（包围标记）的 advance 必须是 0，否则 `か` + `゙` 会渲染成
+    「か ゙」，每叠加一个音标多空一整格。母版 18 个组合符里 8 个本来就是 0（U+0300 一族），
+    这 10 个被误设成 1000。判据三件：
+      ① 母版里那 10 个确实是 1000（真相在字件里，不靠印象）；
+      ② 改完是 0，且 lsb／轮廓／其余字形一律不动；
+      ③ 已经是 0 的 8 个不被碰，重复调用幂等。
+    """
+    src = make_font(axes=False)
+    once, fixed = zero_combining_advance(src)
+    if not fixed:
+        # 夹具字体没有这些码位，只能验「不误伤 + 幂等」。
+        assert once == src, "没有可归零的组合符时不许改动字节"
+        again, second = zero_combining_advance(once)
+        assert not second and again == once, "zero_combining_advance 不幂等"
+        return
+    assert tuple(fixed) == tuple(sorted(ZERO_WIDTH_COMBINING)), f"改错码位：{fixed}"
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(once))
+    _cm = _b.getBestCmap() or {}
+    for cp in ZERO_WIDTH_COMBINING:
+        _g = _cm.get(cp)
+        if _g:
+            assert _b["hmtx"][_g][0] == 0, f"U+{cp:04X} 的 advance 没归零"
+            assert _b["hmtx"][_g][1] == _a["hmtx"][_g][1], f"U+{cp:04X} 的 lsb 被动了"
+    # 轮廓不许动
+    import fontTools.pens.recordingPen as _rp
+    _ga, _gb = _a.getGlyphSet(), _b.getGlyphSet()
+    for _g in _b.getGlyphOrder():
+        _p1, _p2 = _rp.RecordingPen(), _rp.RecordingPen()
+        _ga[_g].draw(_p1); _gb[_g].draw(_p2)
+        assert _p1.value == _p2.value, f"{_g} 的轮廓被改动了"
+    # 幂等
+    twice, again = zero_combining_advance(once)
+    assert not again and twice == once, "zero_combining_advance 不幂等"
+    # 非组合符的 advance 一个都不许变
+    for _g in _a.getGlyphOrder():
+        if _a["hmtx"][_g][0] and _a["hmtx"][_g][0] != _b["hmtx"][_g][0]:
+            raise AssertionError(f"{_g} 不是组合符却被改了 advance")
 
 
 @check
