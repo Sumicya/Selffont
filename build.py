@@ -1191,7 +1191,20 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
 
     # 母版直通且没显式给 --font：主字体就是母版本人，不再去默认源下一份一模一样的字节。
     # 安装名仍用 PRIMARY_NAME（Selffont-…），不沿用母版原名：设备 /system/fonts 里可能本来就有
-    primary_is_mother = font is None and bool(passthrough_mother)
+    # 2026-12-13 真机复现出来的坑：`--font X --passthrough-mother X`（同一个文件）时
+    # primary_is_mother 为 False，于是 X 被写进包两遍（19,976,088 与 19,976,172 字节，
+    # 差 84 —— 一份过了 prune 一份没过），解包时同名冲突。判据不能只看「font 是不是 None」，
+    # 还要看「两份指向的是不是同一份字节」。
+    _same_source = False
+    if font and passthrough_mother and str(font) == str(passthrough_mother):
+        _same_source = True
+    else:
+        try:
+            if font and passthrough_mother:
+                _same_source = Path(font).read_bytes() == Path(passthrough_mother).read_bytes()
+        except OSError:
+            _same_source = False
+    primary_is_mother = (font is None or _same_source) and bool(passthrough_mother)
     if primary_is_mother:
         primary = Path(passthrough_mother).read_bytes()
         name = PRIMARY_NAME
@@ -1503,6 +1516,13 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
     with zipfile.ZipFile(output) as final:
         if final.testzip():
             raise ValueError("输出 zip 损坏")
+        # 重名成员一律拒包。2026-12-13 真机复现：`--font X --passthrough-mother X` 时
+        # X 被写两遍（19,976,088 与 19,976,172 字节，差 84 —— 一份过了 prune 一份没过），
+        # 真机解包要人确认覆盖。这道闸放在**出包收尾**，所有路径都过它。
+        _names = final.namelist()
+        _dup = sorted({n for n in _names if _names.count(n) > 1})
+        if _dup:
+            raise ValueError(f"包里有重名成员（解包会冲突）：{_dup[:3]}")
 
 
 # ================================================================ 内建自检（--check）
@@ -2210,6 +2230,63 @@ def coverage_ledger():
         # 补充字库汉字区为零这件事要在台账里看得见（它是「招牌靠设备兜底」的根源），
         # 做法是断言这七支里至少有一支被统计进 cmap 并集——否则说明统计根本没读到它们。
         assert len(covered) > 20000, f"只统计到 {len(covered)} 个码位，补充字库没进统计"
+
+
+@check
+def exp_family_order_tool():
+    """对照实验工具必须真的只动顺序：族集合、成员集合、其余字节一律不变。
+
+    2026-12-13 做这个实验时踩到两个坑，都钉在这里：
+      ① 判据按夹具写（「lang 含 zh + 单字体」）——真机产物里那种族有 4 个且交错，
+         挪任何一个都不构成干净对照。真机形状是**无名族**（下标 1，紧跟 sans-serif）。
+      ② 判据用「非 Roboto/Droid」筛本包字件——配置里几十个 Noto/MFGA 补字件也满足，
+         当场报了 32 个名字。只能按安装名前缀 `Selffont-` 认。
+    """
+    tool = ROOT / "tools/exp_family_order.py"
+    assert tool.is_file(), "缺 tools/exp_family_order.py"
+    body = tool.read_text(encoding="utf-8")
+    assert 'PREFIX = "Selffont-"' in body, "本包字件判据必须按安装名前缀认"
+    assert 'not f.get("lang")' in body, "要挪的是无名族（真机形状），不是 lang 族"
+    assert "family_fingerprint" in body and "族集合不变" in body, \
+        "必须断言挪位置不改族集合"
+
+
+@check
+def no_duplicate_members():
+    """包里不许有重名成员——重名解包时要人确认覆盖，而且两份内容可能不同。
+
+    2026-12-13 真机复现：`--font X --passthrough-mother X`（同一个文件）时
+    `primary_is_mother` 只看 `font is None`，于是 X 被写进包两遍
+    （19,976,088 与 19,976,172 字节，差 84 —— 一份过了 prune 一份没过）。
+    这里钉两件：① 判据认「两份指向同一份字节」，不只认 font 为 None；
+    ② 出包路径的成员列表不许有重复名。
+    """
+    source = (ROOT / "build.py").read_text(encoding="utf-8")
+    assert "_same_source" in source and "(font is None or _same_source)" in source, \
+        "primary_is_mother 又退回「只看 font 是不是 None」了"
+    # 真出一遍包，检查成员唯一（用最小的夹具路径，不下载任何东西）
+    with sandbox() as tmp:
+        fonts_dir = tmp / "fonts"
+        fonts_dir.mkdir()
+        regular = fonts_dir / "P-Regular.ttf"
+        regular.write_bytes(make_font())
+        base, out = tmp / "base.zip", tmp / "out" / "Dup.zip"
+        base_zip(base, {"Roboto-Regular.ttf": make_carrier()})
+        # 关键：`--font` 与 `--passthrough-mother` 指向**同一份字节**（正是真机复现的用法）
+        # **必须是同一份字节**：真机复现就是 `--font X --passthrough-mother X`。
+        # 写成两份不同的夹具，旧判据下也不会重名，自检就白测了（2026-12-13 变异测试当场抓到）。
+        mother = fonts_dir / "Mother.ttf"
+        mother.write_bytes(make_font(family="Maruko Gothic CJKsc"))
+        # 主字体与母版**同一份字节**：真机复现就是 `--font X --passthrough-mother X`。
+        # 写成两份不同的夹具，旧判据下不会重名，自检就白测了（2026-12-13 变异测试当场抓到）。
+        regular.write_bytes(mother.read_bytes())
+        build(base=str(base), font=str(regular), passthrough_mother=str(mother),
+              output=out, build_num="1", day="1", date="26.1.1",
+              supplemental_font_sources=(), fixture=True)
+        with zipfile.ZipFile(out) as archive:
+            names = archive.namelist()
+        dup = {n for n in names if names.count(n) > 1}
+        assert not dup, f"包里有重名成员：{sorted(dup)[:3]}"
 
 
 @check

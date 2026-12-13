@@ -1,3 +1,59 @@
+## 2026-12-13（十四）　卡开机对照实验工具；意外揪出「同名字件进包两遍」
+
+### 一、`tools/exp_family_order.py`：只挪顺序的对照实验
+
+主人问「为什么插在 noto 前会卡开机」，并当场纠正：「卡开机只能确定是排序（这个我也是猜的）
+不能确定根因」。所以造两份包，**族集合完全相同**，唯一差异是「本包字件所在的无名族」的位置：
+
+- **A（原样）** 族下标 1——紧跟 `sans-serif` 之后，远排在 `lang=zh-Hans` 等语言区族（下标 120+）之前；
+- **B（`--to-end`）** 同一份族集合，把它挪到 194 个族的最后。
+
+判读：刷 A 能开机、刷 B 卡开机 ⇒ 排序就是原因；反过来则排序不是原因。
+
+**做这个工具时踩到两个坑，都写进判据了**：
+
+1. 判据起初按夹具写（「`lang` 含 zh + 单字体」）。真机产物里那种族有 **4 个且互相交错**
+   （9/10/120/121），挪任何一个都不构成干净对照。
+   真机形状是**无名族**：族 1 `<family><font weight=400>Selffont-Maruko….ttf</font></family>`，
+   `configure_fonts()` 把原本 `supportedAxes="wght,ital"` 的可变 Roboto 换成了本包字件，**位置原地不动**。
+2. 判据又改成「无名族里非 Roboto/Droid 的单字体」——配置里几十个 `Noto*`/`MFGA`/`Unicode*`
+   补字件也满足，当场报了 **32 个名字**。只能按安装名前缀 `Selffont-` 认。
+
+产物校验：两份包成员集合相同（37 个），内容只有 `font_fallback.xml` 不同，
+194 个族的**多重集合相同**、顺序不同。
+
+### 二、意外揪出：`--font X --passthrough-mother X` 时同名字件进包两遍
+
+做对照包时 `zipfile` 报 `Duplicate name: system/fonts/MarukoGothicCJKsc-Regular.ttf`。
+查下来是真 bug：
+
+```python
+primary_is_mother = font is None and bool(passthrough_mother)   # 旧
+```
+
+只认「`--font` 没给」。给了 `--font X --passthrough-mother X`（**同一个文件**）时判 False，
+于是 X 进包两遍：**19,976,088 与 19,976,172 字节，差 84**（一份过了 `prune_blank_mappings`
+一份没过），包从 37 个成员涨到 38、体积从 42,968,309 涨到 62,944,404。真机解包要人确认覆盖。
+
+改成「两份指向同一份字节就算母版直通」：
+
+```python
+primary_is_mother = (font is None or _same_source) and bool(passthrough_mother)
+```
+
+两道闸：
+- `pack()` 收尾加硬断言——**任何出包路径**只要有重名成员就抛 `ValueError`；
+- 新增 `no_duplicate_members` 自检。
+
+**变异测试**（用真母版，不是夹具）：退回旧判据 → `闸炸了: 包里有重名成员（解包会冲突）：['system/fonts/M.ttf']`；
+修复后 → 37 个成员、零重名。**夹具路径打不中这个 bug**（`make_font()` 是合成字体，
+两份字节不同），这一点也写进自检注释了。
+
+### 三、自检
+
+`python3 build.py --check` **37 项全部通过**（35 → 37：新增 `no_duplicate_members`、
+`exp_family_order_tool`）；`tools/deadcode.py` 0 处死码。
+
 ## 2026-12-13（十三）　居中的最后一项：sTypoLineGap 从 0 改回原厂 200；两条无用软链删除；tools 全进包
 
 ### 一、`sTypoLineGap` 被写死成 0（真机 539 仍偏下，逐项比对才发现）
