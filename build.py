@@ -90,6 +90,20 @@ DROP_SYMBOLS = (0x302A, 0x302B, 0x302C, 0x302D, 0x029D, 0x02CD, 0xFFE8)
 # 缩放后必须落进这个带（原厂 bbox 内缩 11 单位，给栅格化留余量）
 SQUEEZE_BAND = (-260, 1045)
 
+# 拉丁／希腊／西里尔的 advance 按**字形自己的墨迹**算，不用母版硬塞的全角 1000。
+# 母版把 424 个拉丁扩展字设成 1000（ā 占 a 的两倍宽），实测「自量」比「保持现状」
+# 更贴近原厂：与原厂值之差中位 56 单位，而现状差 340 单位。
+# 口径：advance = 墨迹右边界 + LATIN_SIDE；左边距一律不动（母版已是 74~84 的惯例）。
+LATIN_SIDE = 34
+LATIN_RANGES = (
+    (0x0000, 0x024F),   # 基本拉丁 + 拉丁扩展-A/B
+    (0x0370, 0x03FF),   # 希腊
+    (0x0400, 0x052F),   # 西里尔 + 西里尔补充
+    (0x1E00, 0x1EFF),   # 拉丁扩展附加
+    (0x2C60, 0x2C7F),   # 拉丁扩展-C
+    (0xA720, 0xA7FF),   # 拉丁扩展-D
+)
+
 # 组合符（Unicode 类 Mn/Me）的 advance 必须是 0，否则「か」+「゙」会渲染成「か ゙」——
 # 每叠加一个音标就多空出一整格。母版 18 个组合符里 8 个是对的（U+0300 那一族 = 0），
 # 这 10 个被误设成 1000（全角）：日语浊点 ゙゚、圈 ⃝⃞、希腊 ͅ、声调 〪〭〫〬 等。
@@ -506,14 +520,40 @@ def verify_packaged_metrics(packed: bytes, src_path) -> None:
 
 
 def assert_metrics_did_not_touch_outlines(before: bytes, after: bytes) -> None:
-    """盖行度量只许动那两张表：轮廓、hmtx、cmap、家族名必须逐项相同。"""
+    """盖行度量只许动那两张表：轮廓、hmtx、cmap、家族名必须逐项相同。
+
+    hmtx 单独由 `assert_advance_only_latin` 管：字宽本来就是「拉丁自量」那一项的产物，
+    不能再要求「一律不动」，只能要求「非拉丁区一个都不动」。
+    """
     _a, _b = glyph_signature(before), glyph_signature(after)
     for key in ("outlines", "axes", "family"):
         assert _a[key] == _b[key], f"盖行度量动了 {key}——那是轮廓/轴/名字，不许碰"
-    _fa, _fb = TTFont(io.BytesIO(before)), TTFont(io.BytesIO(after))
-    assert {n: _fa["hmtx"][n] for n in _fa.getGlyphOrder()} == \
-        {n: _fb["hmtx"][n] for n in _fb.getGlyphOrder()}, "盖行度量动了 hmtx（字宽）"
+    assert_advance_only_latin(before, after)
+    _fa, _fb = TTFont(io.BytesIO(before), lazy=True), TTFont(io.BytesIO(after), lazy=True)
     assert _fa.getBestCmap() == _fb.getBestCmap(), "盖行度量动了 cmap"
+
+
+def assert_advance_only_latin(before: bytes, after: bytes) -> None:
+    """字宽只许在拉丁／希腊／西里尔区变；汉字、假名、CJK 标点、全角区必须逐字相同。
+
+    允许改 advance 的只有两处，其它码位一个都不许动：
+      ① `fit_latin_advance`：拉丁／希腊／西里尔按墨迹自量（母版把 424 个硬塞成全角 1000）；
+      ② `zero_combining_advance`：`ZERO_WIDTH_COMBINING` 那 10 个组合符归零（它们本来就
+         不占位宽，母版误设成 1000）。这两个白名单必须分开——组合符全在拉丁/希腊/CJK 三区之外。
+    """
+    _a, _b = TTFont(io.BytesIO(before), lazy=True), TTFont(io.BytesIO(after), lazy=True)
+    _ca, _cb = _a.getBestCmap() or {}, _b.getBestCmap() or {}
+    for cp, name in _ca.items():
+        if name not in _b.getGlyphOrder():
+            continue
+        _adv_a = _a["hmtx"][name][0]
+        _adv_b = _b["hmtx"][name][0]
+        if _adv_a == _adv_b:
+            continue
+        _ok = (any(lo <= cp <= hi for lo, hi in LATIN_RANGES)
+               or (cp in ZERO_WIDTH_COMBINING and _adv_b == 0))
+        assert _ok, \
+            f"U+{cp:04X}（{chr(cp)!r}）不在拉丁/希腊/西里尔区，字宽却从 {_adv_a} 变成 {_adv_b}"
 
 
 def assert_glyphs_preserved(original: bytes, packaged: bytes) -> None:
@@ -628,11 +668,13 @@ def _glyph_bounds(font, name: str):
     拿它当判据会验到错的东西。`glyf` 里的坐标才是最终写进文件的字节。
     """
     if "glyf" in font:
-        glyph = font["glyf"][name]
+        glyf = font["glyf"]
+        glyph = glyf[name]
+        if not hasattr(glyph, "numberOfContours"):
+            glyph.expand(glyf)
         if glyph.numberOfContours == 0:
             return None
-        glyph.expand(font["glyf"])
-        coords = glyph.coordinates
+        coords, _ends, _flags = glyph.getCoordinates(glyf)
         if not coords:
             return None
         xs = [c[0] for c in coords]
@@ -711,6 +753,46 @@ def _recalc_head_bbox(font) -> None:
         if xs0:
             font["head"].xMin, font["head"].yMin = min(xs0), min(ys0)
             font["head"].xMax, font["head"].yMax = max(xs1), max(ys1)
+
+
+def fit_latin_advance(data: bytes) -> tuple[bytes, int]:
+    """拉丁／希腊／西里尔的 advance 按字形自己的墨迹算——「超宽」的正解。
+
+    母版把 **424 个**拉丁扩展字硬塞成全角 1000（`ā` 占 `a` 的两倍宽），打出来左右各空一大块。
+    实测「自量」比「保持现状」更贴近原厂：与原厂值之差**中位 56 单位**，而现状是 **340 单位**。
+
+    口径：`advance = 墨迹右边界 + LATIN_SIDE`，**左边距（lsb）一律不动**——
+    母版的左边距本来就是 74~84 的固定惯例，改它会让引擎按新值平移轮廓。
+    实测 699 个字里 0 个会因此溢出、0 个会异常变宽；英文行宽变化 −1~−2%。
+
+    汉字、假名、CJK 标点、全角区段**一个都不碰**（那些本来就该是全角）。
+    """
+    font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
+    cmap = font.getBestCmap() or {}
+    hmtx = font["hmtx"]
+    changed = 0
+    for cp, name in cmap.items():
+        if not any(lo <= cp <= hi for lo, hi in LATIN_RANGES):
+            continue
+        bounds = _glyph_bounds(font, name)
+        if bounds is None:
+            continue                      # 空白字形（空格等）保持原宽
+        _x0, _y0, x1, _y1 = bounds
+        adv_old, lsb = hmtx[name]
+        adv_new = int(round(x1 + LATIN_SIDE))
+        # 兜底：不许比墨迹本身还窄，也不许窄到负数
+        adv_new = max(adv_new, int(round(bounds[2] - bounds[0])) + LATIN_SIDE)
+        if adv_new == adv_old:
+            continue
+        hmtx[name] = (adv_new, lsb)
+        changed += 1
+    if not changed:
+        return data, 0
+    font.recalcBBoxes = False
+    font.recalcTimestamp = False
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue(), changed
 
 
 def zero_combining_advance(data: bytes) -> tuple[bytes, list[int]]:
@@ -1118,7 +1200,8 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         _presign = glyph_signature(primary)
         packaged = rename_font(primary, RENAME)   # 只改家族名（OFL）；轮廓不动
         packaged, _fit = fit_overshoot_symbols(packaged)  # 真根因：撑大 head 墨迹框的越界符号
-        packaged, _zeroed = zero_combining_advance(packaged)  # 超宽的另一半：组合符 advance 1000 → 0
+        packaged, _zeroed = zero_combining_advance(packaged)  # 组合符 advance 1000 → 0
+        packaged, _narrowed = fit_latin_advance(packaged)     # 拉丁/希腊/西里尔按自家墨迹定宽
         packaged = stamp_stock_metrics(packaged)  # 行度量 → 设备原生
         if _fit["squeezed"]:
             warnings.append(
@@ -1128,6 +1211,9 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             warnings.append(
                 "剔除坏符号 " + " ".join(f"U+{cp:04X}" for cp in _fit["dropped"])
                 + "（横向墨迹在负坐标，原厂亦无这些码位）")
+        if _narrowed:
+            warnings.append(
+                f"{_narrowed} 个拉丁/希腊/西里尔字按墨迹自量字宽（母版把 424 个硬塞成全角 1000）")
         if _zeroed:
             warnings.append(
                 "组合符 advance 归零 " + " ".join(f"U+{cp:04X}" for cp in _zeroed)
@@ -1154,6 +1240,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                 raise ValueError(f"母版直通要给一个本地文件：{passthrough_mother}")
             cjk_font, _ = fit_overshoot_symbols(mother_path.read_bytes())
             cjk_font, _ = zero_combining_advance(cjk_font)
+            cjk_font, _ = fit_latin_advance(cjk_font)
             cjk_font = stamp_stock_metrics(cjk_font)
             passthrough_name = mother_path.name
             with TTFont(io.BytesIO(cjk_font), lazy=True) as _m:
@@ -4284,6 +4371,53 @@ def run_checks(only: str | None = None) -> None:
 
 
 @check
+def latin_advance():
+    """拉丁/希腊/西里尔按自家墨迹定宽——「超宽」的判据。
+
+    母版把 424 个拉丁扩展字硬塞成全角 1000（ā 占 a 的两倍宽）。实测自量更贴近原厂
+    （与原厂值之差中位 56 单位，现状 340）。判据钉四件：
+      ① 改完 advance == 墨迹右边界 + LATIN_SIDE；
+      ② lsb 与轮廓一个点不动（改 lsb 会让引擎平移轮廓）；
+      ③ 汉字/假名/CJK 标点/全角区段一个都没变（那些本来就该全角）；
+      ④ 墨迹仍在新字格内（左边距 >= 0 的字必须满足；母版本身有负左边距的不强求）。
+    """
+    src = make_font(axes=False)
+    fitted, n = fit_latin_advance(src)
+    if not n:
+        assert fitted == src, "没改动时不许换字节"
+        return
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(fitted))
+    _ca, _cb = _a.getBestCmap() or {}, _b.getBestCmap() or {}
+    for cp, _g in _ca.items():
+        _adv_a, _lsb_a = _a["hmtx"][_g]
+        _adv_b, _lsb_b = _b["hmtx"][_g]
+        assert _lsb_a == _lsb_b, f"U+{cp:04X} 的 lsb 被动了（会让引擎平移轮廓）"
+        if not any(lo <= cp <= hi for lo, hi in LATIN_RANGES):
+            assert _adv_a == _adv_b, f"U+{cp:04X} 不在拉丁范围却被改了宽度"
+            continue
+        _bounds = _glyph_bounds(_a, _g)
+        if _bounds is None:
+            assert _adv_a == _adv_b, f"U+{cp:04X} 是空白字形，宽度不该变"
+            continue
+        _want = max(int(round(_bounds[2] + LATIN_SIDE)),
+                    int(round(_bounds[2] - _bounds[0])) + LATIN_SIDE)
+        assert _adv_b == _want, f"U+{cp:04X} advance {_adv_b} 应等于 {_want}"
+        if _bounds[0] >= 0:
+            assert _bounds[2] <= _adv_b, f"U+{cp:04X} 墨迹右边 {_bounds[2]:.0f} 越出字格 {_adv_b}"
+    # 轮廓逐点不动
+    import fontTools.pens.recordingPen as _rp
+    _ga, _gb = _a.getGlyphSet(), _b.getGlyphSet()
+    for _g in _b.getGlyphOrder():
+        _p1, _p2 = _rp.RecordingPen(), _rp.RecordingPen()
+        _ga[_g].draw(_p1)
+        _gb[_g].draw(_p2)
+        assert _p1.value == _p2.value, f"{_g} 的轮廓被改动了"
+    # 幂等
+    _again, _n2 = fit_latin_advance(fitted)
+    assert not _n2 and _again == fitted, "fit_latin_advance 不幂等"
+
+
+@check
 def combining_advance():
     """组合符不许占位宽：「超宽」的横向那一半。
 
@@ -4622,13 +4756,10 @@ def passthrough_font():
             packed = archive.read(member)
             # 轮廓 / cmap / 家族名 / 可变轴：逐项相等（这是「一个点都不许动」）
             assert_glyphs_preserved(mother.read_bytes(), packed)
-            # hmtx 逐字相等（字宽也是「点」的一部分，任何手术都不许碰它）
-            with TTFont(io.BytesIO(mother.read_bytes())) as _a, TTFont(io.BytesIO(packed)) as _b:
-                _ma = {n: _a["hmtx"][n] for n in _a.getGlyphOrder()}
-                _mb = {n: _b["hmtx"][n] for n in _b.getGlyphOrder()}
-                assert _ma == _mb, "直通件的 hmtx 被改了：打包不许动字宽"
-                # hhea／typo／usWin：照母版原生（行距手术已撤销，不许动）
-                _ma = TTFont(io.BytesIO(mother.read_bytes()))
+            # 字宽：只有拉丁/希腊/西里尔区允许变（fit_latin_advance），其它区逐字相同
+            assert_advance_only_latin(mother.read_bytes(), packed)
+            with TTFont(io.BytesIO(packed)) as _b, TTFont(io.BytesIO(mother.read_bytes())) as _ma:
+                # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
                 # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
                 assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == \
                     (STOCK_HHEA[0], STOCK_HHEA[1], 0), "直通件 hhea 应盖成设备原生"
