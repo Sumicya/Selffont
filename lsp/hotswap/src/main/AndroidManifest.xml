@@ -1,4 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  热切换模块的入口页。LSPosed 模块本身不需要图标，但「装完在桌面上找不到、不知道有没有生效」
+  是真机上第一个卡点（从 LSPosed 管理器里翻模块名不算「能用」）。这里给一个只读状态页：
+  显示模块自带的字体能不能解出来、多大、以及当前进程里家族表换掉了多少个。
+
+  模块身份在 src/main/resources/META-INF/xposed/ 里（java_init.list / module.prop /
+  scope.list），不是在这里，所以本文件只加 Activity，不加 xposed 元数据。
+
+  勾选作用域仍然只在 LSPosed 管理器里做——模块自己不能给自己授权。
+-->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="Selffont 热切换" />
+
+    <application
+        android:allowBackup="false"
+        android:label="Selffont 热切换"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".StatusActivity"
+            android:exported="true"
+            android:label="Selffont 热切换">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
 </manifest>

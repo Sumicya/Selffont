@@ -103,14 +103,21 @@ jobs:
             --mother "work/${MOTHER_NAME}" \
             --out "$dest/selffont.ttf"
           echo "安装字 $(stat -c%s "$dest/selffont.ttf") B"
-          python - <<'PY'
+          PYTHONPATH="${GITHUB_WORKSPACE}" python - <<'PY'
           from fontTools.ttLib import TTFont
           import build
+          # ★ 2026-12-13：热切换的字与 Magisk 包同一链，行度量必须等于**设备原生**，
+          #   不是母版原生。母版 head bbox −549/1322 会把行框撑到 1.871 em（「字掉一半」）。
           f = TTFont("lsp/hotswap/src/main/assets/fonts/selffont.ttf")
-          hhea = (f["hhea"].ascent, f["hhea"].descent)
+          hhea = (f["hhea"].ascent, f["hhea"].descent, f["hhea"].lineGap)
           typo = (f["OS/2"].sTypoAscender, f["OS/2"].sTypoDescender)
-          assert hhea == build.MOTHER_HHEA and typo == build.MOTHER_TYPO, (hhea, typo)
-          print(f"行距 hhea={hhea} typo={typo}（母版原生）")
+          win = (f["OS/2"].usWinAscent, f["OS/2"].usWinDescent)
+          bbox = (f["head"].yMin, f["head"].yMax)
+          assert hhea == (*build.STOCK_HHEA, 0), (hhea, build.STOCK_HHEA)
+          assert typo == build.STOCK_TYPO, (typo, build.STOCK_TYPO)
+          assert win == build.STOCK_WIN, (win, build.STOCK_WIN)
+          assert bbox[0] >= build.STOCK_BBOX[0] - 2 and bbox[1] >= build.STOCK_BBOX[1] - 2, bbox
+          print(f"行度量 hhea={hhea} typo={typo} win={win} bbox={bbox}（设备原生）")
           PY
 
       - name: 编 APK（debug 签名，可直接装）
@@ -156,9 +163,9 @@ jobs:
           from fontTools.ttLib import TTFont
           import build
           f = TTFont("/tmp/apk-font.ttf")
-          hhea = (f["hhea"].ascent, f["hhea"].descent)
-          assert hhea == build.MOTHER_HHEA, (hhea, build.MOTHER_HHEA)
-          print("APK 内字体行距", hhea, "（母版原生）")
+          hhea = (f["hhea"].ascent, f["hhea"].descent, f["hhea"].lineGap)
+          assert hhea == (*build.STOCK_HHEA, 0), (hhea, build.STOCK_HHEA)
+          print("APK 内字体行度量", hhea, "（设备原生，与 Magisk 包同口径）")
           PY
           {
             echo "| 项 | 值 |"

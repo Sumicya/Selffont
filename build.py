@@ -4848,6 +4848,12 @@ def hotswap_same_font():
         "hotswap.yml 不该再引用已撤销的行距手术符号"
     assert "PYTHONPATH=" in yml, "验收 cwd 是 lsp，import build 必须带 PYTHONPATH"
     assert "编进与 Magisk 同份的安装字" in yml
+    # ★ 2026-12-13：验收断言曾经要求「行距 == 母版原生」，那会让热切换永远装不上修正版
+    #   （母版 head bbox −549/1322 → 行框 1.871 em → 字往下掉）。必须是设备原生。
+    assert "build.MOTHER_HHEA" not in yml, \
+        "hotswap.yml 还在验收母版行度量；热切换的字必须与 Magisk 包同口径（设备原生）"
+    assert "build.STOCK_HHEA" in yml, "hotswap.yml 应验收设备原生行度量"
+    assert "STOCK_BBOX" in yml, "hotswap.yml 应验收 head bbox 已收回带内"
     assert " > \"$dest/selffont.ttf\"" not in yml, "还在把母版原字节直接写进 assets"
     assert "setup-gradle@v4" not in yml, "hotswap.yml 还在用 node20 的 setup-gradle@v4"
     assert "setup-gradle@v5" in yml or "setup-gradle@v6" in yml, "热切换必须钉 node24 的 setup-gradle"
@@ -4856,7 +4862,15 @@ def hotswap_same_font():
     note = (ROOT / "lsp/hotswap/src/main/assets/fonts/README.txt").read_text(encoding="utf-8")
     assert "不是母版原字节" in note
     prep = (ROOT / "tools/prepare_install_ttf.py").read_text(encoding="utf-8")
-    assert "slim_mother" in prep and "fix_latin_kern" in prep and "drop_stray_ring" in prep
+    # ★ 2026-12-13：prepare_install_ttf 曾经自己拼一条链（slim_mother → fix_latin_kern →
+    #   drop_stray_ring），与打包器分叉——APK 里的字不含 533/534/535 三个修复。
+    #   现在必须直接调 build.py 的同名函数，且调用顺序与打包器一致。
+    for step in ("fit_overshoot_symbols", "zero_combining_advance",
+                 "fit_latin_advance", "stamp_stock_metrics", "prune_blank_mappings"):
+        assert step in prep, f"prepare_install_ttf 没走 {step}：热切换的字会与 Magisk 包不一致"
+    assert "slim_mother" not in prep, \
+        "prepare_install_ttf 不许再走 slim_mother：先缩 0.6 再按墨迹自量，比 Magisk 包窄一截"
+    assert "fix_latin_kern" not in prep, "同上：字偶距口径必须交给打包器"
     assert "normalize_metrics" not in prep, "prepare_install_ttf 不该再盖行框（行距手术已撤销）"
 
 

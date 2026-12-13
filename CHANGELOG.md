@@ -1,3 +1,47 @@
+## 2026-12-13（九）　热切换与 Magisk 包重新对齐；给热切换加状态页
+
+- **主人问「应该没有待办了」——有，而且是最要命的一个**：`tools/prepare_install_ttf.py`
+  （热切换 APK 编字体用的那条链）自己拼了 `slim_mother → fix_latin_kern → drop_stray_ring`，
+  **没有走 `build.py` 的打包链**。于是 533（越界符号缩小）、534（缩放不动点）、
+  535（拉丁自量）三个修复**一个都没进 APK**。实测差距：
+
+  | 项 | Magisk 包 535 | 热切换 APK（改前） |
+  | --- | --- | --- |
+  | head bbox | −260 / 1057（行高 1317） | **−549 / 1322（行高 1871）** |
+  | hhea | 1048 / −271 | **1160 / −288** |
+  | `ā` advance | 510 | **766** |
+  | 组合符 U+3099 | 0 | **1000** |
+  | 带外符号 | 0 个 | **12 个** |
+  | 仍是全角 1000 的拉丁字 | 0 个 | **175 个** |
+
+  ⇒ 装旧的 hotswap APK 等于把「字往下掉一半」「拉丁超宽」两个已修的 bug 装回去。
+- **修法：不自己拼链**。`prepare_install_ttf.py` 现在直接调 `build.py` 的同名函数，
+  顺序与打包器逐字一致：`fit_overshoot_symbols` → `zero_combining_advance` →
+  `fit_latin_advance` → `stamp_stock_metrics` → `prune_blank_mappings`。
+  实测输出与打包器**逐字节相同**（19,976,172 B），字宽表也逐字相同。
+  顺带把 `slim_mother` 那两处调用去掉：先乘 0.6 再按墨迹自量，会得到比 Magisk 包窄一截的字。
+- **`hotswap.yml` 的两个验收断言改口径**：原来断言「行距 == 母版原生」
+  （`build.MOTHER_HHEA`），那会让热切换**永远装不上**修正版。现在断言等于设备原生
+  （`STOCK_HHEA` / `STOCK_TYPO` / `STOCK_WIN`），并额外断言 head bbox 已收回 `STOCK_BBOX` 带内。
+- **热切换原来没有界面**：`AndroidManifest.xml` 里一个 Activity 都没有，所以装完在桌面上
+  **找不到任何图标**，只能在 LSPosed 管理器里翻模块名。新增 `StatusActivity` 只读状态页：
+  ① 本 APK 里 `assets/fonts/*.ttf` 的条目与字节数（证明字体真在包里）；
+  ② 解出来的缓存路径与大小；③ 本进程家族表现状；④ 三步启用说明（勾模块 → 勾作用域 →
+  强行停止目标 App）。它**只看不改**，作用域仍然只能在 LSPosed 管理器里勾。
+- **自检补两条**：`hotswap_same_font` 现在要求 `prepare_install_ttf` 里出现那五个函数名、
+  且**不许**出现 `slim_mother` / `fix_latin_kern`；`hotswap.yml` 不许再引用 `MOTHER_HHEA`。
+
+### NyaZygisk 与网页字体（主人问「ng 更新了，网页能用上字体吗」）
+
+- 查到 **PR #91 已合并**（`d09fb454`，2026-12-13 08:00Z）。但它改的是 init bridge 的
+  bootstrap 超时与 late mount 清理（`mount("/", MS_SLAVE|MS_REC)`），**不涉及字体**。
+- `loader/src/injector/module.cpp:547` 仍然把 `webview_zygote` 当 denylist 进程处理
+  （`DO_REVERT_UNMOUNT`），WebView 渲染进程照样拿不到字体覆盖。全仓搜 `font`
+  只命中 `abort_zygote_unmount()` 里那句「font overlay detected 就不摘」的保护，
+  那是保护 zygote 自己，不是给沙箱子进程放行。
+- ⇒ **网页字体仍然没修，不在本仓**。要么等上游专门改这一条，要么把浏览器从
+  NyaZygisk 的 `exclude_unmount` 里拿掉。
+
 ## 2026-12-13（八）　拉丁／希腊／西里尔按墨迹自量字宽；汉字区不动
 
 - **这一版修的是「横着超宽」**：母版把 **424 个拉丁扩展字硬塞成全角 1000**——`ā` 占 `a` 的两倍宽，
