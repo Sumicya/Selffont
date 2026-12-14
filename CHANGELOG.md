@@ -1,3 +1,72 @@
+## 2026-12-14（五）　行距探针；linebox 真机「看不出」的下一步
+
+### 一、主人说「我看不出来」——这不是结论，是缺读数
+
+linebox 包（`build-26.12.14.7.549`，`hhea/typo 974/−216`）刷完**肉眼分不出**。
+改动量是行高 1319 → 1190（0.13 em），@16px 约 2 px、@48px 约 6 px，
+在密排列表里确实容易看不出。**看不出不等于没生效，必须用读数判。**
+
+### 二、新增 `tools/probe_linebox.sh`（零 python、只读）
+
+复用了 `probe_metrics.sh` 已验过的 `od` 读表头实现（含 busybox 回退、
+`ttcf` 真字体偏移、表目录线性查找），只报四样东西：
+
+- `hhea` 的 ascent／descent／lineGap，及由此算出的**行高**与**框心**
+- `typo` 三项与行高
+- `fsSelection` 十六进制与 bit7（`USE_TYPO_METRICS`），并直接写明**引擎读哪张表**
+- `head` 的 yMin／yMax、框高、框心
+
+末尾给判定：`设备原生 / 562`、`linebox 实验`、`bboxcenter 实验`、
+`bboxstock 实验`、`decouple 实验`、`inkcenter 实验`、`母版原生（未盖章）`。
+
+**本地双验**（母版原件与 `decouple_metrics.py --variant linebox` 产出）：
+
+| 字件 | hhea | typo | fsSelection | head | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| 母版原件 | 1160 / −288 / 0（行高 1448、框心 436） | 880 / −120 / 0 | 0x0040（bit7=0） | −549 / 2406 | 母版原生（未盖章） |
+| linebox 件 | **974 / −216 / 0（行高 1190、框心 379）** | **974 / −216 / 0** | 0x0040（bit7=0） | −549 / 2406 | **linebox 实验** |
+
+两条读数与 fontTools 独立读出的值逐项相同，探针可信。
+
+### 三、待办（本仓不做的事 + 要做的事，一并记在这里）
+
+规范禁 `TODO.md`，未完成项一律并入本文件。
+
+**① 主人待办：用探针量手机上的字件（本仓无法代做）**
+
+```
+su -c 'sh /data/local/tmp/probe_linebox.sh'
+```
+
+看判定那一行。三种可能：
+
+- 报 `linebox 实验` → 包确实生效了，肉眼分不出是正常现象，行距问题到此为止：
+  974/−216 是历史真机判过的那一档，能给的都在这里。
+- 报 `设备原生 / 562` → **包没有生效**。先查
+  `/data/adb/modules/selffont/` 是否存在、模块是否被 `post-fs-data.sh` 自动停用
+  （`SELFFONT_MAX_BOOT_FAIL` 默认 1，一次卡开机就停用）、以及是否装了第二个模块目录。
+- 报 `bbox*` / `decouple` / `inkcenter` → 刷的是别的包，对不上号。
+
+**② 本仓待办：三个 `bbox*` 实验包还没出**
+
+`bboxcenter_test`／`bboxstock_test` 两个开关已进 `build.yml`（提交 `86e8c23`），
+但 `concurrency: selffont-build` 且 `cancel-in-progress: false`，连续 dispatch
+会互相顶掉（`49202452105` 已实测被 cancel）。要么串行等前一个跑完再触发，
+要么把并发组改成按输入区分。**未做，等主人点名。**
+
+**③ 本仓待办：从未验证过 OPPO 引擎读 hhea 还是 typo**
+
+`build.py` 里 2026-12-13 的注释说「OPPO 定制里 Minikin 的 FontMetrics 仍会把
+`sTypoLineGap` 计入行距」，但这一句**没有真机证据**，是当时为解释 539 偏下
+写下的推断。linebox 变体两表同值（都 974/−216），正好一次覆盖两种读法；
+若行距真的变了，这层不用再分。**若没变，下一步要单独试「只动 typo」与「只动 hhea」两包。**
+
+**④ 外部待办：`HSSkyBoy/NyaZygisk` 的 issue 提不了**
+
+本会话 `gh issue create --repo HSSkyBoy/NyaZygisk` 返回无权限（已试过，不再重试）。
+WebView 汉字不替换那条记录在 `docs/nyazygisk-webview-font-overlay.md`，
+**只能由主人手动提**。
+
 ## 2026-12-14（四）　linebox 包真机「没有变化」——包里的 hhea 根本没被改
 
 主人反馈 `build-26.12.14.2.544`（linebox，`hhea/typo 974/−216`）**没有变化**。
