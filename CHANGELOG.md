@@ -1,3 +1,43 @@
+## 2026-12-14（四）　linebox 包真机「没有变化」——包里的 hhea 根本没被改
+
+主人反馈 `build-26.12.14.2.544`（linebox，`hhea/typo 974/−216`）**没有变化**。
+查清了，是我的疏漏，**包里的字体与 562 逐字节同形**。
+
+### 一、覆盖发生在哪里
+
+```
+① tools/decouple_metrics.py --variant linebox  →  hhea 974/−216/0   ✅ 写对了
+② build.py 的 --passthrough-mother 路径         →  stamp_stock_metrics()
+   stamp_stock_metrics 无条件把 hhea 盖回 1048/−271、typo 盖回 850/−150/200   ❌
+③ 包内实际值                                    →  1048/−271           ← 与 562 相同
+```
+
+`stamp_stock_metrics` 是 2026-12-13 修「字整段往下掉」时加的，无条件执行；
+实验变体在它**上游**写好行度量，到这里被静默盖掉。自检看不出——验收比对的
+「源件」正是被盖章后的那份，两边一致，所以 37 项照样全过。
+
+**这是本轮最该记的教训：实验开关写好的值，必须确认下游没有第二步覆盖。**
+
+### 二、修法
+
+- `stamp_stock_metrics(data, keep_line_metrics=False)` 加开关：为真时只盖 `usWin`，
+  `hhea` 与 `sTypo*` 一概不碰。
+- `--passthrough-mother` 路径按 `DECOUPLE_TEST` 环境变量决定是否保行度量。
+- `build.yml` 把 `DECOUPLE_TEST` 从**验收步骤**提到**出包步骤**的 `env`；
+  原来它只设在出包之后的步骤里，`build.py` 出包那一刻读不到，等于没有。
+- 实测：linebox 件经 `keep_line_metrics=True` 后 `hhea/typo` 仍为 `974/−216/0`，
+  经默认路径则被盖成 `1048/−271`，与事故一致。
+
+### 三、还有一层没排除
+
+`build.py` 里 2026-12-13 的注释写着：
+
+> 「fsSelection bit7 没开时引擎不读 typo」这条只是**部分引擎**成立，
+> Android 的 OPPO 定制里 Minikin 的 FontMetrics 仍会把 `sTypoLineGap` 计入行距。
+
+若 OPPO 的 Minikin 真的按 `typo` 走，那 `hhea` 改成 974 也不会有效果。
+linebox 变体两表同值（都写 974/−216），正好一次覆盖两种读法，不用再分开试。
+
 ## 2026-12-14（三）　EXP-B 真机：没卡开机
 
 主人实测：**把无名族里的本包字件（族 1）挪到列表末尾 → 正常开机。**

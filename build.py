@@ -826,10 +826,15 @@ def zero_combining_advance(data: bytes) -> tuple[bytes, list[int]]:
     return out.getvalue(), fixed
 
 
-def stamp_stock_metrics(data: bytes) -> bytes:
+def stamp_stock_metrics(data: bytes, keep_line_metrics: bool = False) -> bytes:
     """把行度量改成设备原生基线（ColorOS 的 SysSans 那一组）。
 
     只动 hhea.ascent/descent/lineGap 与 OS/2 的 sTypo*／usWin*：轮廓、hmtx、cmap 一律不碰。
+
+    `keep_line_metrics=True` 时**不动 hhea 与 sTypo***，只盖 usWin：
+    实验变体（decouple_metrics.py 产出的 decouple／inkcenter／linebox）必须走这条路——
+    2026-12-14 的教训：linebox 变体把 hhea 写成 974/−216，却在这里被无条盖回 1048/−271，
+    产物与 562 逐字节同形，真机读数「没有变化」，等于白做一次。
 
     注意分工：**行框高度由 head.yMin/yMax 决定**（Skia 的 fTop/fBottom 取它的反号），
     这里改的 hhea 只决定 `fAscent`/`fDescent` 与基线在行框里的落点。两者都要对，
@@ -839,6 +844,13 @@ def stamp_stock_metrics(data: bytes) -> bytes:
     """
     font = TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False)
     hhea, os2 = font["hhea"], font["OS/2"]
+    if keep_line_metrics:
+        os2.usWinAscent, os2.usWinDescent = STOCK_WIN[0], STOCK_WIN[1]
+        font.recalcBBoxes = False
+        font.recalcTimestamp = False
+        out = io.BytesIO()
+        font.save(out)
+        return out.getvalue()
     hhea.ascent, hhea.descent, hhea.lineGap = STOCK_HHEA[0], STOCK_HHEA[1], 0
     os2.sTypoAscender, os2.sTypoDescender = STOCK_TYPO[0], STOCK_TYPO[1]
     # sTypoLineGap 原厂是 200，不是 0。2026-12-13 真机 539 仍然偏下，逐项比对才发现这一项被
@@ -1273,7 +1285,10 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             cjk_font, _ = fit_overshoot_symbols(mother_path.read_bytes())
             cjk_font, _ = zero_combining_advance(cjk_font)
             cjk_font, _ = fit_latin_advance(cjk_font)
-            cjk_font = stamp_stock_metrics(cjk_font)
+            # 实验变体（CI 的 * _test 开关）已经自带测得好的行度量，不许被盖回设备原生：
+            # 盖章一步只在非实验路径执行。判据来自 build.yml 导出的 DECOUPLE_TEST。
+            _keep = os.environ.get("DECOUPLE_TEST") == "true"
+            cjk_font = stamp_stock_metrics(cjk_font, keep_line_metrics=_keep)
             passthrough_name = mother_path.name
             with TTFont(io.BytesIO(cjk_font), lazy=True) as _m:
                 glyph_count = len(_m.getGlyphOrder())
@@ -1285,9 +1300,12 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                 and _presign["axes"] == _postsign["axes"] and _presign["family"] == _postsign["family"], \
                 "剪空白映射不许动轮廓／轴／家族名"
             warnings.append(
-                f"汉字母版进包：行度量已改为设备原生（hhea {STOCK_HHEA[0]}/{STOCK_HHEA[1]}、"
-                f"typo {STOCK_TYPO[0]}/{STOCK_TYPO[1]}、usWin {STOCK_WIN[0]}/{STOCK_WIN[1]}），"
-                f"轮廓未动，剪除空壳映射 {_mp} 个")
+                (f"汉字母版进包：实验变体自带行度量（hhea／typo 不盖章，usWin → {STOCK_WIN[0]}/{STOCK_WIN[1]}），"
+                 f"轮廓未动，剪除空壳映射 {_mp} 个"
+                 if _keep else
+                 f"汉字母版进包：行度量已改为设备原生（hhea {STOCK_HHEA[0]}/{STOCK_HHEA[1]}、"
+                 f"typo {STOCK_TYPO[0]}/{STOCK_TYPO[1]}、usWin {STOCK_WIN[0]}/{STOCK_WIN[1]}），"
+                 f"轮廓未动，剪除空壳映射 {_mp} 个"))
             prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont", prop, flags=re.M)
             prop = re.sub(
                 r"^description=.*$",

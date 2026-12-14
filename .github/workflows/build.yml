@@ -165,6 +165,11 @@ jobs:
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "产物名 build-${VERSION}"
       - name: 出包（母版汉字不平移，拉丁收侧距）
+        env:
+          # 实验变体（*_test 开关之一）已经带着 decouple_metrics.py 写好的行度量，
+          # build.py 读到 true 就不再把 hhea／typo 盖回设备原生。
+          # 2026-12-14 教训：linebox 变体因此被盖回 1048/−271，真机读数「没有变化」。
+          DECOUPLE_TEST: ${{ (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true' || github.event.inputs.bboxcenter_test == 'true' || github.event.inputs.bboxstock_test == 'true') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           # 五段 yy.m.d.当日号.总序号，全部来自上一步取号，不再自己拼日期。
