@@ -4439,6 +4439,48 @@ def sanitize_log_formats():
         assert r2.returncode == 2, \
             f"不认识的后缀必须退出 2，现在退出 {r2.returncode}（静默放行）"
 
+        # ★ 2026-12-14：真·KSU bugreport 里 `props.txt` 每行是 `[键]: [值]` 两个方括号，
+        #   键名与冒号之间隔着一个 `]`，`key\s*[=:]\s*value` 一条都命中不了 ——
+        #   实测脱敏后 `[ro.boot.serialno]: [3B656S00AUG00000]` 等 5 行原样留下。
+        #   init 报错行又是 `'ro.boot.serialno' to '...'`（单引号隔断）。
+        #   两处都钉住：这类格式必须被抹。
+        fmt = root / "weird_formats.txt"
+        fmt.write_text(
+            "[ro.boot.serialno]: [SNPROPS123456]\n"
+            "[persist.adb.wifi.guid]: [adb-SNPROPS123456-AAAA]\n"
+            "[persist.sys.ssid]: [OfficeWifi]\n"
+            "[gsm.sim.preiccid_0]: [8986008]\n"
+            "androidboot.serialno = \"SNBOOT99\"\n"
+            "<11>[ 3.1] init: Init cannot set 'ro.boot.serialno' to 'SNINIT77': Read-only\n",
+            encoding="utf-8")
+        r4 = subprocess.run([sys.executable, str(src), str(fmt),
+                             "-o", str(root / "fmt_clean.txt")],
+                            capture_output=True, text=True)
+        assert r4.returncode == 0, f"props 格式脱敏失败：{r4.stderr[:200]}"
+        got = (root / "fmt_clean.txt").read_text(encoding="utf-8")
+        for leak in ("SNPROPS123456", "SNBOOT99", "SNINIT77", "8986008", "OfficeWifi"):
+            assert leak not in got, f"props/init 格式的敏感值没抹掉：{leak!r}"
+        assert got.count("<SERIAL>") >= 3, f"[键]: [值] / androidboot / init 三处应各抹一次：{got!r}"
+
+        # ★ 2026-12-14：`dropbox.tar.gz` 里还有 `*.txt.gz`（gzip 压过的文本）。
+        #   `.gz` 不在文本扩展名表里 → 老口径整份原样送出；实测 `data_app_anr@*.txt.gz`
+        #   解压后仍含 `com.tencent.mm` / `com.tencent.mobileqq`。必须解压→抹→压回。
+        import gzip as _gz
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("_sl_mod", str(src))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        _c = _mod.Counter()
+        _gz_in = _gz.compress(b"ANR in com.tencent.mm\nssid=MyHomeWifi\n", mtime=0)
+        _gz_out = _mod.sanitize_bytes(_gz_in, "data_app_anr@1.txt.gz", _c)
+        _plain = _gz.decompress(_gz_out).decode("utf-8")
+        assert "com.tencent.mm" not in _plain, f".txt.gz 里的包名没抹掉：{_plain!r}"
+        assert "MyHomeWifi" not in _plain, f".txt.gz 里的 SSID 没抹掉：{_plain!r}"
+        assert "<PKG>" in _plain and "<SSID>" in _plain, f".txt.gz 没按预期占位：{_plain!r}"
+        # 二进制 .gz 必须原样（不能解出乱码再重压）
+        _bin = b"\x00\x01\x02" * 50
+        assert _mod.sanitize_bytes(_bin, "x.dat.gz", _c) == _bin, ".dat.gz 二进制被动了"
+
 
 @check
 def supplemental_font_reference():
@@ -4639,9 +4681,9 @@ def workflow_format():
             #   input 的 or 链），与出包步骤的 env 表达式是**两份独立副本**。
             #   任一份漏掉某个开关，实验包就会在正确的产物上验失败。
             #   这里钉：两份必须提到同样多的 *_test 名，且验收步骤要把结果 export 出去。
-            _five = ("decouple_test", "inkcenter_test", "linebox_test",
-                     "bboxcenter_test", "bboxstock_test")
-            for _nm in _five:
+            _six = ("decouple_test", "inkcenter_test", "linebox_test",
+                    "bboxcenter_test", "bboxstock_test", "hcenter_test")
+            for _nm in _six:
                 assert _nm in body, f"{path.name}: 验收步骤的 DECOUPLE_TEST 算漏了 {_nm}"
             assert "export DECOUPLE_TEST" in body, \
                 f"{path.name}: 验收步骤没 export DECOUPLE_TEST，python 侧读不到"
@@ -4654,8 +4696,38 @@ def workflow_format():
                     break
             _env_decouple = str(_pack_env.get("DECOUPLE_TEST", ""))
             assert _env_decouple, f"{path.name}: 出包步骤没有 DECOUPLE_TEST env"
-            for _nm in _five:
+            for _nm in _six:
                 assert _nm in _env_decouple, f"{path.name}: 出包步骤的 env 算漏了 {_nm}"
+
+
+@check
+def hcenter_variant():
+    """「居中」实验档（hcenter）= hhea/typo 1048/−303，框心对齐墨心；且探针能读出它。
+
+    2026-12-14 主人点名「选居中」。两档必须钉死：
+      · hcenter：hhea/typo 1048/−303（行高 1351、框心 372.5）
+      · linebox：hhea/typo 974/−216（行高 1190）—— 仍是另一档，不许被 hcenter 覆盖
+
+    顺带钉一个实测 bug：`tools/probe_linebox.sh` 原先把 `head.yMax` 读成 `+40`
+    （那是 xMax=2406），所以探针印出的「head 框心 928」全是假的、
+    `bboxcenter/bboxstock` 的判定永远不命中。head 表偏移是
+    xMin +36 / yMin +38 / xMax +40 / yMax +42。
+    """
+    src = (ROOT / "tools" / "decouple_metrics.py").read_text(encoding="utf-8")
+    assert "HCENTER_BOX = (1048, -303, 0)" in src, "decouple_metrics 缺 hcenter 档"
+    assert "LINEBOX_BOX = (974, -216, 0)" in src, "linebox 档被覆盖了"
+    assert '"hcenter"' in src and "VARIANTS" in src, "hcenter 没进 VARIANTS"
+    wf = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    assert "hcenter_test" in wf, "build.yml 缺 hcenter_test 输入"
+    for name in ("decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock", "hcenter"):
+        assert f"{name}_test" in wf, f"build.yml 的 DECOUPLE_TEST 算漏了 {name}_test"
+    probe = (ROOT / "tools" / "probe_linebox.sh").read_text(encoding="utf-8")
+    assert "1048/-303" in probe, "探针不认 hcenter（1048/−303）"
+    assert "+ 42" in probe or "+42" in probe, "探针 head.yMax 偏移必须读 +42（+40 是 xMax）"
+    # yMax 的旧偏移（+40）不许再出现于 report()/verdict() 的 head 段
+    for line in probe.splitlines():
+        if "ymax=" in line.lower() and "i16" in line:
+            assert "+ 42" in line or "+42" in line, f"探针还在用旧偏移读 yMax：{line.strip()}"
 
 
 @check

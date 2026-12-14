@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 实验测试包专用的行度量改写器（2026-12-12）。
 #
-# 两个变体，都只允许从「母版原生」输入产出，其它输入直接拒绝，
+# 只允许从「母版原生」输入产出，其它输入直接拒绝，
 # 防止把上游已经改过的件静默再改一遍冒充测试包。
 #
 # variant=decouple（2026-12-12 主人令「a」）：QS WiFi 卡「已连接」与天气组件行真机对照。
@@ -38,18 +38,31 @@
 #   不切墨判据：CJK 墨顶 883 ≤ 974（余 91）；g／j／y 墨底 −216 ≥ −216（余 0，贴底不裁）
 #   行距比 1048/−271（1.319em）收窄到 1.190em，比母版原生 1.448em 明显更紧。
 #
-# variant=bboxcenter（2026-12-14，主人点名「可以」）：只改 head.yMin/yMax，hhea 与 typo 不动。
-#   两个子档，区别只在「框高要不要一起照抄原厂」：
+# variant=hcenter（2026-12-14，主人点名「选居中」）：
+#   目标：让**行框中心 = 墨迹中心**，而不是像 linebox 那样把行距压小。
+#   · 设备原生 hhea 1048/−271：框心 (1048 − 271)/2 = 388.5
+#   · 汉字墨心（20,977 字实测中位，CHANGELOG 1539 行）= 377.4
+#   ⇒ 框心比墨心低 11 单位，字看起来略偏下。
+#   把**ascent 留在 1048²**（引擎摆基线用的那一半，动它等于整页下移/上移），
+#   只把**descent 从 −271 加到 −303**：框心 (1048 − 303)/2 = **372.5**，
+#   反过来比墨心高 4.9 单位（原 11 → 4.9，肉眼差 0.6 单位内）。
+#   为什么是 −303 而不是 −293（框心正好等于 377.4）：
+#     −293 要 (1048 − 293)/2 = 377.5，与墨心 377.4 只差 0.1 单位——那个数**不是整数读数**
+#     （墨心是 20,977 字的**中位**，不是真实单个字形），贴着它等于把中位当 Exact，
+#     换台设备（墨心可能 375 或 380）就会反过来偏。
+#     −303 是「把偏下 11 单位补掉约 2/3」的温和档：留 4.9 单位余量，任一方向都不会再偏下去。
+#   typo 与 hhea 同值（974 改成 1048 也行，但两表同值更省事且与线框一致）。
+#   fsSelection **不开 bit7**（两表同值，开不开读法一致；与 linebox 同口径）。
+#   usWin 1048/271 = 设备原生，不动；head −549/1322 不动；轮廓／cmap／advance 一字不动。
+#   不切墨判据：CJK 墨顶 883 ≤ 1048（余 165）；g／j／y 墨底 −216 ≥ −303（余 87）。
+#   行高 = 1048 + 303 = **1351**（1.351 em，比设备原生 1319 高 2.4%）。
+#
+# variant=bboxcenter / bboxstock（2026-12-14，主人点名「可以」）：只改 head.yMin/yMax，
+#   hhea 与 typo 不动。两个子档，区别只在「框高要不要一起照抄原厂」：
 #     · bboxcenter：head → −266/1051（框高 1317 保持，框心 398.5 → 392.5）
-#       head 框心 = (yMin+yMax)/2，当前 −260/1057 得 398.5，原厂 −271/1056 得 392.5。
-#       保持框高不动、只把中心压 6 单位，是最小改动。
 #     · bboxstock：head → −271/1056（框高 1327、框心 392.5，完全照抄原厂）
 #   hhea 1048·−271、typo 850·−150·200、usWin 1048·271、fsSelection 一律不动；
 #   轮廓／cmap／advance 一个点不动。
-#   **注意**：head bbox 是「全库最高/最低字形」的声明值，改小会让超出部分在
-#   声明上被裁——本次两个子档的 yMax 都低于真实墨顶 1057，只差 1~6 单位，
-#   且真实墨顶来自 `￣`(U+FFE3) 这类罕见全角符号，正文汉字顶 883 远在框内。
-#   真机若见这些符号被切，说明 Android 确实按 head bbox 裁，这本身是有效读数。
 
 from __future__ import annotations
 
@@ -67,13 +80,17 @@ DECOUPLE_HHEA = (880, -120, 0)
 DECOUPLE_WIN = (1322, 549)
 INK_BOX = (1000, -300, 0)
 LINEBOX_BOX = (974, -216, 0)   # 2026-11-27 真机判「过」的那一档
+# 居中档：ascent 留设备原生 1048，只把 descent 从 −271 加到 −303 → 框心 372.5（墨心 377.4）
+HCENTER_BOX = (1048, -303, 0)
 # head bbox 两档：只挪框心 / 照抄原厂。当前 −260/1057，原厂 −271/1056。
 BBOX_CENTER = (-266, 1051)     # 框高 1317 不变，框心 392.5
 BBOX_STOCK = (-271, 1056)      # 框高 1327、框心 392.5，照抄原厂
 
+VARIANTS = ("decouple", "inkcenter", "linebox", "hcenter", "bboxcenter", "bboxstock")
+
 
 def rewrite(src: str, dst: str, variant: str) -> None:
-    if variant not in ("decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock"):
+    if variant not in VARIANTS:
         raise SystemExit(f"拒绝：未知 variant {variant}")
     font = TTFont(src)
     hhea, os2 = font["hhea"], font["OS/2"]
@@ -114,13 +131,18 @@ def rewrite(src: str, dst: str, variant: str) -> None:
         font["head"].yMin, font["head"].yMax = ymin, ymax
         hhea.ascent, hhea.descent, hhea.lineGap = got  # 显式写回原值
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = got_typo
-    else:  # linebox
+    elif variant == "linebox":
         hhea.ascent, hhea.descent, hhea.lineGap = LINEBOX_BOX
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = LINEBOX_BOX
         # usWin 照母版原生不动
-    if variant not in ("linebox", "bboxcenter", "bboxstock"):
-        # linebox 刻意不开：两表同值，开不开读法一致；不开才能把「换值」与「开位」
-        # 两个变量分开，免得读法分歧混进结论。
+    else:  # hcenter
+        hhea.ascent, hhea.descent, hhea.lineGap = HCENTER_BOX
+        os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = HCENTER_BOX
+        # usWin 照母版原生不动（1048/271）
+
+    if variant not in ("linebox", "hcenter", "bboxcenter", "bboxstock"):
+        # linebox / hcenter 刻意不开 bit7：两表同值，开不开读法一致；
+        # 不开才能把「换值」与「开位」两个变量分开，免得读法分歧混进结论。
         os2.fsSelection = os2.fsSelection | USE_TYPO
 
     font.save(dst)
@@ -142,6 +164,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("src")
     parser.add_argument("-o", "--output", required=True)
-    parser.add_argument("--variant", choices=["decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock"], default="decouple")
+    parser.add_argument("--variant", choices=VARIANTS, default="decouple")
     args = parser.parse_args()
     rewrite(args.src, args.output, args.variant)

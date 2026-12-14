@@ -20,6 +20,7 @@
 #   inkcenter 实验         hhea 1000/−300  typo 1000/−300（fsSelection 开 bit7）
 #   bboxcenter 实验        head −266/1051   其余同设备原生
 #   bboxstock 实验         head −271/1056   其余同设备原生
+#   hcenter 居中实验       hhea 1048/−303  typo 1048/−303/0   框心 372.5、行高 1351
 #
 # 读数怎么用：
 #   · 行高 = ascent − descent + lineGap（单位是 1/1000 em）
@@ -160,12 +161,14 @@ report() {
     echo "  OS/2   缺失"
   fi
 
-  # head：yMin 在 +38，yMax +40
+  # head：xMin +36, yMin +38, xMax +40, yMax +42
+  # ★ 2026-12-14 修：原来 yMax 读的是 +40 —— 那是 xMax（2406），
+  #   于是「head 框心 928」全是假读数，bboxcenter/bboxstock 的判定也永远不命中。
   _d=$(find_table "$_f" "$_sfnt" head)
   if [ -n "$_d" ]; then
     set -- $_d; _do=$1
     _ymin=$(i16 "$_f" $((_do + 38)))
-    _ymax=$(i16 "$_f" $((_do + 40)))
+    _ymax=$(i16 "$_f" $((_do + 42)))
     echo "  head   yMin $((_ymin))  yMax $((_ymax))"
     echo "         框高 $((_ymax - _ymin))   框心 $(((_ymax + _ymin) / 2))"
   else
@@ -182,13 +185,14 @@ verdict() {
   _d=$(find_table "$_f" "$_sfnt" head)
   [ -n "$_h" ] && { set -- $_h; _asc=$(i16 "$_f" $(($1 + 4))); _dsc=$(i16 "$_f" $(($1 + 6))); }
   [ -n "$_o" ] && { set -- $_o; _ymin_ok=1; }
-  [ -n "$_d" ] && { set -- $_d; _ymin=$(i16 "$_f" $(($1 + 38))); _ymax=$(i16 "$_f" $(($1 + 40))); }
+  [ -n "$_d" ] && { set -- $_d; _ymin=$(i16 "$_f" $(($1 + 38))); _ymax=$(i16 "$_f" $(($1 + 42))); }
   _name="未知形态"
   case "$_asc/$_dsc" in
     1048/-271) _name="设备原生 / 562" ;;
     974/-216)  _name="linebox 实验（2026-11-27 判过档）" ;;
     880/-120)  _name="decouple 实验" ;;
     1000/-300) _name="inkcenter 实验" ;;
+    1048/-303) _name="hcenter 居中实验（框心 372.5）" ;;
     1160/-288) _name="母版原生（未盖章）" ;;
   esac
   if [ "$_name" = "设备原生 / 562" ] && [ -n "$_ymin" ]; then
@@ -236,5 +240,6 @@ echo "562 / 设备原生   hhea 1048/−271  typo 850/−150/200   head −260/1
 echo "linebox 实验     hhea  974/−216  typo  974/−216/0    head −260/1057"
 echo "bboxcenter 实验  hhea 1048/−271  typo 850/−150/200   head −266/1051"
 echo "bboxstock 实验   hhea 1048/−271  typo 850/−150/200   head −271/1056"
+echo "hcenter 居中实验 hhea 1048/−303  typo 1048/−303/0    head −260/1057"
 echo
 echo "若读数是设备原生而你以为刷了实验包：包没换掉，先查模块目录与开机是否自动停用。"

@@ -38,6 +38,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import io
 import re
 import sys
@@ -76,6 +77,41 @@ KEYED = (
     # 该字段在 Android 日志里独占一行，所以抹到行尾是安全的。
     ("蓝牙名字",
      re.compile(r"(bluetooth_name|bt_name)\s*[=:]\s*(.+)$", re.I | re.M), r"\1=<BT_NAME>"),
+    # ★ 2026-12-14 真实 bug：`props.txt`（KernelSU bugreport 里的那份）每行是
+    #   `[键]: [值]` 两个方括号，键名与冒号之间隔着一个 `]`，所以上面那套
+    #   `key\s*[=:]\s*value` 一条都命中不了。实测把整份 bugreport 脱敏后，
+    #   `[ro.boot.serialno]: [3B656S00AUG00000]` 等 5 行**原样留在输出里**。
+    #   下面这组就是为这种格式写的：键含关键词、值在方括号里。
+    ("prop 序列号",
+     re.compile(r"^(\[[^\]]*serial[^\]]*\]\s*:\s*)\[[^\]]*\]", re.I | re.M), r"\1[<SERIAL>]"),
+    ("prop IMEI/ICCID",
+     re.compile(r"^(\[[^\]]*(?:imei|meid|imsi|iccid)[^\]]*\]\s*:\s*)\[[^\]]*\]", re.I | re.M),
+     r"\1[<ID>]"),
+    ("prop android_id",
+     re.compile(r"^(\[[^\]]*(?:android_id|gsf_id|advertising_id)[^\]]*\]\s*:\s*)\[[^\]]*\]",
+                re.I | re.M), r"\1[<ANDROID_ID>]"),
+    ("prop WiFi 名字",
+     re.compile(r"^(\[[^\]]*(?:ssid|wifi_name)[^\]]*\]\s*:\s*)\[[^\]]*\]", re.I | re.M),
+     r"\1[<SSID>]"),
+    ("prop 蓝牙名字",
+     re.compile(r"^(\[[^\]]*bluetooth_name[^\]]*\]\s*:\s*)\[[^\]]*\]", re.I | re.M),
+     r"\1[<BT_NAME>]"),
+    ("prop 口令/密钥",
+     re.compile(r"^(\[[^\]]*(?:token|secret|password|passwd|api[_-]?key)[^\]]*\]\s*:\s*)\[[^\]]*\]",
+                re.I | re.M), r"\1[<SECRET>]"),
+    ("prop 设备标识 guid",
+     re.compile(r"^(\[[^\]]*(?:wifi\.guid|\.guid)[^\]]*\]\s*:\s*)\[[^\]]*\]", re.I | re.M),
+     r"\1[<GUID>]"),
+    # 还有 bootstrap 的 `androidboot.serialno = "..."` 这种（boot_config.txt）
+    ("androidboot 序列号",
+     re.compile(r"(androidboot[.\w]*serial\w*\s*=\s*)\"?[^\"\s]+\"?"), r'\1"<SERIAL>"'),
+    # ★ 2026-12-14：init 的报错行把序列号放在单引号里，`serialno' to 'XXXX'` ——
+    #   `key=value` 规则匹配不到它。实测「脱敏后」的 bootlog/dmesg.log 里
+    #   这一行仍在：`init: Init cannot set 'ro.boot.serialno' to '3B...'`。
+    ("init 报错里的序列号",
+     re.compile(r"(serialno'\s+to\s+')([^']+)(')", re.I), r"\1<SERIAL>\3"),
+    ("init 报错里的 IMEI",
+     re.compile(r"((?:imei|meid|imsi|iccid)'\s+to\s+')([^']+)(')", re.I), r"\1<ID>\3"),
 )
 
 # 不用关键词、全篇照抹的：格式本身足够特征，不会误伤。
@@ -144,6 +180,29 @@ def sanitize_text(text: str, cnt: Counter) -> str:
 
 
 def sanitize_bytes(data: bytes, name: str, cnt: Counter) -> bytes:
+    """按成员名决定怎么处理。
+
+    ★ 2026-12-14 第三道漏（真日志实测出来的）：`dropbox.tar.gz` 里有一堆
+    `*.txt.gz` / `*.dat.gz` —— **gzip 压过的文本**。`.gz` 不是文本后缀，
+    按老口径整份原样拷出去；实测 `data_app_anr@*.txt.gz` 解压后仍含
+    `com.tencent.mm` / `com.tencent.mobileqq` 等**已装应用包名**（就是主人
+    最不想公开的那类东西）。所以：`.gz` 先解压、按去掉 `.gz` 的后缀判类型、
+    抹完再压回去。
+    """
+    low = name.lower()
+    if low.endswith(".gz"):
+        try:
+            plain = gzip.decompress(data)
+        except (OSError, EOFError):
+            return data          # 不是合法 gzip：原样，不乱动二进制
+        inner = name[:-3]        # 去掉 .gz，用内层后缀判类型
+        if Path(inner).suffix.lower() not in TEXT_EXT:
+            return data          # 二进制（.dat / 镜像）：原样
+        try:
+            text = plain.decode("utf-8")
+        except UnicodeDecodeError:
+            return data
+        return gzip.compress(sanitize_text(text, cnt).encode("utf-8"), mtime=0)
     ext = Path(name).suffix.lower()
     if ext not in TEXT_EXT:
         return data
