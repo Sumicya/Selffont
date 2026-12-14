@@ -1,3 +1,62 @@
+## 2026-12-14（八）　「怎么传 KSU 日志」→ 查出脱敏脚本根本认不了 KSU 的格式
+
+主人问：**怎么传对应的 KSU 日志？日期对不对？要不要先给你审？**
+
+回查 KernelSU 管理器源码（`manager/app/src/main/java/me/weishu/kernelsu/ui/util/LogEvent.kt`
+的 `getBugreportFile()`）：**「设置 → 发送日志 → 保存日志」导出的是**
+
+```
+KernelSU_bugreport_2026-12-14_10_30.tar.gz      ← .tar.gz，不是 .zip
+```
+
+**这是「脱敏工具」会把人骗了的一次事故**：`tools/sanitize_log.py` 早先只认
+`.zip`；喂它 `.tar.gz` 时走了「单文件」分支，`.gz` 不在 `TEXT_EXT` 里，
+于是**原样写出、打印「（没有需要抹的字段）」、退出码 0**。
+用的人会以为脱敏过了，其实序列号、账号、已装应用清单全在里面。
+**静默放行比报错危险得多。**
+
+### 一、两处补：`.tar.gz` 与嵌套包
+
+| 漏 | 后果 | 补法 |
+| --- | --- | --- |
+| 只认 `.zip`，`.tar.gz` 静默放行 | 整包隐私原样送出却报「无需抹」 | 加 `do_tar()`，按后缀逐成员脱敏，保留 mtime/mode/uid/gid |
+| 不认嵌套压缩包 | KSU 包里嵌着 `tombstones/dropbox/pstore/diag/oplus/bootlog` 六个 `.tar.gz` + `defconfig.gz`，全是非文本后缀 → **整包原样送出** | 加 `sanitize_nested_tar()` 递归解进去过同样规则（`oplus.tar.gz` 是 OPPO boot_log，内容不可预期） |
+| 不认识的格式照样退出 0 | 见上 | 一律**退出 2** 并提示「只处理 文本 / .zip / .tar.gz / .tgz / 目录」 |
+
+自检新增 `sanitize_log_formats`（真 tar.gz 跑一遍：文本被抹、二进制逐字节不变；嵌套 tar 再跑一遍：
+内层序列号也要被抹；怪后缀必须退出 2）。`build.py --check` **38 项全部通过**（37 → 38）。
+提交 `8030a35`，CI 普通包 `build-26.12.14.17.559` 成功。
+
+### 二、回答主人三问
+
+**① 怎么传** —— KernelSU 管理器：底部「设置」→ 滑到底 →「发送日志」→ 点**保存**图标
+（不是分享），存成 `KernelSU_bugreport_yyyy-MM-dd_HH_mm.tar.gz`，落在管理器选的目录。
+手机上直接把它存进 `/sdcard/Download`，别进 Termux 家目录。
+
+**② 日期对不对** —— 文件名里的日期就是**你按「保存」那一刻**的本地时间（`LocalDateTime.now()`），
+不是故障发生的时间。所以：**先重启、复现一次，再立刻保存**，日期就是对的。
+issue 正文里的「版本 / Android」照填，日志日期不用跟它对齐。
+
+**③ 要不要先给我审** —— 要。三步（`--dry-run` 只报不落盘，**先看报告再决定交不交**）：
+
+```sh
+# 1. 先跑 dry-run：看会抹掉什么，不落盘
+python3 /data/local/tmp/sanitize_log.py /sdcard/Download/KernelSU_bugreport_*.tar.gz --dry-run
+
+# 2. 真跑：写出清理过的包，名字带 clean
+python3 /data/local/tmp/sanitize_log.py /sdcard/Download/KernelSU_bugreport_*.tar.gz \
+    -o /sdcard/Download/ksu-clean.tar.gz
+
+# 3. 解出清理过的包，把 props.txt / basic.txt 贴给我看（这两个只含设备型号，没有隐私）
+tar xzf /sdcard/Download/ksu-clean.tar.gz -C /sdcard/Download/ksu-clean
+cat /sdcard/Download/ksu-clean/basic.txt
+cat /sdcard/Download/ksu-clean/props.txt
+```
+
+**注意**：脚本只认它见过的写法，**认不出的照样留在里面**——所以第 3 步自己再打开看一遍，
+再决定要不要传。我把 `basic.txt` / `props.txt` 作为「先给我审」的最小样本：它们含设备型号与
+属性，是维护者判断 Android 版本 / WebView 版本要的，不含账号与已装应用。
+
 ## 2026-12-14（七）　实验包验收漏了 `keep_line_metrics`——产物对了，验收判它错
 
 `gh workflow run build.yml -f linebox_test=true` 在 `347a0af` 上跑出 run `49252527869`，
