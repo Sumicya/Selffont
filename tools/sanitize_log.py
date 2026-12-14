@@ -10,13 +10,16 @@
 挂载点、SELinux 状态一律保留——那些是维护者判断问题所需的，且不涉及隐私。
 被抹掉的只有「能指认到具体这台设备或这个人」的字段。
 
-用法：
-    python3 tools/sanitize_log.py <输入> [-o <输出>]
-输入可以是单个文本日志、一个 .zip（KSU／LSPosed 导出的就是 zip）、或一个目录。
-不给 -o 时输出到 <输入名>.sanitized.<原扩展名>。
+用法（手机上：脚本在 /data/local/tmp/，文件一律放 Download，别丢进 Termux 家目录，
+家目录是要清掉的地方）：
+    python3 /data/local/tmp/sanitize_log.py /sdcard/Download/log.zip --dry-run
+    python3 /data/local/tmp/sanitize_log.py /sdcard/Download/log.zip -o /sdcard/Download/log-clean.zip
 
-    python3 tools/sanitize_log.py bugreport.zip --dry-run
-只报「会抹掉什么」，不落盘——先看一眼再决定交不交。
+输入可以是单个文本日志、一个 .zip（KSU／LSPosed 导出的就是 zip）、或一个目录。
+不给 -o 时输出到 <输入名>.sanitized.<原扩展名>，仍与输入同目录。
+
+`/sdcard/Download` 与 `/storage/emulated/0/Download` 是同一个地方，写哪个都行。
+先跑 `--dry-run` 看一眼「会抹掉什么」，确认后再实跑。
 
 退出码：0 正常；1 输入不存在；2 读不了的格式。
 """

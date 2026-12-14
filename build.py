@@ -1534,7 +1534,7 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         # `can't open file '/data/data/com.termux/files/home/tools/exp_family_order.py'`
         # ——tools/ 里的 .py 此前一个都不进包，文档却让人在手机上运行。
         # 入包条件写死一份清单：只收**纯标准库**的，依赖 fontTools 的仍留在仓库。
-        for _probe_py in ("exp_family_order.py",):
+        for _probe_py in ("exp_family_order.py", "sanitize_log.py"):
             _src = ROOT / "tools" / _probe_py
             if _src.is_file():
                 destination.writestr(f"tools/{_probe_py}", _src.read_bytes())
@@ -2341,10 +2341,13 @@ def probe_scripts_packaged():
     for name in ("sf-fonts.sh", "probe_device.sh"):
         assert (ROOT / "tools" / name).is_file(), f"缺 tools/{name}"
     # 纯标准库的 `.py` 也要进包：主人在 Termux 里跑的就是它。
-    assert 'for _probe_py in ("exp_family_order.py",)' in packer, "exp_family_order.py 没进打包清单"
-    body = (ROOT / "tools/exp_family_order.py").read_text(encoding="utf-8")
-    for forbidden in ("import fontTools", "from fontTools"):
-        assert forbidden not in body, "exp_family_order.py 不能依赖 fontTools（Termux 上没装）"
+    assert ('for _probe_py in ("exp_family_order.py", "sanitize_log.py")' in packer
+            or '_probe_py in ("exp_family_order.py", "sanitize_log.py")' in packer), \
+        "纯标准库 .py 没进打包清单"
+    for _py in ("exp_family_order.py", "sanitize_log.py"):
+        body = (ROOT / "tools" / _py).read_text(encoding="utf-8")
+        for forbidden in ("import fontTools", "from fontTools", "import yaml", "from yaml"):
+            assert forbidden not in body, f"{_py} 不能依赖第三方库（Termux 上没装）"
 
 
 @check
