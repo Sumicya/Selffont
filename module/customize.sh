@@ -131,7 +131,7 @@ fi
 # 落到 /data/adb（不在模块里，卸载模块也还在），重启后 `cat` 就能回答「到底换了没、换了几处」。
 # 判据脚本推到 /data/local/tmp：这两条要 root 跑，装完就能直接 `su -c 'sh /data/local/tmp/sf-fonts.sh'`。
 # 2026-12-13 真机反馈过 `cp .../tools/sf-fonts.sh` 报 No such file —— 那时它们根本不进包。
-for _probe in "$MODPATH"/tools/*.sh; do
+for _probe in "$MODPATH"/tools/*.sh "$MODPATH"/tools/*.py; do
     [ -f "$_probe" ] && cp -f "$_probe" /data/local/tmp/ 2>/dev/null
 done
 SELFTEST=/data/adb/selffont-selftest.log

@@ -1507,6 +1507,15 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         # 只收 `.sh`：`.py` 是仓库侧工具（要 .venv、fontTools），手机上跑不了。
         for _probe_src in sorted((ROOT / "tools").glob("*.sh")):
             destination.writestr(f"tools/{_probe_src.name}", _probe_src.read_bytes())
+        # 真机上要跑、而且只用标准库的 `.py` 也随包走。
+        # 2026-12-13 主人按文档在 Termux 里跑 exp_family_order.py，报
+        # `can't open file '/data/data/com.termux/files/home/tools/exp_family_order.py'`
+        # ——tools/ 里的 .py 此前一个都不进包，文档却让人在手机上运行。
+        # 入包条件写死一份清单：只收**纯标准库**的，依赖 fontTools 的仍留在仓库。
+        for _probe_py in ("exp_family_order.py",):
+            _src = ROOT / "tools" / _probe_py
+            if _src.is_file():
+                destination.writestr(f"tools/{_probe_py}", _src.read_bytes())
         destination.write(ROOT / "LICENSES.md", "LICENSES.md")
         if "LICENSES.md" in archive.namelist():  # 基础包归属说明，只取文本不取代码
             destination.writestr("licenses/MFGA-base-LICENSES.md", archive.read("LICENSES.md"))
@@ -2309,6 +2318,11 @@ def probe_scripts_packaged():
     # 两条最常用的必须确实能落地（其余脚本靠上面的通配）。
     for name in ("sf-fonts.sh", "probe_device.sh"):
         assert (ROOT / "tools" / name).is_file(), f"缺 tools/{name}"
+    # 纯标准库的 `.py` 也要进包：主人在 Termux 里跑的就是它。
+    assert 'for _probe_py in ("exp_family_order.py",)' in packer, "exp_family_order.py 没进打包清单"
+    body = (ROOT / "tools/exp_family_order.py").read_text(encoding="utf-8")
+    for forbidden in ("import fontTools", "from fontTools"):
+        assert forbidden not in body, "exp_family_order.py 不能依赖 fontTools（Termux 上没装）"
 
 
 @check
