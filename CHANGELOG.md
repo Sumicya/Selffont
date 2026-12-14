@@ -1,3 +1,68 @@
+## 2026-12-14（七）　实验包验收漏了 `keep_line_metrics`——产物对了，验收判它错
+
+`gh workflow run build.yml -f linebox_test=true` 在 `347a0af` 上跑出 run `49252527869`，
+**第 15 步「验收」失败**，Annotations 原文：
+
+```
+File "build.py", line 497, in verify_packaged_metrics
+AssertionError: hhea 应等于设备原生 (1048, -271, 0)，实际 (974, -216, 0)
+```
+
+### 一、这不是修复失败，是验收侧漏了同一个开关
+
+`fc5fd56` 把 `keep_line_metrics` 接到了真正进包的 `packaged`（出包侧已验：
+本地 `DECOUPLE_TEST=true` 出包，包内字件 hhea 974/−216、usWin 1048/271）。
+但 `verify_packaged_metrics()` 的期望值**仍写死** `STOCK_HHEA` / `STOCK_TYPO`，
+不认识这个开关，于是**在正确的产物上判失败**。
+
+更关键的一层：`build.yml` 里 `DECOUPLE_TEST` 是**两份独立副本**——出包步骤走
+`env:` 的 `${{ ... }}` 表达式，验收步骤在 bash 里重算一遍 `event_name` + 五个 input
+的 or 链。只要验收那份漏传，实验包就永远拿不到。
+
+### 二、改了什么
+
+1. `verify_packaged_metrics(packed, src_path, keep_line_metrics=False)` 加分支：
+   - `False`（默认、所有正式包）：**照旧**钉 `STOCK_HHEA`／`STOCK_TYPO`／`STOCK_WIN`。
+   - `True`（仅实验包）：hhea 与 typo 的期望值**取自变体源件 `_s`**，一个单位都不许漂；
+     usWin 仍钉设备原生。实验包行距漂了要能炸出来，所以不写成「放行」。
+2. `build.yml` 验收步骤调用改为
+   `build.verify_packaged_metrics(packed, _verify_src, keep_line_metrics=os.environ.get("DECOUPLE_TEST") == "true")`
+   ——与出包步骤取同一个 `DECOUPLE_TEST`。
+3. `--check` 自检加固三条，防同一个洞再开：
+   - 函数**必须**有 `keep_line_metrics` 参数，CI 调用**必须**传它（默认 false 会悄悄退回死钉原生）；
+   - 实验分支的期望值**必须**取 `_s["hhea"]`，不许写死常量；
+   - 验收步骤的重算式与出包步骤的 `env` 表达式**都必须提到全部五个 `*_test` 名**，
+     且验收要 `export DECOUPLE_TEST`。
+
+### 三、双向验证（不是只跑通一次）
+
+| 包 | `keep_line_metrics` | 结果 |
+| --- | --- | --- |
+| 普通包（hhea 1048/−271） | `False` | **通过** |
+| 普通包 | `True` | 失败：`应保持变体自带 (1160,-288,0)，实际 (1048,-271,0)` |
+| 实验包（hhea 974/−216） | `True` | **通过** |
+| 实验包 | `False` | 失败：正是 CI 那条报错 |
+
+判据两个方向都不松。`build.py --check` **37 项全部通过**。
+
+### 四、待办
+
+**① 重发 linebox 实验包（等本次修复推上去后）**
+
+```sh
+gh workflow run build.yml --ref arena/8fbe16f3-selffont -f linebox_test=true
+```
+
+出包后**先看第 15 步是否 success**，再由主人刷机、用探针读数判定。
+**注意**：`concurrency: selffont-build`、`cancel-in-progress: false`，dispatch 前
+务必确认队列里没有在跑的 push 构建 —— `49239526938` 就是这样被顶成 cancelled 的，
+而 `49240112890`（push、`fc5fd56`、普通包）被误当成实验包读了三天。
+
+**② 行距/居中优先级主人始终未定**
+
+`974/−216`（小行距、行高 1190）vs `1048/−303`（居中、行高 1351、框心 372.5）。
+两套 hhea 装不下一个选择，必须主人拍板走哪条，**未定之前不再出同档未验的包**。
+
 ## 2026-12-14（六）　日志脱敏工具；issue 该不该写「GH release 刷完 zygisk 启不来」
 
 主人两问：一是要不要把「刷了 GH release 后 zygisk 无法启用」写进 issue；

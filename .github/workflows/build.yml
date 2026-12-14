@@ -264,7 +264,12 @@ jobs:
           import build
           _verify_src = os.path.join("work", "decouple", mother) if os.environ.get("DECOUPLE_TEST") == "true" \
               else os.path.join("work", mother)
-          build.verify_packaged_metrics(packed, _verify_src)
+          # ★ 2026-12-14：`keep_line_metrics` 必须跟出包那一步取同一个值。
+          #   漏传时实验包会在「hhea 应等于设备原生 (1048, -271, 0)，实际 (974, -216, 0)」
+          #   上炸——产物对、验收错，等于白出一包。run 49252527869 就是这么失败的。
+          build.verify_packaged_metrics(
+              packed, _verify_src,
+              keep_line_metrics=os.environ.get("DECOUPLE_TEST") == "true")
 
           before = TTFont(os.path.join("work", mother))
           after = TTFont(io.BytesIO(packed))

@@ -484,24 +484,46 @@ def glyph_signature(data: bytes) -> dict:
                 "family": font["name"].getDebugName(1), "axes": font_axes(font)}
 
 
-def verify_packaged_metrics(packed: bytes, src_path) -> None:
-    """验收算式单源：安装副本的**行度量 == 设备原生基线**，不是母版原生。
+def verify_packaged_metrics(packed: bytes, src_path, keep_line_metrics: bool = False) -> None:
+    """验收算式单源：安装副本的行度量必须**与打包时的盖章策略一致**。
 
-    2026-12-13 真机根因（字整段往下掉一半）：母版 hhea 1160/−288 比 ColorOS 原厂
-    SysSans-Hans 的 1048/−271 高 112 单位，引擎按更高的行框上沿摆基线 → 基线整体下移。
-    现在打包时统一盖成设备原生（`stamp_stock_metrics`），这条断言就钉这组值；
-    轮廓、hmtx、cmap、head、fsSelection 一律照旧不许动。
+    两条口径，由 `keep_line_metrics` 切换——它必须和 `stamp_stock_metrics` 的同名参数
+    取同一个值，否则验收会在正确的产物上炸：
+
+    ① `keep_line_metrics=False`（默认、所有正式包）：hhea/typo/usWin **全部**等于设备原生
+       基线（1048/−271、850/−150/200、1048/271）。2026-12-13 真机根因：母版 hhea
+       1160/−288 比 ColorOS 原厂 SysSans-Hans 的 1048/−271 高 112 单位，引擎按更高的
+       行框上沿摆基线 → 基线整体下移。
+
+    ② `keep_line_metrics=True`（仅 decouple/inkcenter/linebox/bbox* 实验包）：
+       **hhea 与 sTypo* 保持变体自带的值**（这是实验自变量），只把 usWin 盖成设备原生。
+       2026-12-14 的教训：这条断言当时漏了开关，linebox 实验包 hhea 已经是 974/−216
+       （正是想要的），验收却死钉 1048/−271，CI 直接判失败 ——
+       `AssertionError: hhea 应等于设备原生 (1048, -271, 0)，实际 (974, -216, 0)`。
+       修复生效了，却因为验收说不认识它而拿不到包。
+
+    两条口径都不许碰：轮廓、hmtx、cmap、head、fsSelection。
     """
     _p = TTFont(io.BytesIO(packed))
     _s = TTFont(str(src_path))
-    assert (_p["hhea"].ascent, _p["hhea"].descent, _p["hhea"].lineGap) == \
-        (STOCK_HHEA[0], STOCK_HHEA[1], 0), (
-        f"hhea 应等于设备原生 ({STOCK_HHEA[0]}, {STOCK_HHEA[1]}, 0)，"
-        f"实际 ({_p['hhea'].ascent}, {_p['hhea'].descent}, {_p['hhea'].lineGap})")
-    assert (_p["OS/2"].sTypoAscender, _p["OS/2"].sTypoDescender, _p["OS/2"].sTypoLineGap) == \
-        STOCK_TYPO, (
-        f"typo 应等于设备原生 ({STOCK_TYPO[0]}, {STOCK_TYPO[1]}, 0)，"
-        f"实际 ({_p['OS/2'].sTypoAscender}, {_p['OS/2'].sTypoDescender})")
+    _hhea = (_p["hhea"].ascent, _p["hhea"].descent, _p["hhea"].lineGap)
+    _typo = (_p["OS/2"].sTypoAscender, _p["OS/2"].sTypoDescender, _p["OS/2"].sTypoLineGap)
+    if keep_line_metrics:
+        # 实验包：行距是自变量，包内必须等于**变体源件**的值，一个单位都不许漂。
+        _want_hhea = (_s["hhea"].ascent, _s["hhea"].descent, _s["hhea"].lineGap)
+        _want_typo = (_s["OS/2"].sTypoAscender, _s["OS/2"].sTypoDescender,
+                      _s["OS/2"].sTypoLineGap)
+        assert _hhea == _want_hhea, (
+            f"实验包 hhea 应保持变体自带 {_want_hhea}，实际 {_hhea}"
+            f"——打包器又把它盖回设备原生了（keep_line_metrics 没接上？）")
+        assert _typo == _want_typo, (
+            f"实验包 typo 应保持变体自带 {_want_typo}，实际 {_typo}")
+    else:
+        assert _hhea == (STOCK_HHEA[0], STOCK_HHEA[1], 0), (
+            f"hhea 应等于设备原生 ({STOCK_HHEA[0]}, {STOCK_HHEA[1]}, 0)，"
+            f"实际 {_hhea}")
+        assert _typo == STOCK_TYPO, (
+            f"typo 应等于设备原生 {STOCK_TYPO}，实际 {_typo}")
     assert (_p["OS/2"].usWinAscent, _p["OS/2"].usWinDescent) == STOCK_WIN, \
         f"usWin 应等于设备原生 {STOCK_WIN}，实际 " \
         f"({_p['OS/2'].usWinAscent}, {_p['OS/2'].usWinDescent})"
@@ -4519,6 +4541,38 @@ def workflow_format():
             assert "sTypoAscender" in _vsrc, f"{path.name}: 缺 typo 照母版原生断言"
             assert "usWinAscent" in _vsrc, f"{path.name}: 缺 usWin 照母版原生断言"
             assert "fsSelection" in _vsrc, f"{path.name}: 缺 fsSelection 不许动断言"
+            # ★ 2026-12-14：实验包的行距是自变量，验收必须认识 keep_line_metrics。
+            #   漏传时 run 49252527869 在「hhea 应等于设备原生 (1048,-271,0)，实际 (974,-216,0)」
+            #   上炸——产物对、验收错。这里同时钉两边：函数必须收这个参数，
+            #   CI 调用必须把它传进去（默认值 false 会让它悄悄退回死钉原生）。
+            assert "keep_line_metrics" in _isp.signature(verify_packaged_metrics).parameters, \
+                f"{path.name}: verify_packaged_metrics 缺 keep_line_metrics 参数（实验包验收会炸）"
+            assert "keep_line_metrics=" in body, \
+                f"{path.name}: 验收调用没传 keep_line_metrics（实验包会在正确的产物上失败）"
+            # 实验分支必须拿**源件**的值当期望，不能又写死一组常量
+            assert "_want_hhea" in _vsrc and '_s["hhea"]' in _vsrc, \
+                f"{path.name}: 实验分支的 hhea 期望值必须取自源件 _s，不是写死常量"
+            # ★ 2026-12-14：验收步骤自己算 DECOUPLE_TEST（bash 里那串 event_name+五个
+            #   input 的 or 链），与出包步骤的 env 表达式是**两份独立副本**。
+            #   任一份漏掉某个开关，实验包就会在正确的产物上验失败。
+            #   这里钉：两份必须提到同样多的 *_test 名，且验收步骤要把结果 export 出去。
+            _five = ("decouple_test", "inkcenter_test", "linebox_test",
+                     "bboxcenter_test", "bboxstock_test")
+            for _nm in _five:
+                assert _nm in body, f"{path.name}: 验收步骤的 DECOUPLE_TEST 算漏了 {_nm}"
+            assert "export DECOUPLE_TEST" in body, \
+                f"{path.name}: 验收步骤没 export DECOUPLE_TEST，python 侧读不到"
+            # 出包步骤的 env 里那串 or 链（DECOUPLE_TEST: ${{ ... }}）
+            _jobs = (data.get("jobs") or {}).get("build", {}) or {}
+            _pack_env = {}
+            for _st in (_jobs.get("steps") or []):
+                if "出包" in str(_st.get("name", "")):
+                    _pack_env = _st.get("env") or {}
+                    break
+            _env_decouple = str(_pack_env.get("DECOUPLE_TEST", ""))
+            assert _env_decouple, f"{path.name}: 出包步骤没有 DECOUPLE_TEST env"
+            for _nm in _five:
+                assert _nm in _env_decouple, f"{path.name}: 出包步骤的 env 算漏了 {_nm}"
 
 
 @check
