@@ -37,6 +37,19 @@
 #   usWin 1160/288 不动、head 不动、轮廓／cmap／advance 一律不动
 #   不切墨判据：CJK 墨顶 883 ≤ 974（余 91）；g／j／y 墨底 −216 ≥ −216（余 0，贴底不裁）
 #   行距比 1048/−271（1.319em）收窄到 1.190em，比母版原生 1.448em 明显更紧。
+#
+# variant=bboxcenter（2026-12-14，主人点名「可以」）：只改 head.yMin/yMax，hhea 与 typo 不动。
+#   两个子档，区别只在「框高要不要一起照抄原厂」：
+#     · bboxcenter：head → −266/1051（框高 1317 保持，框心 398.5 → 392.5）
+#       head 框心 = (yMin+yMax)/2，当前 −260/1057 得 398.5，原厂 −271/1056 得 392.5。
+#       保持框高不动、只把中心压 6 单位，是最小改动。
+#     · bboxstock：head → −271/1056（框高 1327、框心 392.5，完全照抄原厂）
+#   hhea 1048·−271、typo 850·−150·200、usWin 1048·271、fsSelection 一律不动；
+#   轮廓／cmap／advance 一个点不动。
+#   **注意**：head bbox 是「全库最高/最低字形」的声明值，改小会让超出部分在
+#   声明上被裁——本次两个子档的 yMax 都低于真实墨顶 1057，只差 1~6 单位，
+#   且真实墨顶来自 `￣`(U+FFE3) 这类罕见全角符号，正文汉字顶 883 远在框内。
+#   真机若见这些符号被切，说明 Android 确实按 head bbox 裁，这本身是有效读数。
 
 from __future__ import annotations
 
@@ -54,10 +67,13 @@ DECOUPLE_HHEA = (880, -120, 0)
 DECOUPLE_WIN = (1322, 549)
 INK_BOX = (1000, -300, 0)
 LINEBOX_BOX = (974, -216, 0)   # 2026-11-27 真机判「过」的那一档
+# head bbox 两档：只挪框心 / 照抄原厂。当前 −260/1057，原厂 −271/1056。
+BBOX_CENTER = (-266, 1051)     # 框高 1317 不变，框心 392.5
+BBOX_STOCK = (-271, 1056)      # 框高 1327、框心 392.5，照抄原厂
 
 
 def rewrite(src: str, dst: str, variant: str) -> None:
-    if variant not in ("decouple", "inkcenter", "linebox"):
+    if variant not in ("decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock"):
         raise SystemExit(f"拒绝：未知 variant {variant}")
     font = TTFont(src)
     hhea, os2 = font["hhea"], font["OS/2"]
@@ -92,11 +108,17 @@ def rewrite(src: str, dst: str, variant: str) -> None:
         hhea.ascent, hhea.descent, hhea.lineGap = INK_BOX
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = INK_BOX
         # usWin 照母版原生不动：覆盖全库墨迹包络，变体不引入任何裁切
+    elif variant in ("bboxcenter", "bboxstock"):
+        # 只动 head，另两张表一个字段都不碰
+        ymin, ymax = BBOX_CENTER if variant == "bboxcenter" else BBOX_STOCK
+        font["head"].yMin, font["head"].yMax = ymin, ymax
+        hhea.ascent, hhea.descent, hhea.lineGap = got  # 显式写回原值
+        os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = got_typo
     else:  # linebox
         hhea.ascent, hhea.descent, hhea.lineGap = LINEBOX_BOX
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = LINEBOX_BOX
         # usWin 照母版原生不动
-    if variant != "linebox":
+    if variant not in ("linebox", "bboxcenter", "bboxstock"):
         # linebox 刻意不开：两表同值，开不开读法一致；不开才能把「换值」与「开位」
         # 两个变量分开，免得读法分歧混进结论。
         os2.fsSelection = os2.fsSelection | USE_TYPO
@@ -120,6 +142,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("src")
     parser.add_argument("-o", "--output", required=True)
-    parser.add_argument("--variant", choices=["decouple", "inkcenter", "linebox"], default="decouple")
+    parser.add_argument("--variant", choices=["decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock"], default="decouple")
     args = parser.parse_args()
     rewrite(args.src, args.output, args.variant)
