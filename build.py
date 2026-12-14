@@ -4358,6 +4358,89 @@ def dead_code():
 
 
 @check
+def sanitize_log_formats():
+    """`tools/sanitize_log.py` 必须处理 KSU 真正导出的格式，且不许静默放行。
+
+    2026-12-14 实测事故：KernelSU 管理器「发送日志 → 保存」导出的是
+    `KernelSU_bugreport_<yyyy-MM-dd_HH_mm>.tar.gz`（见管理器
+    `ui/util/LogEvent.kt` 的 `getBugreportFile()`，末尾 `tar czf` 写的就是
+    `.tar.gz`）。脚本早先只认 `.zip`，喂它 `.tar.gz` 时走了「单文件」分支，
+    `.gz` 不在 `TEXT_EXT` 里，于是**原样写出、打印「（没有需要抹的字段）」、
+    退出 0** —— 用的人以为脱敏过了，其实序列号/账号/已装包名全在里面。
+    **静默放行比报错危险得多**，所以这里同时钉两件：
+      ① `.tar.gz`/`.tgz` 有专用分支（do_tar），且压缩包里文本被抹、二进制逐字节不变；
+      ② 不认识的后缀必须退出 2，绝不能返回 0。
+    """
+    src = ROOT / "tools" / "sanitize_log.py"
+    body = src.read_text(encoding="utf-8")
+    assert "import tarfile" in body, "sanitize_log.py 没引入 tarfile（KSU 导出的是 .tar.gz）"
+    assert "def do_tar(" in body, "sanitize_log.py 缺 do_tar（.tar.gz 会被静默放行）"
+    assert "TAR_SUFFIXES" in body, "sanitize_log.py 缺 tar 后缀判定"
+    assert "return 2" in body, "sanitize_log.py 不认识的格式必须退出 2"
+    # 用真模块跑一遍两个方向（子进程，避免污染 --check 的输出计数器）
+    import subprocess
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "b" / "KernelSU_bugreport_2026-12-14_10_30"
+        bundle.mkdir(parents=True)
+        (bundle / "props.txt").write_text(
+            "serialno=SN12345678901234\nssid=MyHomeWifi\nbluetooth_name=Galaxy Buds Pro\n",
+            encoding="utf-8")
+        (bundle / "allowlist.bin").write_bytes(bytes(range(256)))
+        tgz = root / "ksu.tar.gz"
+        with tarfile.open(tgz, "w:gz") as t:
+            t.add(bundle / "props.txt", arcname="props.txt")
+            t.add(bundle / "allowlist.bin", arcname="allowlist.bin")
+        r = subprocess.run([sys.executable, str(src), str(tgz),
+                            "-o", str(root / "clean.tar.gz")],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, f"tar.gz 脱敏失败：{r.stderr[:200]}"
+        with tarfile.open(root / "clean.tar.gz") as t:
+            props = t.extractfile("props.txt").read().decode()
+            binary = t.extractfile("allowlist.bin").read()
+        assert "SN12345678901234" not in props, "tar.gz 里的序列号没抹掉"
+        assert "<SERIAL>" in props and "<SSID>" in props and "<BT_NAME>" in props, \
+            f"tar.gz 里的隐私字段没按预期占位：{props!r}"
+        assert binary == bytes(range(256)), "tar.gz 里的二进制成员被改了"
+        # ① 再深一层：KSU 的包里**嵌套**着 tombstones/dropbox/pstore/diag/
+        #    oplus/bootlog 六个 tar.gz 外加 defconfig.gz，全是非文本后缀，
+        #    不递归脱敏就等于整包原样送出。这里钉「嵌套包里的文本也要被抹」。
+        inner = root / "b" / "bootlog"
+        inner.mkdir(parents=True)
+        (inner / "kmsg.txt").write_text("serialno=SNINNER00009999\n", encoding="utf-8")
+        (inner / "blob.bin").write_bytes(b"\x00\x01\x02BLob")
+        nested_tgz = root / "bootlog.tar.gz"
+        with tarfile.open(nested_tgz, "w:gz") as t:
+            t.add(inner / "kmsg.txt", arcname="kmsg.txt")
+            t.add(inner / "blob.bin", arcname="blob.bin")
+        outer_tgz = root / "outer.tar.gz"
+        with tarfile.open(outer_tgz, "w:gz") as t:
+            t.add(nested_tgz, arcname="bootlog.tar.gz")
+        r3 = subprocess.run([sys.executable, str(src), str(outer_tgz),
+                             "-o", str(root / "outer_clean.tar.gz")],
+                            capture_output=True, text=True)
+        assert r3.returncode == 0, f"嵌套 tar 脱敏失败：{r3.stderr[:200]}"
+        with tarfile.open(root / "outer_clean.tar.gz") as t:
+            inner_bytes = t.extractfile("bootlog.tar.gz").read()
+        with tarfile.open(fileobj=io.BytesIO(inner_bytes), mode="r:*") as t:
+            kmsg = t.extractfile("kmsg.txt").read().decode()
+            blob = t.extractfile("blob.bin").read()
+        assert "SNINNER00009999" not in kmsg, \
+            f"嵌套 tar 包里的序列号没抹掉（整包原样送出）：{kmsg!r}"
+        assert "<SERIAL>" in kmsg, f"嵌套 tar 里的序列号没按预期占位：{kmsg!r}"
+        assert blob == b"\x00\x01\x02BLob", "嵌套 tar 里的二进制成员被改了"
+        # ② 不认识的格式必须退出 2
+        odd = root / "whatever.apk"
+        odd.write_bytes(b"not a log")
+        r2 = subprocess.run([sys.executable, str(src), str(odd), "--dry-run"],
+                            capture_output=True, text=True)
+        assert r2.returncode == 2, \
+            f"不认识的后缀必须退出 2，现在退出 {r2.returncode}（静默放行）"
+
+
+@check
 def supplemental_font_reference():
     """OFL 替代字体必须处在通用回退链，紧随 NotoUnicode，且来源固定。"""
     root = ET.fromstring((ROOT / "fonts.xml").read_bytes())

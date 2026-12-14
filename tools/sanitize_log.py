@@ -15,8 +15,20 @@
     python3 /data/local/tmp/sanitize_log.py /sdcard/Download/log.zip --dry-run
     python3 /data/local/tmp/sanitize_log.py /sdcard/Download/log.zip -o /sdcard/Download/log-clean.zip
 
-输入可以是单个文本日志、一个 .zip（KSU／LSPosed 导出的就是 zip）、或一个目录。
-不给 -o 时输出到 <输入名>.sanitized.<原扩展名>，仍与输入同目录。
+    # KernelSU 管理器「发送日志 → 保存」导出的是 .tar.gz，不是 zip：
+    python3 /data/local/tmp/sanitize_log.py /sdcard/Download/KernelSU_bugreport_*.tar.gz --dry-run
+    python3 /data/local/tmp/sanitize_log.py /sdcard/Download/KernelSU_bugreport_*.tar.gz -o /sdcard/Download/ksu-clean.tar.gz
+
+输入可以是单个文本日志、一个 .zip、一个 .tar.gz／.tgz（KSU 管理器「保存日志」导出的就是它）、
+或一个目录。不给 -o 时输出到 <输入名>.sanitized.<原扩展名>，仍与输入同目录。
+
+★ 不认识的后缀一律**报错退出 2**，绝不静默原样拷过去：
+   2026-12-14 实测过这件事——KernelSU 管理器导出的是
+   `KernelSU_bugreport_2026-12-14_10_30.tar.gz`（见 manager 的 LogEvent.kt
+   `getBugreportFile()`），早先的版本只认 `.zip`，喂它 `.tar.gz` 时走了
+   「单文件」分支、`.gz` 不在文本后缀表里、于是原样写出还打印
+   「（没有需要抹的字段）」退出 0 —— 用的人以为脱敏过了，其实序列号、
+   账号、已装应用清单全在。**静默放行比报错危险得多。**
 
 `/sdcard/Download` 与 `/storage/emulated/0/Download` 是同一个地方，写哪个都行。
 先跑 `--dry-run` 看一眼「会抹掉什么」，确认后再实跑。
@@ -26,8 +38,10 @@
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -160,6 +174,108 @@ def do_zip(src: Path, dst: Path, cnt: Counter, dry: bool) -> None:
             zout.writestr(zi, data)
 
 
+TAR_SUFFIXES = (".tar.gz", ".tgz", ".tar")
+
+
+def strip_archive_suffix(path: Path) -> str:
+    """去掉 .tar.gz / .tgz / .zip 的后缀，用来拼默认输出名。"""
+    low = path.name.lower()
+    for sfx in (".tar.gz", ".tgz", ".tar", ".zip"):
+        if low.endswith(sfx):
+            return path.name[: -len(sfx)]
+    return path.stem
+
+
+def do_tar(src: Path, dst: Path, cnt: Counter, dry: bool) -> None:
+    """KernelSU 管理器「发送日志 → 保存」导出的 `KernelSU_bugreport_*.tar.gz`。
+
+    目录里有 logcat.txt / dmesg.txt / props.txt / packages.txt / mounts.txt /
+    basic.txt / adb_tree.txt 等（见管理器 LogEvent.kt）；每个成员按后缀判断
+    要不要抹。压缩包本身只重打包，不改目录结构。
+
+    ★ 2026-12-14 复核对源码时发现的第二道漏：管理器还会往这个包里塞
+    **六个嵌套压缩包** —— `tombstones.tar.gz`、`dropbox.tar.gz`、
+    `pstore.tar.gz`、`diag.tar.gz`、`oplus.tar.gz`、`bootlog.tar.gz`，
+    外加 `defconfig.gz`。它们后缀都不是文本扩展名，按老口径会被**原样拷进
+    交付包**；`oplus.tar.gz` 是 OPPO 的 boot_log 目录，内容不可预期。
+    所以这里改成**递归脱敏**：嵌套 tar 解进去逐个成员过同样的规则。
+    """
+    buf: list[tuple[tarfile.TarInfo, bytes]] = []
+    with tarfile.open(src, "r:*") as tin:
+        members = tin.getmembers()
+        for info in members:
+            if info.isdir():
+                continue
+            fh = tin.extractfile(info)
+            if fh is None:
+                continue
+            data = fh.read()
+            low = info.name.lower()
+            if low.endswith((".tar.gz", ".tgz", ".tar")):
+                nested = sanitize_nested_tar(data, info.name, cnt)
+                if nested is not None:
+                    buf.append((info, nested))
+                    continue
+            new = sanitize_bytes(data, info.name, cnt)
+            buf.append((info, new))
+    if dry:
+        return
+    with tarfile.open(dst, "w:gz") as tout:
+        for info, data in buf:
+            ni = tarfile.TarInfo(name=info.name)
+            ni.size = len(data)
+            ni.mtime = info.mtime
+            ni.mode = info.mode
+            ni.uid = info.uid
+            ni.gid = info.gid
+            ni.uname = info.uname
+            ni.gname = info.gname
+            ni.type = tarfile.REGTYPE
+            tout.addfile(ni, io.BytesIO(data))
+
+
+def sanitize_nested_tar(data: bytes, name: str, cnt: Counter) -> bytes | None:
+    """嵌套 tar 包递归脱敏；读不了就返回 None（调用方退回按原字节处理）。
+
+    `oplus.tar.gz`（OPPO boot_log）、`tombstones.tar.gz`（崩溃栈）里都会出现
+    props/设备标识，不递归就等于整包原样送出。
+    """
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tin:
+            members = tin.getmembers()
+            items: list[tuple[tarfile.TarInfo, bytes]] = []
+            for info in members:
+                if info.isdir():
+                    continue
+                fh = tin.extractfile(info)
+                if fh is None:
+                    continue
+                sub = fh.read()
+                # 再深一层（tar 里套 tar）：`oplus.tar.gz` 实际就是这么塞的
+                if info.name.lower().endswith((".tar.gz", ".tgz", ".tar")):
+                    deeper = sanitize_nested_tar(sub, info.name, cnt)
+                    if deeper is not None:
+                        items.append((info, deeper))
+                        continue
+                items.append((info, sanitize_bytes(sub, info.name, cnt)))
+    except (tarfile.TarError, OSError, ValueError):
+        return None
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tout:
+        for info, sub in items:
+            ni = tarfile.TarInfo(name=info.name)
+            ni.size = len(sub)
+            ni.mtime = info.mtime
+            ni.mode = info.mode
+            ni.uid = info.uid
+            ni.gid = info.gid
+            ni.uname = info.uname
+            ni.gname = info.gname
+            ni.type = tarfile.REGTYPE
+            tout.addfile(ni, io.BytesIO(sub))
+    return out.getvalue()
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="日志脱敏：只抹值，不抹行")
     ap.add_argument("input")
@@ -195,11 +311,28 @@ def main(argv: list[str]) -> int:
         except zipfile.BadZipFile:
             print(f"{src} 不是有效的 zip", file=sys.stderr)
             return 2
-    else:
+    elif str(src).lower().endswith(TAR_SUFFIXES):
+        stem = strip_archive_suffix(src)
+        dst = Path(args.output) if args.output else src.with_name(stem + ".sanitized.tar.gz")
+        try:
+            do_tar(src, dst, cnt, args.dry_run)
+        except tarfile.TarError:
+            print(f"{src} 不是有效的 tar 包", file=sys.stderr)
+            return 2
+    elif src.suffix.lower() in TEXT_EXT:
         dst = Path(args.output) if args.output else src.with_name(src.stem + ".sanitized" + src.suffix)
         new = sanitize_bytes(src.read_bytes(), src.name, cnt)
         if not args.dry_run:
             dst.write_bytes(new)
+    else:
+        # ★ 不认识的格式一律报错退出 2，绝不原样拷出去还报「没有需要抹的字段」。
+        #   2026-12-14 实测：`.tar.gz` 曾经落到这里被静默放行，用的人以为脱敏过了。
+        print(f"不认识的格式：{src.name}\n"
+              f"  脱敏脚本只处理 文本 / .zip / .tar.gz / .tgz / 目录。\n"
+              f"  先看它到底是什么：file {src}\n"
+              f"  KSU 管理器导出的是 KernelSU_bugreport_*.tar.gz，直接传给本脚本即可。",
+              file=sys.stderr)
+        return 2
 
     print("会抹掉这些字段（按出现次数）：" if args.dry_run else "已抹掉这些字段（按出现次数）：")
     for ln in cnt.lines():
