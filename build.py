@@ -1246,7 +1246,11 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         packaged, _fit = fit_overshoot_symbols(packaged)  # 真根因：撑大 head 墨迹框的越界符号
         packaged, _zeroed = zero_combining_advance(packaged)  # 组合符 advance 1000 → 0
         packaged, _narrowed = fit_latin_advance(packaged)     # 拉丁/希腊/西里尔按自家墨迹定宽
-        packaged = stamp_stock_metrics(packaged)  # 行度量 → 设备原生
+        # 实验变体（CI 的 *_test 开关）已经把行度量写成待测值，不许在这里盖回设备原生。
+        # 2026-12-14 两次事故：先只改了 --passthrough-mother 分支里的 cjk_font，
+        # 而**真正进包的是这里的 packaged**，产物仍是 1048/−271，真机读数「没有变化」。
+        _keep_line = os.environ.get("DECOUPLE_TEST") == "true"
+        packaged = stamp_stock_metrics(packaged, keep_line_metrics=_keep_line)  # 行度量 → 设备原生（实验路径不盖）
         if _fit["squeezed"]:
             warnings.append(
                 "越界符号等比缩小 " + " ".join(f"U+{cp:04X}" for cp in _fit["squeezed"])
