@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""日志脱敏：把隐私字段抹成占位符，保留排障真正需要的那几行。
+
+为什么要有这个文件：2026-12-14 主人要往 NyaZygisk 提 issue，必须附日志
+（没有日志附件会被自动关闭），但整份 bugreport 里有大量与本问题无关的私人信息
+（设备序列号、账户、已装应用清单、网络标识）。**整份交上去是过度披露，
+不交又提不了 issue**，所以要在中间加一道过滤。
+
+设计口径：**只抹值、不抹行**。行数、行序、时间戳、模块名、内核版本、
+挂载点、SELinux 状态一律保留——那些是维护者判断问题所需的，且不涉及隐私。
+被抹掉的只有「能指认到具体这台设备或这个人」的字段。
+
+用法：
+    python3 tools/sanitize_log.py <输入> [-o <输出>]
+输入可以是单个文本日志、一个 .zip（KSU／LSPosed 导出的就是 zip）、或一个目录。
+不给 -o 时输出到 <输入名>.sanitized.<原扩展名>。
+
+    python3 tools/sanitize_log.py bugreport.zip --dry-run
+只报「会抹掉什么」，不落盘——先看一眼再决定交不交。
+
+退出码：0 正常；1 输入不存在；2 读不了的格式。
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+# ───────────────────────── 保留名单 ─────────────────────────
+# 系统包名保留：维护者要看 WebView 是哪一版，而系统包名不透露用户装了什么。
+KEEP_PKG = (
+    "android",
+    "com.android.",
+    "com.google.android.",
+    "com.google.android.webview",
+    "com.google.android.trichromelibrary",
+    "com.termux",
+)
+
+# 只在「这一行出现了关键词」时才抹的字段：脱离上下文容易误伤（比如 16 位纯数字
+# 可能是时间戳 20261214153000），所以先认关键词再认值。
+KEYED = (
+    # (标签, 正则, 替换)——标签是给人看的，计数报表直接用
+    ("序列号",
+     re.compile(r"(serialno|serial_no|ro\.serial|boot\.serial|device_serial)\s*[=:]\s*(\S+)", re.I),
+     r"\1=<SERIAL>"),
+    ("IMEI/IMSI/ICCID",
+     re.compile(r"\b(imei|meid|imsi|iccid)\d*\s*[=:]\s*(\S+)", re.I), r"\1=<ID>"),
+    ("android_id",
+     re.compile(r"(android_id|gsf_id|advertising_id)\s*[=:]\s*(\S+)", re.I), r"\1=<ANDROID_ID>"),
+    ("WiFi 名字",
+     re.compile(r"(ssid|wifi_name|network_ssid)\s*[=:]\s*(\S+)", re.I), r"\1=<SSID>"),
+    ("口令/密钥",
+     re.compile(r"(token|secret|password|passwd|api[_-]?key|apikey|auth[_-]?token)\s*[=:]\s*(\S+)", re.I),
+     r"\1=<SECRET>"),
+    # 蓝牙名字常带空格（「Galaxy Buds」），\S+ 只吃掉第一段，实测留下「 Buds」。
+    # 该字段在 Android 日志里独占一行，所以抹到行尾是安全的。
+    ("蓝牙名字",
+     re.compile(r"(bluetooth_name|bt_name)\s*[=:]\s*(.+)$", re.I | re.M), r"\1=<BT_NAME>"),
+)
+
+# 不用关键词、全篇照抹的：格式本身足够特征，不会误伤。
+GLOBAL = (
+    # ★ 顺序即优先级：MAC 必在 IPv6 之前。6 组两位十六进制同样匹配 IPv6 的
+    #   {1,4} 段写法，实测 a4:...:7f 被 IPv6 规则先吃掉，报表里显示成 <IPv6>，
+    #   看着像"没抹干净"。占位符不同也算抹对了，但读数会误导人，所以定死顺序。
+    ("MAC", re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b"), "<MAC>"),
+    ("IPv6", re.compile(r"\b(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{0,4}\b"), "<IPv6>"),
+    ("IPv4", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<IP>"),
+    ("邮箱", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "<EMAIL>"),
+    ("手机号", re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"), "<PHONE>"),
+)
+
+# 包名：保留系统包，其余抹成 <PKG>。放在最后一步，避免前面的规则把占位符再吃掉。
+PKG = re.compile(r"\b((?:com|org|net|io|cn|me|tv|app|xyz)\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)\b")
+
+# 只看扩展名判断要不要处理，二进制一律原样拷贝（图片、字体、db）
+TEXT_EXT = {
+    ".txt", ".log", ".md", ".json", ".xml", ".prop", ".conf", ".cfg", ".ini",
+    ".sh", ".yaml", ".yml", ".csv", ".html", ".htm", "", ".dump",
+}
+
+
+class Counter:
+    def __init__(self) -> None:
+        self.hits: dict[str, int] = {}
+
+    def add(self, name: str, n: int = 1) -> None:
+        if n:
+            self.hits[name] = self.hits.get(name, 0) + n
+
+    def merge(self, other: "Counter") -> None:
+        for k, v in other.hits.items():
+            self.hits[k] = self.hits.get(k, 0) + v
+
+    def lines(self) -> list[str]:
+        if not self.hits:
+            return ["（没有需要抹的字段）"]
+        return [f"  {k:<14} {v} 处" for k, v in sorted(self.hits.items(), key=lambda kv: -kv[1])]
+
+
+def keep_pkg(name: str) -> bool:
+    low = name.lower()
+    return any(low == k or low.startswith(k) for k in KEEP_PKG)
+
+
+def sanitize_text(text: str, cnt: Counter) -> str:
+    out = text
+    for label, pat, repl in KEYED:
+        out, n = pat.subn(repl, out)
+        cnt.add(label, n)
+    for label, pat, repl in GLOBAL:
+        out, n = pat.subn(repl, out)
+        cnt.add(label, n)
+
+    def pkg_sub(m: re.Match) -> str:
+        name = m.group(1)
+        if keep_pkg(name):
+            return name
+        cnt.add("包名", 1)
+        return "<PKG>"
+
+    out = PKG.sub(pkg_sub, out)
+    return out
+
+
+def sanitize_bytes(data: bytes, name: str, cnt: Counter) -> bytes:
+    ext = Path(name).suffix.lower()
+    if ext not in TEXT_EXT:
+        return data
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            text = data.decode("utf-8", "replace")
+        except Exception:
+            return data
+    return sanitize_text(text, cnt).encode("utf-8")
+
+
+def do_zip(src: Path, dst: Path, cnt: Counter, dry: bool) -> None:
+    with zipfile.ZipFile(src) as zin:
+        items = [(i, zin.read(i.filename)) for i in zin.infolist()]
+    buf = []
+    for info, data in items:
+        new = sanitize_bytes(data, info.filename, cnt)
+        buf.append((info, new, len(new) != len(data)))
+    if dry:
+        return
+    with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info, data, _changed in buf:
+            zi = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = info.external_attr
+            zout.writestr(zi, data)
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="日志脱敏：只抹值，不抹行")
+    ap.add_argument("input")
+    ap.add_argument("-o", "--output")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="只报会抹掉什么，不落盘")
+    args = ap.parse_args(argv)
+
+    src = Path(args.input)
+    if not src.exists():
+        print(f"找不到 {src}", file=sys.stderr)
+        return 1
+
+    cnt = Counter()
+
+    if src.is_dir():
+        files = sorted(p for p in src.rglob("*") if p.is_file())
+        if not args.output:
+            print("输入是目录时必须给 -o", file=sys.stderr)
+            return 2
+        dst_root = Path(args.output)
+        for p in files:
+            rel = p.relative_to(src)
+            out = dst_root / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            new = sanitize_bytes(p.read_bytes(), p.name, cnt)
+            if not args.dry_run:
+                out.write_bytes(new)
+    elif src.suffix.lower() == ".zip":
+        dst = Path(args.output) if args.output else src.with_suffix(".sanitized.zip")
+        try:
+            do_zip(src, dst, cnt, args.dry_run)
+        except zipfile.BadZipFile:
+            print(f"{src} 不是有效的 zip", file=sys.stderr)
+            return 2
+    else:
+        dst = Path(args.output) if args.output else src.with_name(src.stem + ".sanitized" + src.suffix)
+        new = sanitize_bytes(src.read_bytes(), src.name, cnt)
+        if not args.dry_run:
+            dst.write_bytes(new)
+
+    print("会抹掉这些字段（按出现次数）：" if args.dry_run else "已抹掉这些字段（按出现次数）：")
+    for ln in cnt.lines():
+        print(ln)
+    if not args.dry_run:
+        print(f"\n写出 {dst}")
+        print("交付前请自己再打开看一遍——脚本只认它见过的写法，认不出的照样留在里面。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

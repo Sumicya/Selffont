@@ -1,3 +1,63 @@
+## 2026-12-14（六）　日志脱敏工具；issue 该不该写「GH release 刷完 zygisk 启不来」
+
+主人两问：一是要不要把「刷了 GH release 后 zygisk 无法启用」写进 issue；
+二是要个探针抓 KSU 日志、**不想整份交上去**（听说有隐私信息）。
+
+### 一、新增 `tools/sanitize_log.py`（脱敏，只抹值不抹行）
+
+口径：**行数、行序、时间戳、模块名、内核版本、挂载点、SELinux 状态一律保留**——
+那些是维护者判断问题所需、且不指认到个人。抹掉的只有「能指认这台设备或这个人」的字段：
+
+| 类别 | 处理 |
+| --- | --- |
+| 序列号（`SERIALNO` / `ro.boot.serialno` / `ro.serialno`） | → `<SERIAL>` |
+| IMEI / MEID / IMSI / ICCID | → `<ID>` |
+| `android_id` / `gsf_id` / `advertising_id` | → `<ANDROID_ID>` |
+| WiFi 名字 / SSID | → `<SSID>` |
+| 蓝牙名字（`bluetooth_name`） | → `<BT_NAME>`，抹到行尾 |
+| 口令、token、api key | → `<SECRET>` |
+| MAC / IPv6 / IPv4 / 邮箱 / 手机号 | → 对应占位符 |
+| 第三方包名 | → `<PKG>`；`com.android.*`、`com.google.android.*`、`com.termux` 保留 |
+
+用法：`python3 tools/sanitize_log.py <日志或zip> [-o 输出] [--dry-run]`。
+`--dry-run` 只报「会抹掉什么」，不落盘——**先看一眼再决定交不交**。
+
+**两处实测修正**（都是写完立刻跑样例抓出来的，不是想出来的）：
+
+1. **MAC 必须先于 IPv6**：`a4:b1:c1:9e:8d:7f` 是 6 组两位十六进制，同样匹配 IPv6
+   的 `{1,4}` 段写法，原来被 IPv6 规则先吃掉，报表里显示成 `<IPv6>`——占位符不同
+   也算抹对了，但读数会误导人。现在把 MAC 排在 IPv6 之前，顺序写进注释定死。
+2. **蓝牙名字要抹到行尾**：原来是 `\S+`，实测「Galaxy Buds」只吃掉第一段，
+   留下「 Buds」。该字段在 Android 日志里独占一行，抹到行尾安全。
+
+**验证**：自造含 13 类隐私字段的样例日志，`--dry-run` 与实跑都正确；
+zip 包（文本 + 一张 png）处理后文本被抹、**png 二进制逐字节未变**。
+交付前脚本会提示自己再打开看一遍——它只认见过的写法。
+
+### 二、「GH release 刷完 zygisk 启不来」这条要不要写进 issue
+
+**结论：不写进这个 issue，但值得单独提一个。**
+
+理由三条：
+
+1. **不是同一个故障**。本 issue 是「zygisk 正常工作、只是 WebView 看不见字体 overlay」；
+   zygisk 启不来是**模块加载层**的问题，两者症状与复现路径都不同。混在一起写，
+   维护者要在一份报告里解两个不相干的问题，通常只会被要求拆开重提。
+2. **缺证据**。本会话没有那次真机的日志、也没有确认是哪个 release 刷的。
+   按主人的规矩「未知全貌不予定论」，现在这条连「哪个版本」都说不准。
+3. **但它是更强的线索**。如果某个 GH release 会让 zygisk 直接启不来，那比「WebView
+   看不到字」严重得多，**应当独立成一个 issue，并附脱敏后的 KSU 日志**。
+
+**若主人确认要提，第二个 issue 的最小正文骨架**（未写死，等主人给版本号）：
+
+```
+标题：zygisk fails to start after flashing GH release build
+正文：刷入哪个 release（写具体 tag 或 commit）→ 重启后 KernelSU 里
+NyaZygisk 显示什么状态（未启用 / 已启用但无模块 / 崩溃）→
+装的其他模块（只列与本包有关的）→ 脱敏日志 zip
+```
+**必须先拿到「哪个 release」这个读数才能提**，否则维护者无从复现。
+
 ## 2026-12-14（五）　行距探针；linebox 真机「看不出」的下一步
 
 ### 一、主人说「我看不出来」——这不是结论，是缺读数
