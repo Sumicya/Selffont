@@ -20,6 +20,10 @@ on:
         description: '出 ink-centered 测试包（hhea/typo 1000/−300 + USE_TYPO_METRICS，不切墨，仅供图标/文字对齐真机对照）'
         type: boolean
         default: false
+      linebox_test:
+        description: '出 linebox 测试包（hhea/typo 974/−216，不开 USE_TYPO；2026-11-27 真机判「过」的档，行距 1.190em）'
+        type: boolean
+        default: false
 
 env:
   SEGMENTS: '5'
@@ -118,13 +122,18 @@ jobs:
         # ★ 2026-12-12 追加 inkcenter_test：hhea/typo → 1000/−300（行盒中心对齐数字 ink 中心）；
         #   usWin/head/轮廓不动，不切墨；fsSelection |= USE_TYPO_METRICS；
         #   产物仅供 Bilibili 推荐行图标 vs 文字墨迹对齐真机对照。
+        # ★ 2026-12-14 追加 linebox_test：hhea/typo → 974/−216，**不开 USE_TYPO**。
+        #   主人点名「974/−216 出包」。这是 2026-11-27 真机判「过」的档（框心 380.5
+        #   ≈ 墨心 377.4），后经 588bc30 整份重写撤销、3465cdc 换成设备原生 1048/−271。
+        #   usWin/head/轮廓／cmap／advance 一律不动；不切墨（墨顶 883 ≤ 974，g 尾 −216 ≥ −216）。
         if: >-
           github.event_name == 'workflow_dispatch' &&
-          (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true')
+          (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true')
         run: |
           set -euo pipefail
           VARIANT=decouple
           if [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; then VARIANT=inkcenter; fi
+          if [ "${{ github.event.inputs.linebox_test }}" = "true" ]; then VARIANT=linebox; fi
           mkdir -p work/decouple build
           python tools/decouple_metrics.py "work/stray/${MOTHER_NAME}" \
             --variant "$VARIANT" \
@@ -150,7 +159,7 @@ jobs:
           #   或 inkcenter_test 时源件换成对应实验件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
           #   验收步骤不区分来源，由 DECOUPLE_TEST 标志切换待比对的源件。
           SRC="work/stray/${MOTHER_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; }; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ] || [ "${{ github.event.inputs.linebox_test }}" = "true" ]; }; then
             SRC="work/decouple/${MOTHER_NAME}"
           fi
           echo "SRC=${SRC}"
@@ -198,7 +207,7 @@ jobs:
         run: |
           set -euo pipefail
           DECOUPLE_TEST=false
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; }; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ] || [ "${{ github.event.inputs.linebox_test }}" = "true" ]; }; then
             DECOUPLE_TEST=true
           fi
           export DECOUPLE_TEST
@@ -304,7 +313,7 @@ jobs:
               f"| 包大小 | {len(raw):,} B |",
               f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
               f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
-              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'实验测试形态（decouple/inkcenter 之一）' if os.environ.get('DECOUPLE_TEST') == 'true' else '设备原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
+              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'实验测试形态（decouple/inkcenter/linebox 之一）' if os.environ.get('DECOUPLE_TEST') == 'true' else '设备原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
               f"| 汉字被平移 | {shifted}（必须 0） |",
               f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
               f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",

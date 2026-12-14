@@ -25,6 +25,18 @@
 #   不切墨判据：CJK 墨顶 883 ≤ 1000（余 117）；g／j／y 墨底 −216 ≥ −300（余 84）。
 #   行距比母版（1.448em）收窄到 1.3em——与「上下定位漂」不同源，换届若仍被判
 #   「行距变窄」由主人定，不自选回退。
+#
+# variant=linebox（2026-12-14，主人点名「974/−216 出包」）：
+#   这一档是 2026-11-27 真机判「过」的历史值（git 记录原话：
+#   「框心 380.5（≈墨心 377.4，贴近设备 380 正中带）」），后被 588bc30
+#   「整份重写」撤销、3465cdc 换成设备原生 1048/−271（框心 388.5）。
+#   hhea 974/−216/0、typo 974/−216/0
+#   **不开 USE_TYPO_METRICS**（两种读法同值，开不开都一样；
+#     不开这一位是为了让本变体只测「hhea 换值」一件事，
+#     与 inkcenter 的「开位 + 换值」两步分开，免得读法分歧混进结论）
+#   usWin 1160/288 不动、head 不动、轮廓／cmap／advance 一律不动
+#   不切墨判据：CJK 墨顶 883 ≤ 974（余 91）；g／j／y 墨底 −216 ≥ −216（余 0，贴底不裁）
+#   行距比 1048/−271（1.319em）收窄到 1.190em，比母版原生 1.448em 明显更紧。
 
 from __future__ import annotations
 
@@ -41,10 +53,11 @@ REGULAR_BIT = 0x40
 DECOUPLE_HHEA = (880, -120, 0)
 DECOUPLE_WIN = (1322, 549)
 INK_BOX = (1000, -300, 0)
+LINEBOX_BOX = (974, -216, 0)   # 2026-11-27 真机判「过」的那一档
 
 
 def rewrite(src: str, dst: str, variant: str) -> None:
-    if variant not in ("decouple", "inkcenter"):
+    if variant not in ("decouple", "inkcenter", "linebox"):
         raise SystemExit(f"拒绝：未知 variant {variant}")
     font = TTFont(src)
     hhea, os2 = font["hhea"], font["OS/2"]
@@ -75,11 +88,18 @@ def rewrite(src: str, dst: str, variant: str) -> None:
         hhea.ascent, hhea.descent, hhea.lineGap = DECOUPLE_HHEA
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = got_typo  # 照抄，不强行对齐
         os2.usWinAscent, os2.usWinDescent = DECOUPLE_WIN
-    else:  # inkcenter
+    elif variant == "inkcenter":
         hhea.ascent, hhea.descent, hhea.lineGap = INK_BOX
         os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = INK_BOX
         # usWin 照母版原生不动：覆盖全库墨迹包络，变体不引入任何裁切
-    os2.fsSelection = os2.fsSelection | USE_TYPO
+    else:  # linebox
+        hhea.ascent, hhea.descent, hhea.lineGap = LINEBOX_BOX
+        os2.sTypoAscender, os2.sTypoDescender, os2.sTypoLineGap = LINEBOX_BOX
+        # usWin 照母版原生不动
+    if variant != "linebox":
+        # linebox 刻意不开：两表同值，开不开读法一致；不开才能把「换值」与「开位」
+        # 两个变量分开，免得读法分歧混进结论。
+        os2.fsSelection = os2.fsSelection | USE_TYPO
 
     font.save(dst)
 
@@ -100,6 +120,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("src")
     parser.add_argument("-o", "--output", required=True)
-    parser.add_argument("--variant", choices=["decouple", "inkcenter"], default="decouple")
+    parser.add_argument("--variant", choices=["decouple", "inkcenter", "linebox"], default="decouple")
     args = parser.parse_args()
     rewrite(args.src, args.output, args.variant)
