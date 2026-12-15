@@ -226,7 +226,6 @@ TEXT_EXT = {
 # 包名扫查用的令牌：含点才可能是包名。`:`、`/`、`<`、`>`、`-` 不在类里，
 # 所以 `com.tencent.mobileqq:MSF` 只扫到 `com.tencent.mobileqq`，`:MSF` 留着。
 WORD = re.compile(r"[A-Za-z0-9_.]*\.[A-Za-z0-9_.]*")
-BIN_WORD = re.compile(rb"[A-Za-z0-9_.]*\.[A-Za-z0-9_.]*")
 # 应用清单的一行：`包名 uid ...`（packages.txt 的格式，535 行都长这样）
 PKG_LINE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\s+(\d+)(?:\s|$)")
 # 只把长度 ≥10 的后缀当碎片：Linux 的 comm 字段截断到末 14 字符（实测
@@ -344,22 +343,6 @@ def _boundary_ok(low: str, end: int) -> bool:
     if nxt == "_":
         return bool(re.match(r"_\d+(?![A-Za-z0-9_])", low[end:]))
     return False
-
-
-def _first_ok(pat: re.Pattern[str], text: str, pos: int,
-              low: str) -> tuple[int, int] | None:
-    """从 pos 起找第一个「边界合格」的匹配（不相交地往后挪）。"""
-    while True:
-        m = pat.search(text, pos)
-        if m is None:
-            return None
-        start, end = m.span()
-        if start == end:
-            pos = start + 1
-            continue
-        if _boundary_ok(low, end):
-            return start, end
-        pos = start + 1
 
 
 def _match_at(trie: dict, low: str, pos: int) -> int:
