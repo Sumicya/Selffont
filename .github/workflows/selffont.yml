@@ -53,9 +53,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -o pipefail
+          # ★ §13 号源＝产物内容：取号在 --query-ci 内部按去号 sha256 决定，不读运行历史。
           python build.py --query-ci --module-id selffont 2>&1 | tee build.log
       - name: 失败时把日志尾巴报成注解
         if: failure()

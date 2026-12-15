@@ -2,30 +2,44 @@
 """版本取号（纯标准库，不 import fontTools）。
 
 `build.py` 与 `selffont.yml`／`build.yml` 共用这一份：号源只有一处，规则只有一份实现。
-放在 tools/ 而不是 build.py 里，是因为取号这一步不该依赖 fontTools，
-它只需要「算出版本串」这一件事。
+放在 tools/ 而不是 build.py 里，是因为取号这一步不该依赖 fontTools。
 
-直接跑（CI 里）：
-  VERSION=$(python3 tools/ci_version.py --workflow build.yml)
-读 `CI_WORKFLOW` 或 `--workflow`，默认 `build.yml`；打印 `yy.m.d.当日序号.总序号` 到 stdout，
-取号的明细（head / run_number / R_first）打到 stderr。取不到就退出，不降级、不编数。
+号源口径＝GLOBAL.md §13（规范只此一份，冲突以规范为准，2026-12-15 起整份重做）：
+  · 号源是**产物内容**不是运行次数：内容＝去掉本轮写入的号之后当场 `sha256sum`，
+    不读接口字段；含号整包不当号源。
+  · 与最新去号哈希相同就**重用该号**；不同才涨当日号。构建不可复现则去号内容变、号涨。
+  · 总序号取**最新产物名**里的总序号＋1，**不读运行历史**；没有产物则当日号和总序号从 1 起。
+  · 版本只由出包成功的运行产生，五段 `yy.m.d.当日号.总序号`，月日不带前导零，日期按 `+08:00`。
+  · 为拿号空跑＝造假，按检讨计；一轮一推，一推一验。
+
+直接跑（诊断用）：
+  python3 tools/ci_version.py --workflow build.yml --content-sha <去号哈希>
+打印版本串到 stdout；取号明细打到 stderr。取不到就退出，不降级、不编数。
 """
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 
 CLOCK = timezone(timedelta(hours=8))   # 版本号里的日期按 UTC+8（否则 CI 在 UTC 下会差一天）
 PROJECT = "selffont"                   # 产物名的项目段：<项目名>-<版本>
 
-# 每条工作流只认**自己**那一类产物当前导锚点。全仓三类产物同名同段，混着读会把两条号源搅在一起：
-# build.yml 出的是 `build-*`，2026-11-06 之前这里写死 `selffont-`，于是母版那条永远找不到锚点——
-# 混着读会让母版那条永远找不到锚点、当日运行攒满 5 条就不出包。实测踩出来的。
+# 每条工作流只认**自己**那一类产物当号源。全仓各类产物同名同段，混着读会把两条号源搅在一起：
+# build.yml 出的是 `build-*`，selffont.yml 出的是 `selffont-*`。2026-11-06 之前这里写死
+# `selffont-`，于是母版那条永远找不到锚点——实测踩出来的。
 ARTIFACT_PREFIX = {
     "build.yml": "build-",
     "selffont.yml": "selffont-",
 }
+
+# 去号归一（“去掉本轮写入的号”）：module.prop 的这两行一律归回非发行默认。
+# 同一份归一用于本轮产物与最新产物，两个哈希才可比。
+STRIP_VERSION = re.compile(r"^version=.*$", re.M)
+STRIP_CODE = re.compile(r"^versionCode=.*$", re.M)
 
 
 def check_number(value: str, label: str, minimum: int = 0) -> str:
@@ -57,185 +71,191 @@ def gh_json(endpoint: str, key: str) -> list[dict]:
                 rows.append(row)
 
 
-def run_day(row: dict) -> date:
-    """运行开始时刻转 UTC+8 的日期；`run_started_at` 缺失（一直排队没真正开始）退回 `created_at`。"""
-    stamp = row.get("run_started_at") or row.get("created_at") or ""
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(CLOCK).date()
+def parse_artifact_version(name: str, prefix: str) -> tuple[str, str | None, str] | None:
+    """产物名 `<前缀><yy.m.d.当日号.总序号>`（五段）或 `<前缀><yy.m.d.总序号>`（旧四段）→
+    (日期, 当日号|None, 总序号)；口径不合（段数、数字、日/总序号 <1）返回 None。
 
-
-# 与 tools/cleanup.py 的 KEEP_RUNS 一致：每个工作流只留最新 5 条运行记录。
-KEEP_RUNS = 5
-
-
-
-def artifact_anchor(name: str, date: str, prefix: str = f"{PROJECT}-") -> int | None:
-    """产物名 `selffont-yy.m.d.d0.r0` 反推当日首条运行号 `r0 - d0 + 1`；口径不合返回 None。
-
-    前缀由调用方按工作流给（`ARTIFACT_PREFIX`），默认 `selffont-`。全仓四类产物各是各的序列：
-    `build-26.11.6.1.320` 也是五段，不卡前缀就会被当成当日首个产物，把两条号源搅在一起。
+    四段是旧口径的退化形（查不到当日号时不编数），只剩总序号还当号源用：总序号必须接得上。
     """
     if not name.startswith(prefix):
         return None
-    version = name[len(prefix):]
-    parts = version.split(".")
-    if len(parts) != 5 or ".".join(parts[:3]) != date:
+    parts = name[len(prefix):].split(".")
+    if len(parts) not in (4, 5):
         return None
+    if not all(part.isdigit() for part in parts):
+        return None
+    date_part = parts[:3]
     try:
-        day, total = int(parts[3]), int(parts[4])
+        year, month, day_of_month = (int(part) for part in date_part)
     except ValueError:
         return None
-    return total - day + 1 if day >= 1 and total >= day else None
+    if not (0 <= year <= 99 and 1 <= month <= 12 and 1 <= day_of_month <= 31):
+        return None
+    date_str = ".".join(parts[:3])
+    if len(parts) == 5:
+        day, total = parts[3], parts[4]
+        if int(day) < 1 or int(total) < 1:
+            return None
+        return date_str, day, total
+    total = parts[3]
+    if int(total) < 1:
+        return None
+    return date_str, None, total
 
 
-def ci_version_numbers(runs: list[dict], artifacts: list[dict], run_number: int,
-                       now: datetime, prefix: str = f"{PROJECT}-") -> tuple[str, int, int, int]:
-    """差值锚定法取号：返回 (日期, 当日序号, 总序号, 当日首条运行号 R_first)。
+def decide_version(today: str, prev: tuple[str, str | None, str] | None,
+                   content_sha: str, prev_sha: str | None) -> tuple[str, str | None, str, bool]:
+    """§13 号源纯函数。返回 (日期, 当日号|None, 总序号, 是否复用)。
 
-    总序号取 `run_number` 原值（同一 run 重试时 GitHub 不换 run_number，版本号自然不变）。
-    当日序号按差值锚定：当日现存 `build.yml` 运行的最小 `run_number`，与当日现存产物
-    `selffont-yy.m.d.d0.r0` 反推的 `r0 - d0 + 1`，两者取小作 `R_first`（都没有就取当前
-    `run_number`），当日序号 = 当前 `run_number - R_first + 1`。失败运行同样占号，
-    `pull_request` 运行永不计入。锚点比当前号还大（旧运行已删）时钳到当前号，序号不小于 1。
-
-    纯函数：只吃 API 读到的数据，不碰网络也不碰 git，自检用合成数据覆盖各分支。
+    · 无产物：当日号和总序号都从 1 起。
+    · 去号哈希与最新产物相同：**重用该号**（整串，连日期段都不换）。
+    · 不同才涨当日号：最新产物就是今天 → 当日号＋1；跨日 → 当日号 1。总序号一律最新总序号＋1。
+    · prev_sha 为 None（最新产物的去号哈希取不到）不冒充相同：按不同处理，涨号。
     """
-    total = int(check_number(str(run_number), "总序号", 1))
-    moment = now.astimezone(CLOCK)
-    date = f"{moment.year % 100}.{moment.month}.{moment.day}"
-    today = moment.date()
-    today_runs: list[int] = []
-    for row in runs:
-        if row.get("event") == "pull_request" or not row.get("run_number"):
-            continue
-        try:
-            started = run_day(row)
-        except (TypeError, ValueError):
-            continue
-        if started == today:
-            today_runs.append(int(row["run_number"]))
-    anchors = list(today_runs)
-    artifact_anchors = []
-    for row in artifacts:
-        anchor = artifact_anchor(row.get("name", ""), date, prefix)
-        if anchor is not None:
-            artifact_anchors.append(anchor)
-    anchors.extend(artifact_anchors)
-    # ★ 2026-11-09 拆掉一条会把自己锁死的判据（selfrounds #44/#45 连卡两条的根因）。
-    #
-    #   旧判据：没有产物锚点、且现存运行全是今天的、且已顶到保留上限 → 抛 AnchorUnavailable
-    #   拒绝出包。它防的是「当日首条已被清理删掉，拿现存最小号当首条会把当日序号算小」。
-    #   但它在一个「从来没成功出过包」的工作流上是万劫不复的：
-    #     永远没有产物锚点 → 永远拒绝出包 → 每拒绝一次多一条失败运行 → 又进清理候选池
-    #     → 当日运行恒满 → 再拒绝。闭环，且不需要任何人做错事就会天天复发。
-    #
-    #   修法不是给取号器再加一条例外，而是把前提从源头去掉：清理侧
-    #   `tools/cleanup.py` 的 `pinned_anchor()` 现在**钉住当日首条不许删**，
-    #   于是「当日首条已被删」这件事不再会发生，这条判据连同它的前提一起作废。
-    #   取号规则收窄成唯一一条：当日序号 = 当前号 − 当日现存最小号 + 1，与产物锚点取小。
-    #   右侧若真出现「首条被删」，产物锚点仍能兜住；两个锚都没有时可证最坏情况只是
-    #   当日序号偏小，而当日序号偏小不会删包（删包看 created_at，不看序号）。
-    first = min(min(anchors), total) if anchors else total
-    day = total - first + 1
-    check_number(str(day), "当日序号", 1)
-    return date, day, total, first
+    if prev is None:
+        return today, "1", "1", False
+    prev_date, prev_day, prev_total = prev
+    if prev_sha is not None and prev_sha == content_sha:
+        return prev_date, prev_day, prev_total, True
+    total = str(int(prev_total) + 1)
+    if prev_date == today and prev_day is not None:
+        return today, str(int(prev_day) + 1), total, False
+    return today, "1", total, False
 
 
-INPUT_PATHS = ["build.py", "requirements.txt", "module",
-               "tools/fix_latin_kern.py", "tools/drop_stray_ring.py"]
+def canonical_bytes(zip_path: str | os.PathLike) -> bytes:
+    """去号内容的规范串接：成员按名排序，逐个写 `名字\\0字节`；module.prop 归一去号。
+
+    不哈希 zip 容器字节（压缩方式、时间戳）——那是容器不是内容；同一个包两次打包
+    容器字节会飘，成员字节不会。「构建不可复现则去号内容变」说的就是成员字节变。
+    """
+    chunks: list[bytes] = []
+    with zipfile.ZipFile(zip_path) as archive:
+        for entry in sorted(archive.infolist(), key=lambda item: item.filename):
+            data = archive.read(entry)
+            if entry.filename == "module.prop":
+                text = data.decode("utf-8")
+                text = STRIP_VERSION.sub("version=dev", text)
+                text = STRIP_CODE.sub("versionCode=0", text)
+                data = text.encode("utf-8")
+            chunks.append(entry.filename.encode("utf-8") + b"\0" + data)
+    return b"".join(chunks)
 
 
-def content_reuse_version(runs: list[dict], artifacts: list[dict], head: str,
-                          prefix: str) -> str:
-    """最近一条成功出包的运行，其包输入与当前 head 相同则返回其版本号串，否则空串。"""
-    by_id = {row.get("id"): row for row in runs}
-    best: tuple[int, str, str] | None = None
-    for art in artifacts:
-        name = art.get("name", "")
-        if not name.startswith(prefix):
-            continue
-        row = by_id.get((art.get("workflow_run") or {}).get("id"))
-        if not row or row.get("conclusion") != "success":
-            continue
-        cand = (int(row.get("run_number") or 0), row.get("head_sha", ""), name[len(prefix):])
-        if cand[0] and cand[1] and (best is None or cand[0] > best[0]):
-            best = cand
-    if best is None:
-        return ""
-    _, prev_sha, ver = best
-    if prev_sha == head:
-        return ver
-    diff = subprocess.run(["git", "diff", "--name-only", prev_sha, head, "--"] + INPUT_PATHS,
-                          capture_output=True, text=True)
-    if diff.returncode == 0 and not diff.stdout.strip():
-        return ver
-    return ""
+def content_sha256(zip_path: str | os.PathLike) -> str:
+    """去号内容哈希：规范串接写临时文件，`sha256sum` 当场算，不读接口字段。"""
+    payload = canonical_bytes(zip_path)
+    with tempfile.NamedTemporaryFile(suffix=".bin") as handle:
+        handle.write(payload)
+        handle.flush()
+        result = subprocess.run(["sha256sum", handle.name], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"sha256sum 退出码 {result.returncode}：{result.stderr.strip()}")
+    return result.stdout.split()[0]
 
 
-def query_ci_version() -> tuple[str, str, str]:
-    """CI 现场取号：读 `build.yml` 运行列表与全仓产物列表，按差值锚定法算出三段版本。
+def restamp_module_prop(zip_path: str | os.PathLike, prop_text: str) -> None:
+    """把盖好号的 module.prop 写回包里：其余成员逐字节照抄，去号内容不变（号源＝产物内容）。"""
+    zip_path = os.fspath(zip_path)
+    temp_path = zip_path + ".restamp"
+    with zipfile.ZipFile(zip_path) as source, \
+            zipfile.ZipFile(temp_path, "w", zipfile.ZIP_DEFLATED) as target:
+        for entry in source.infolist():
+            data = prop_text.encode("utf-8") if entry.filename == "module.prop" else source.read(entry)
+            info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
+            info.compress_type = entry.compress_type
+            info.external_attr = entry.external_attr
+            target.writestr(info, data)
+    os.replace(temp_path, zip_path)
 
-    取不到即抛：不降级、不编数。启动行打印 head SHA、run_id、run_number、R_first、当日序号
-    与最终版本，和产物名逐字可对。
 
-    读哪条工作流的运行列表由 `CI_WORKFLOW` 决定（默认 `build.yml`，即母版那条）。
-    自版走自己那条 `selffont.yml`，号源才不会跟母版的运行数混在一起。
+def latest_artifact(repo: str, prefix: str) -> dict | None:
+    """号源只认产物名：取该前缀最新（created_at 最大）的一个产物，返回 {id, name, created_at}。"""
+    rows = gh_json(f"repos/{repo}/actions/artifacts?per_page=100", "artifacts")
+    mine = [row for row in rows if str(row.get("name", "")).startswith(prefix)]
+    if not mine:
+        return None
+    newest = max(mine, key=lambda row: str(row.get("created_at") or ""))
+    parse = parse_artifact_version(str(newest.get("name", "")), prefix)
+    if parse is None:
+        raise ValueError(f"最新产物名 {newest.get('name')!r} 不是规范版本（前缀 {prefix!r}）："
+                         "号源取不到就抛，不猜、不跳过、不编数")
+    return newest
+
+
+def download_artifact(repo: str, artifact_id: int, dest: str | os.PathLike) -> None:
+    """按 id 拉产物 zip 原始字节（内容哈希要吃字节，不读接口字段）。"""
+    token = (os.environ.get("GH_TOKEN") or subprocess.run(
+        ["gh", "auth", "token"], capture_output=True, text=True).stdout).strip()
+    if not token:
+        raise RuntimeError("下载产物需要 GH_TOKEN（或 gh auth token）")
+    result = subprocess.run(
+        ["curl", "-fsSL", "-H", f"Authorization: token {token}",
+         "-H", "Accept: application/vnd.github+json",
+         f"https://api.github.com/repos/{repo}/actions/artifacts/{artifact_id}/zip",
+         "-o", os.fspath(dest)], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"下载产物 {artifact_id} 失败：{result.stderr.strip()}")
+
+
+def query_ci_version(content_sha: str) -> tuple[str, str | None, str]:
+    """§13 现场取号：吃本轮**去号内容哈希**，返回 (日期, 当日号|None, 总序号)。
+
+    只读产物（名＋字节），不读运行历史：总序号＝最新产物名总序号＋1；去号哈希相同重用整号。
+    最新产物的字节取不到时**不复用**（哈希未知≠相同），照常涨号，并在 stderr 报卡在哪。
     """
     repo = (os.environ.get("REPO") or os.environ.get("GITHUB_REPOSITORY") or "").strip()
-    run_number = (os.environ.get("RUN_NUMBER") or os.environ.get("GITHUB_RUN_NUMBER") or "").strip()
-    if not repo or not run_number.isdigit() or int(run_number) < 1:
-        sys.exit("--query-ci 只在 CI 里成立：REPO/GITHUB_REPOSITORY 与 "
-                           f"RUN_NUMBER/GITHUB_RUN_NUMBER 都要取到，实际 REPO={repo!r} "
-                           f"RUN_NUMBER={run_number!r}")
+    if not repo:
+        sys.exit(f"--query-ci 只在 CI 里成立：REPO/GITHUB_REPOSITORY 要取到，实际 {repo!r}")
     now = datetime.now(timezone.utc).astimezone(CLOCK)
+    today = f"{now.year % 100}.{now.month}.{now.day}"
     workflow = (os.environ.get("CI_WORKFLOW") or "build.yml").strip()
-    try:
-        runs = gh_json(f"repos/{repo}/actions/workflows/{workflow}/runs?per_page=100", "workflow_runs")
-    except RuntimeError as error:
-        # 工作流一次都没跑过时，`/workflows/<文件名>` 还没注册（404）。退回全仓运行列表按 path 过滤：
-        # 只要它跑起来过，这里就一定取得到；表里没有，仍然照样抛错——不拿空列表冒充「没有历史」。
-        if "HTTP 404" not in str(error):
-            raise
-        path_suffix = f"/{workflow}"
-        runs = [row for row in gh_json(f"repos/{repo}/actions/runs?per_page=100", "workflow_runs")
-                if str(row.get("path", "")).endswith(path_suffix)]
-    artifacts = gh_json(f"repos/{repo}/actions/artifacts?per_page=100", "artifacts")
     prefix = ARTIFACT_PREFIX.get(workflow, f"{PROJECT}-")
-    # ★ 2026-11-27 §13「内容变了才涨当日号」：doc-only push 也曾涨当日号（13→17，
-    #   主人当日指出）。因＝当日序号按 run 序数算，与内容无关。修：先找最近一条
-    #   成功出过本类产物的运行；其 head 与当前 head 相同（同内容重跑）或两 head 之间
-    #   包输入路径的 git diff 为空（只改文档等）→ 原样复用其产物版本号；内容真变才
-    #   走差值锚定法涨号。包输入路径＝真能改变 zip 字节的路径集合。
-    head = (os.environ.get("GITHUB_SHA") or subprocess.run(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
-    reused = content_reuse_version(runs, artifacts, head, prefix)
-    if reused:
-        parts = reused.split(".")
-        print(f"[取号] 包输入未变，复用上一号 {reused}（prev head 与当前 head 的包输入 diff 空）",
-              file=sys.stderr)
-        return ".".join(parts[:3]), parts[3], parts[4]
-    date, day, total, first = ci_version_numbers(runs, artifacts, int(run_number), now, prefix)
-    print(f"[取号] head={os.environ.get('GITHUB_SHA', '未提供')} "
-          f"run_id={os.environ.get('GITHUB_RUN_ID', '未提供')} run_number={total} R_first={first} "
-          f"当日序号={day} 版本={date}.{day}.{total}（UTC+8 {now:%Y-%m-%d %H:%M:%S}）", file=sys.stderr)
-    return date, str(day), str(total)
+    newest = latest_artifact(repo, prefix)
+    prev: tuple[str, str | None, str] | None = None
+    prev_sha: str | None = None
+    if newest is not None:
+        name = str(newest.get("name", ""))
+        prev = parse_artifact_version(name, prefix)
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".zip") as handle:
+                download_artifact(repo, int(newest["id"]), handle.name)
+                prev_sha = content_sha256(handle.name)
+        except (RuntimeError, ValueError, OSError, zipfile.BadZipFile) as error:
+            print(f"[取号] 最新产物 {name} 的去号哈希取不到（{error}），不复用，照常涨号",
+                  file=sys.stderr)
+    date, day, total, reused = decide_version(today, prev, content_sha, prev_sha)
+    mode = f"复用 {date}.{day or ''}.{total}（去号哈希与 {newest.get('name') if newest else None} 相同）" \
+        if reused else f"新号（去号哈希 {content_sha[:12]}… 与最新不同）"
+    tail = f".{day}" if day is not None else ""
+    print(f"[取号] 前缀={prefix} 最新产物={newest.get('name') if newest else '无'} → "
+          f"{date}{tail}.{total}（UTC+8 {now:%Y-%m-%d %H:%M:%S}，{mode}）", file=sys.stderr)
+    return date, day, total
 
 
 def main(argv: list[str] | None = None) -> int:
-    """打印一个版本串到 stdout；`--workflow` 决定读哪条工作流的运行列表。"""
+    """打印一个版本串到 stdout；`--workflow` 决定读哪条工作流的产物序列。"""
     args = list(sys.argv[1:] if argv is None else argv)
-    workflow = ""
+    workflow = content = ""
     while args:
         item = args.pop(0)
         if item == "--workflow":
             workflow = args.pop(0) if args else ""
         elif item.startswith("--workflow="):
             workflow = item.split("=", 1)[1]
+        elif item == "--content-sha":
+            content = args.pop(0) if args else ""
+        elif item.startswith("--content-sha="):
+            content = item.split("=", 1)[1]
         else:
-            sys.exit(f"不认识的参数 {item!r}；只用 --workflow <文件名>")
+            sys.exit(f"不认识的参数 {item!r}；只用 --workflow <文件名> --content-sha <去号哈希>")
+    if not content:
+        sys.exit("取号必须给 --content-sha（本轮去号内容哈希）：号源是产物内容，缺它就等于要编数")
     if workflow:
         os.environ["CI_WORKFLOW"] = workflow
-    date, day, total = query_ci_version()
-    print(f"{date}.{day}.{total}")
+    date, day, total = query_ci_version(content)
+    tail = f".{day}" if day is not None else ""
+    print(f"{date}{tail}.{total}")
     return 0
 
 

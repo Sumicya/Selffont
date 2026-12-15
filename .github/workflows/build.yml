@@ -158,27 +158,15 @@ jobs:
             --variant "$VARIANT" \
             -o "work/decouple/${MOTHER_NAME}" | tee build/decouple.md
           cp build/decouple.md "$GITHUB_STEP_SUMMARY"
-      - name: 取版本号（五段，不带 SHA）
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # 号源只有一处实现（tools/ci_version.py），当日号按当日运行数算。
-          # 上一版这里写死 `--day 1`，于是同一天出多少个包当日号都是假的 1
-          # （主人 2026-11-09 实查 build-26.11.9.1.367 / .368 发现），违 §14。
-          VERSION=$(python3 tools/ci_version.py --workflow build.yml)
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-          echo "产物名 build-${VERSION}"
       - name: 出包（母版汉字不平移，拉丁收侧距）
         env:
           # 实验变体（*_test 开关之一）已经带着 decouple_metrics.py 写好的行度量，
           # build.py 读到 true 就不再把 hhea／typo 盖回设备原生。
           # 2026-12-14 教训：linebox 变体因此被盖回 1048/−271，真机读数「没有变化」。
           DECOUPLE_TEST: ${{ (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true' || github.event.inputs.bboxcenter_test == 'true' || github.event.inputs.bboxstock_test == 'true' || github.event.inputs.hcenter_test == 'true') && 'true' || 'false' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # 五段 yy.m.d.当日号.总序号，全部来自上一步取号，不再自己拼日期。
-          name="build-${VERSION}"
           # ★ 2026-12-12：push 构建源件是母版原生直通件；仅 workflow_dispatch 勾选 decouple_test
           #   或 inkcenter_test 时源件换成对应实验件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
           #   验收步骤不区分来源，由 DECOUPLE_TEST 标志切换待比对的源件。
@@ -187,7 +175,6 @@ jobs:
             SRC="work/decouple/${MOTHER_NAME}"
           fi
           echo "SRC=${SRC}"
-          echo "NAME=${name}" >> "$GITHUB_ENV"
           # ★ 2026-11-27 诊断通道：CI 日志域名（results-receiver.actions.githubusercontent.com
           #   与 blob.core.windows.net）不在本会话沙箱白名单，run view --log 与 artifact
           #   内容都读不到，唯一能读到的是 check-runs 的 annotations。于是失败时把
@@ -195,11 +182,10 @@ jobs:
           #   `gh api .../check-runs/<id>/annotations` 就能拿到真因。
           #   背景：run 45698525799 failure 于本步骤，而我「cache 无 base.zip → 下载 EOF」
           #   的归因被 actions/caches 反证（fonts-v1-Linux 188 MB 含 base.zip），真因未知。
-          if ! python build.py --passthrough-mother "$SRC" \
-            --date "$(echo "$VERSION" | cut -d. -f1-3)" \
-            --day "$(echo "$VERSION" | cut -d. -f4)" \
-            --build "$(echo "$VERSION" | cut -d. -f5)" --module-id selffont \
-            --output "build/${name}.zip" 2>build/err.log; then
+          # ★ §13 号源＝产物内容（去号 sha256）：取号在 build.py --query-ci 内部完成
+          #   （先出不带号的包 → 内容哈希定号 → 盖戳回写），不读运行历史。
+          if ! python build.py --passthrough-mother "$SRC" --query-ci \
+            --module-id selffont --output build/pkg.zip 2>build/err.log; then
             tail -n 5 build/err.log | sed 's|^|::error file=.github/workflows/build.yml::|'
             python - <<'PY' || true
           import os, zipfile
@@ -214,7 +200,13 @@ jobs:
           PY
             exit 1
           fi
+          # 版本由包内 module.prop 读出，产物名跟包走（§2：对不上以产物为准）。
+          ver=$(unzip -p build/pkg.zip module.prop | sed -n 's/^version=//p')
+          name="build-${ver}"
+          mv build/pkg.zip "build/${name}.zip"
           echo "NAME=${name}" >> "$GITHUB_ENV"
+          echo "VERSION=${ver}" >> "$GITHUB_ENV"
+          echo "产物名 ${name}"
       - name: 解包为可直刷目录
         run: |
           set -euo pipefail
@@ -223,10 +215,9 @@ jobs:
           test -f build/root/module.prop
           test -f build/root/customize.sh
           ver=$(sed -n 's/^version=//p' build/root/module.prop)
-          # 取号器算出的版本与包内 module.prop 的 version 必须同一串：
-          # 上一版这里直接覆盖 VERSION，产物名就跟着包内版本走，号源等于被绕过。
-          test "$ver" = "$VERSION" || { echo "::error::包内 version=${ver} 与取号 ${VERSION} 不一致"; exit 1; }
-          echo "产物名 build-${VERSION}"
+          # 产物名与包内 module.prop 的 version 必须同一串（§2：对不上以产物为准）。
+          test "$ver" = "$VERSION" || { echo "::error::包内 version=${ver} 与文件名段 ${VERSION} 不一致"; exit 1; }
+          echo "产物名 ${NAME}"
       - name: 验收（汉字不平移、拉丁侧距、行度量）
         run: |
           set -euo pipefail

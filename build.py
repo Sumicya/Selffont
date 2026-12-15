@@ -2,7 +2,8 @@
 """Selffont 打包器：主字体 + 补充字库 → KernelSU 模块 zip。`python3 build.py --check` 跑内建自检。
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
-版本五段 yy.m.d.当日号.总序号，号源是 CI run_number；取不到数就抛，不编数。
+版本五段 yy.m.d.当日号.总序号，号源是产物内容（§13：去号 sha256，内容不变复用上一号，
+总序号＝最新产物名总序号＋1，不读运行历史）；取不到数就抛，不编数。
 安装副本只动：改名（RENAME，OFL 合规）；剪空白映射。CI 流水线另做拉丁侧距 0.60／kern≥34／去碎块。
 hhea／typo／usWin／head 照母版原生（hhea 1160/−288、typo 880/−120、usWin 1160/288，USE_TYPO_METRICS 不开）。
 汉字轮廓一个点不动，CJK advance 恒 1000。轮廓 / cmap / 轴不动。
@@ -1135,8 +1136,8 @@ def stamp_version(prop: str, build: str | None, day: str | None = None, date: st
     """盖戳：version = yy.m.d.[当日序号.]总序号（展示不含 v），versionCode = 总序号（KSU 靠它比新旧）。
 
     总序号、日期必填，缺一就抛错停在这里，调用方（build / CI）不出包、不上传——不编数，也不
-    静默产半成品。`--query-ci` 现场取数时当日序号恒 ≥1（当日第几条 `build.yml` 运行），不会是 None；
-    四段退化只在本地手工省略 `--day` 时才会发生。
+    静默产半成品。`--query-ci` 取号（§13：总序号＝最新产物名总序号＋1）当日号恒 ≥1；day 为
+    None 只在本地手工省略 `--day`、或复用旧四段号时发生。
     """
     missing = [label for label, value in (("总序号", build), ("日期", date)) if not value]
     if missing:
@@ -1157,13 +1158,12 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))     # 本文件里 2 处各写一遍 `import sys as _sys` 的地方收成一处
 
 import ci_version as _ci_version          # 取号只有一份实现（tools/ci_version.py），这里只导入不复制
-KEEP_RUNS = _ci_version.KEEP_RUNS
-artifact_anchor = _ci_version.artifact_anchor
 check_number = _ci_version.check_number
-ci_version_numbers = _ci_version.ci_version_numbers
-gh_json = _ci_version.gh_json
+content_sha256 = _ci_version.content_sha256
+decide_version = _ci_version.decide_version
+parse_artifact_version = _ci_version.parse_artifact_version
 query_ci_version = _ci_version.query_ci_version
-run_day = _ci_version.run_day
+restamp_module_prop = _ci_version.restamp_module_prop
 
 
 # ---------------------------------------------------------------- 基础包（只取字体资源）
@@ -1202,15 +1202,21 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
     day = day or os.environ.get("SELFFONT_DAY") or None
     date = date or os.environ.get("SELFFONT_DATE") or None
     warnings: list[str] = []
+    base_prop = (ROOT / "module/module.prop").read_text(encoding="utf-8")
+    query_target: Path | None = None
     if query:
         if build_num or day or date:
             raise ValueError("版本号只认一个来源：--query-ci 与 --build/--day/--date 不能混用")
-        date, day, build_num = query_ci_version()  # 取数失败直接抛：不编数、不出非发行包；day 恒为数字串
-    prop = stamp_version((ROOT / "module/module.prop").read_text(encoding="utf-8"),
-                         build_num, day=day, date=date)
+        # §13 号源＝产物内容：先出**不带号**的包（module.prop 保持非发行默认），去号哈希
+        # 定下号再回写 module.prop——含号整包不当号源。取数失败直接抛：不编数、不出包。
+        prop = base_prop
+        query_target = Path(output) if output else None
+        output = ROOT / "build" / ".neutral-assembly.zip"
+    else:
+        prop = stamp_version(base_prop, build_num, day=day, date=date)
+        output = Path(output) if output else default_output(prop)
     if module_id:
         prop = re.sub(r"^id=.*$", lambda _m: f"id={module_id}", prop, flags=re.M)
-    output = Path(output) if output else default_output(prop)
     if base is None:
         #   不传 --base 时**不再 fetch 它**。CI 的出包步骤不传 --base，一旦字体缓存里
         #   没有 base.zip（或 SHA 不符），就会去下载这个永久不可用的 URL 并 TLS EOF
@@ -1462,6 +1468,20 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                      primary_license=primary_is_mother or PRIMARY_SHA256 == MOTHER_SHA,
                      strict_emoji=supplemental_font_sources is None,
                      carrier=b"")
+
+    if query:
+        # §13 收尾：去号内容哈希定号 → 盖戳回写 → 复算哈希必须不变（号源＝产物内容）。
+        digest = content_sha256(output)
+        date, day, build_num = query_ci_version(digest)   # 取数失败直接抛：不编数
+        prop = stamp_version(prop, build_num, day=day, date=date)
+        restamp_module_prop(output, prop)
+        if content_sha256(output) != digest:
+            raise ValueError("写号后去号哈希变了：号源不再是产物内容，停在这里不出包")
+        target = query_target or default_output(prop)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        output.replace(target)
+        output = target
+        print(f"取号（§13 号源＝产物内容）：去号 sha256 {digest} → version={version_core(date, build_num, day)}")
 
     #   改前：24 项自检里没有任何一项关于产物字节数，日志里那行也没人读，
     #   也没有「多少算多」的参照 ⇒ 包一路涨到 156.57 MB 而没有任何东西会响。
@@ -2643,7 +2663,7 @@ def version_stamp():
     # 补零的日期同样是非法产物：26.11.01 不是 26.11.1。
     for padded in ("26.11.01", "26.09.30", "26.9.30.0.42"):
         assert not VERSION_RE.fullmatch(padded), padded
-    # 四段只在本地手工省略 --day 时退化；CI 的 --query-ci 自动取数恒有当日序号，不走这条路径。
+    # 四段只在本地手工省略 --day、或 --query-ci 复用旧四段号时退化（当日号未知→从一接起）。
     degraded = stamp_version(prop, "42", day=None, date="26.9.30")
     assert "version=26.9.30.42" in degraded and "versionCode=42" in degraded, degraded
     assert VERSION_RE4.fullmatch("26.9.30.42")
@@ -2683,44 +2703,62 @@ def version_stamp():
 
 @check
 def ci_version_numbering():
-    """取号口径：总序号取 `run_number` 原值，当日序号按差值锚定法算；PR 运行永不计入。"""
-    def run(number, started, event="push"):
-        return {"id": number, "run_number": number, "event": event, "run_started_at": started}
-
-    def art(name, ident):
-        return {"id": ident, "name": name}
-
-    now = datetime(2026, 10, 27, 9, 30, tzinfo=CLOCK)   # UTC+8 当天上午
+    """取号口径（§13）：号源＝产物内容（去号 sha256），总序号＝最新产物名总序号＋1，不读运行历史。"""
     today, yesterday = "26.10.27", "26.10.26"
-    # 1) 今天第一次运行：无历史运行、无产物，R_first 就是当前号，当日序号 1。
-    assert ci_version_numbers([], [], 210, now) == (today, 1, 210, 210)
-    # 2) 今天已有两条运行（含一次失败）：按最小 run_number 锚定，失败运行同样占号。
-    runs = [run(207, "2026-10-27T00:10:00+00:00"), run(209, "2026-10-27T00:30:00+00:00")]
-    assert ci_version_numbers(runs, [], 210, now) == (today, 4, 210, 207)
-    # 3) 昨天的运行不算今天：仍按今天首条起算。
-    assert ci_version_numbers([run(200, "2026-10-26T12:00:00+00:00")], [], 210, now) == (today, 1, 210, 210)
-    # 4) pull_request 运行永不计入。
-    assert ci_version_numbers([run(205, "2026-10-27T00:05:00+00:00", "pull_request")], [], 210, now) \
-        == (today, 1, 210, 210)
-    # 5) 产物反推锚点：26.10.27.3.500 → R_first=498，当前 503 就是当日第 6 条。
-    assert ci_version_numbers([], [art(f"{PROJECT}-{today}.3.500", 1)], 503, now) \
-        == (today, 6, 503, 498)
-    # 6) 两个锚点取小：运行最小号 496 比产物反推的 498 更早。
-    assert ci_version_numbers([run(496, "2026-10-27T00:01:00+00:00")],
-                              [art(f"{PROJECT}-{today}.3.500", 1)], 503, now) == (today, 8, 503, 496)
-    # 7) 段数不是五段、或日期不是今天的产物不参与锚定。
-    assert ci_version_numbers([], [art(f"{PROJECT}-{today}.3", 1),
-                                   art(f"{PROJECT}-{yesterday}.3.500", 2)], 210, now) \
-        == (today, 1, 210, 210)
-    # 8) 顶到保留上限 + 全今天的 + 零产物，过去必须拒绝出包；那判据在从未成功出包的
-    #    工作流上是死循环（selfrounds #44/#45）。现在清理侧钉住首条，照常算。
-    capped = [run(number, f"2026-10-27T0{number % 10}:10:00+00:00") for number in (206, 207, 208, 209, 210)]
-    assert ci_version_numbers(capped[:5], [], 210, now) == (today, 5, 210, 206), \
-        "连挂 5 次后第 6 次必须能出包（当日序号 5），不许再抛异常拒绝"
-    # 8b) 同一场景换成 zero-gap 的连续号：40..44 五条，第 45 次运行 → 当日序号 6。
-    dead = [run(number, "2026-10-27T01:00:00+00:00") for number in (40, 41, 42, 43, 44)]
-    assert ci_version_numbers(dead, [], 45, now)[1] == 6, "死锁反例：第 6 次必须能算出当日序号 6"
-    # 8c) 清理侧必须真的钉住当日首条，否则上面的推断没有依据 —— 直接调它的纯函数验。
+
+    # —— parse_artifact_version：只认规范产物名，畸形名不编数。 ——
+    assert parse_artifact_version(f"build-{today}.3.500", "build-") == (today, "3", "500")
+    assert parse_artifact_version(f"build-{today}.12", "build-") == (today, None, "12"), \
+        "旧四段只剩总序号还当号源"
+    assert parse_artifact_version(f"build-{today}.3.500", "selffont-") is None, "别的产物序列不认"
+    assert parse_artifact_version(f"build-{today}.0.500", "build-") is None, "当日号 0 拒绝"
+    assert parse_artifact_version(f"build-{today}.3.0", "build-") is None, "总序号 0 拒绝"
+    assert parse_artifact_version(f"build-{today}.a.500", "build-") is None, "非数字拒绝"
+    assert parse_artifact_version(f"build-{today}.3.500.7", "build-") is None, "六段拒绝"
+    assert parse_artifact_version("build-26.13.1.1.1", "build-") is None, "13 月拒绝"
+
+    # —— decide_version：内容不变重用整号；变了才涨当日号；总序号一律最新总序号＋1。 ——
+    prev = (today, "3", "500")
+    # 1) 无产物：当日号和总序号都从 1 起——没有任何「当前运行号」参与。
+    assert decide_version(today, None, "aaa", None) == (today, "1", "1", False)
+    # 2) 去号哈希与最新相同：重用该号——整串不换，连日期段都不换。
+    assert decide_version(today, (yesterday, "7", "499"), "aaa", "aaa") == (yesterday, "7", "499", True)
+    # 3) 不同、最新就是今天：只涨当日号，总序号＋1。
+    assert decide_version(today, prev, "aaa", "bbb") == (today, "4", "501", False)
+    # 4) 不同、最新是昨天：当日号回 1，总序号照样＋1。
+    assert decide_version(today, (yesterday, "9", "499"), "aaa", "bbb") == (today, "1", "500", False)
+    # 5) 最新去号哈希取不到 ≠ 相同：不复用，照常涨号。
+    assert decide_version(today, prev, "aaa", None) == (today, "4", "501", False)
+    # 6) 旧四段当日号未知：接不上当日号就从 1 起，总序号继续接。
+    assert decide_version(today, (today, None, "500"), "aaa", "bbb") == (today, "1", "501", False)
+    # 7) 跨日也接总序号链：当日号归 1，总序号不回退。
+    assert decide_version("26.10.28", (today, "18", "530"), "aaa", "bbb") == ("26.10.28", "1", "531", False)
+    # 8) 重用不涨 versionCode（总序号＝旧号）：KSU 比新旧不会倒挂。
+    assert decide_version(today, prev, "aaa", "aaa")[2] == "500"
+    # 日期段格式：yy.m.d，月日不补零。
+    assert re.fullmatch(r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])", today)
+
+    # —— 去号哈希：含号整包不当号源；只有号行不同 ⇒ 哈希必须相同。 ——
+    import os as _os2, tempfile as _tf2, zipfile as _zf2
+
+    def _pack(path, version, extra=b""):
+        with _zf2.ZipFile(path, "w") as z:
+            z.writestr("module.prop", f"id=selffont\nversion={version}\nversionCode=1\n")
+            z.writestr("system/fonts/a.ttf", b"A" + extra)
+
+    with _tf2.TemporaryDirectory() as _td2:
+        _a, _b, _c = (_os2.path.join(_td2, n) for n in ("a.zip", "b.zip", "c.zip"))
+        _pack(_a, "dev"), _pack(_b, "26.10.27.3.500"), _pack(_c, "dev", extra=b"X")
+        assert content_sha256(_a) == content_sha256(_b), "号行不同而已：去号哈希必须相同（含号整包不当号源）"
+        assert content_sha256(_a) != content_sha256(_c), "成员字节变了还判相同＝假哈希"
+        restamp_module_prop(_a, "id=selffont\nversion=26.10.27.1.1\nversionCode=1\n")
+        assert content_sha256(_a) == content_sha256(_b), "restamp 只许动 module.prop：去号哈希必须不变"
+        with _zf2.ZipFile(_a) as z:
+            assert z.read("system/fonts/a.ttf") == b"A"
+            assert "version=26.10.27.1.1" in z.read("module.prop").decode()
+
+    # —— 清理侧行为判据（keep_runs／pinned_anchor，与取号口径无关，历史坑）原样保留： ——
+    now = datetime(2026, 10, 27, 9, 30, tzinfo=CLOCK)   # UTC+8 当天上午
     import importlib.util as _ilu2
     import os as _os
     # cleanup.py 在模块顶层就读这几个环境变量并校验，导入前得先备好（用最小可信值）。
@@ -2762,40 +2800,6 @@ def ci_version_numbering():
             _os.environ.pop(_k, None)
         else:
             _os.environ[_k] = _v
-    # 9) 同上但有产物锚点：产物名绝对值可证，照常算（496..500 与 503 同一条序列）。
-    late = [run(number, f"2026-10-27T0{number % 10}:10:00+00:00") for number in (496, 497, 498, 499, 500)]
-    assert ci_version_numbers(late, [art(f"{PROJECT}-{today}.3.500", 1)], 503, now)[1] == 8
-    # 10) 今日只四条、总数没到上限：没有被删过，照常算。
-    assert ci_version_numbers(capped[:4], [], 210, now)[1] == 5
-    # 11) 顶到上限但还留着往日运行：往日那条被删光了才会删到今天的，所以今天的首条可证。
-    mixed = [run(206, "2026-10-26T12:00:00+00:00")] + capped[1:]
-    assert ci_version_numbers(mixed, [], 210, now)[1] == 4
-
-    # 11) 当日序号 0、总序号小于当日序号的畸形名忽略，不当锚点。
-    assert ci_version_numbers([], [art(f"{PROJECT}-{today}.0.500", 1),
-                                   art(f"{PROJECT}-{today}.5.3", 2)], 210, now) == (today, 1, 210, 210)
-    # 9) 锚点比当前号还大（旧运行已删）时钳到当前号，当日序号不小于 1。
-    assert ci_version_numbers([], [art(f"{PROJECT}-{today}.3.600", 1)], 210, now) == (today, 1, 210, 210)
-    # 10) 日界按 UTC+8：UTC 10-27 16:30 = UTC+8 10-28 00:30，日期跨到 28 号，前一条 23:00 的运行不算。
-    late = datetime(2026, 10, 27, 16, 30, tzinfo=timezone.utc)
-    assert ci_version_numbers([run(300, "2026-10-27T15:00:00+00:00")], [], 301, late) \
-        == ("26.10.28", 1, 301, 301)
-    # 日期段格式：yy.m.d，月日不补零。
-    assert re.fullmatch(r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])", ci_version_numbers([], [], 1, now)[0])
-    # 产物名反推的边界：day=1 时 R_first 就是总序号本身。
-    assert artifact_anchor(f"{PROJECT}-{today}.1.700", today) == 700
-    assert artifact_anchor(f"{PROJECT}-{today}.2.700", today) == 699
-    assert artifact_anchor(f"{PROJECT}-26.10.27", today) is None
-    assert artifact_anchor(f"build-{today}.1.320", today) is None, "母版序列不许进自版号源"
-    # 每条工作流只认自己那一类产物：母版读 `build-`，自版读 `selffont-`，两边互不串号。
-    assert artifact_anchor(f"build-{today}.1.320", today, "build-") == 320
-    assert artifact_anchor(f"{PROJECT}-{today}.1.320", today, "build-") is None
-    assert ci_version_numbers([], [art(f"build-{today}.1.320", 1)], 324, now, "build-") \
-        == (today, 5, 324, 320)
-    # 母版那条：5 条当日运行顶到保留上限、但有 `build-` 产物锚点，照常算。
-    capped_build = [run(number, f"2026-10-27T0{number % 10}:10:00+00:00") for number in (320, 321, 322, 323, 324)]
-    assert ci_version_numbers(capped_build, [art(f"build-{today}.1.320", 2)], 324, now, "build-")[1] == 5
-
 
 # ---------------------------------------------------------------- 模块安装脚本
 

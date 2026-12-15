@@ -1,3 +1,14 @@
+## 2026-12-15（十三）　§13 号源落地：取号链整份重做（产物内容＋去号哈希）；质疑规范认罚
+
+- **主人原话**：「操你妈质疑用在质疑规范上面是不是」。认：上一轮把 §13 与旧实现的不一致做成甲乙选择题、写「等主人定」，就是拿质疑对准了规范本身。质疑只对实现、需求、证据、方法（§15 先进性）；规范只此一份、冲突以规范为准，不容辩题化。违规 1 次（兼触 §8「等点名才改按检讨计」同一事），欠检讨 1 篇，当轮当面交（不入库）。
+- **更正（十二）末条**：「取号机器要不要按 §13 重做，等主人定」——问法本身即主人点名的「质疑规范」；§13 是判据不是选项，本条已当轮重做完毕。黑历史不删，另起此条更正。
+- **取号链重做（问题边界：一切号源口径所在，一次做完）**：
+  - `tools/ci_version.py` 整份重写：删 `ci_version_numbers`（差值锚定法）、`artifact_anchor`、`run_day`、`content_reuse_version`（拿 git diff 输入冒充内容）、`INPUT_PATHS`、`KEEP_RUNS`。新核心：`parse_artifact_version`（产物名唯一号源；四段旧名只可接总序号）、`decide_version`（纯函数：内容同→重用整号含日期段；不同→涨当日号；总序号＝最新总序号＋1；无产物从 1.1 起；哈希缺失≠相同，宁可涨号不复用）、`canonical_bytes`／`content_sha256`（去号串接当场 `sha256sum`，不读接口字段；含号整包不当号源）、`restamp_module_prop`（写号只动 module.prop 成员）、`latest_artifact`／`download_artifact`／`query_ci_version`（只读产物名与产物字节，零读运行历史；取不到数直接抛，不编数）。
+  - `build.py`：`--query-ci` 两段式——先出不带号的包（module.prop 保持非发行默认）→ 去号哈希定号 → 盖戳回写 → 复算哈希不变才落正式名（号源＝产物内容的不变式）；自检 `ci_version_numbering` 整份重写：`decide_version` 9 组反例（重用连日期段不换、跨日当日号归一总序号不回退、四段旧名当日号从一接起等）、名解析 8 组拒收、去号哈希 4 判据（号行不同哈希必须相同、成员变哈希变、restamp 不动内容）；清理侧 `keep_runs`／`pinned_anchor` 行为判据原样保留（cleanup.py 零改动）。
+  - `.github/workflows/build.yml`：删「取版本号（五段）」独立步骤（写死 `--day 1` 的假当日号老坑随迁本条），出包步改 `build.py --query-ci`，版本由包内 `module.prop` 读出、产物名跟包走（§2 对不上以产物为准）；`selffont.yml` 删 `RUN_NUMBER` 死配置（配置键只写不读）。`README.md`「从哪下」行号源口径同步迁到 §13。
+- **复算**：`python3 build.py --check` **39 项全部通过**（含重写的取号自检、workflow 附录 B 自检）；`python3 tools/deadcode.py` **0 处**；`python3 -m py_compile tools/ci_version.py build.py` 通过。这些只证明自检与静态口径状态，不证明真机效果，也不证明下次 CI 取号必然成功——真验要等出包 run 的产物名与包内 `module.prop` 对数。
+- **本轮不出号（§13：不出就写明为什么，且不涨号）**：本轮无产物（分支、文档、取号链重做），`module.prop` 保持 `version=dev` / `versionCode=0`（复算：`grep -E '^(version|versionCode)' module/module.prop`）。
+
 ## 2026-12-15（十二）　继承并删除前分支 `arena/8fbe16f3-selffont`；继承树清零补扫 2 处死码
 
 - **主人原话**：「删掉前分支并且继承 遵守规范」。继承在先、删除在后（§14：删有提交的分支默认不做；主人指名「前分支」发起、批准落到本轮，才动）。
