@@ -87,7 +87,12 @@ if (ret == 0 && clean_after_unshare) ZygiskContext::clean_module_mount_traces();
 ## 环境
 
 - NyaZygisk 439 = GH release v2.7（2026-12-06，`1bb0d706`）：WebView 里汉字**是**被替换的
-- NyaZygisk 447：已由设备模块页截图确认，版本串为 `v2.7 (447-38cb3b7-release)`（2026-12-15 17:18），即提交 `38cb3b7`，不含 `d09fb454`。
-  因此 `d09fb454` 不能解释这台设备的现象，原因未定论。
+- NyaZygisk 447：设备模块页截图确认版本串为 `v2.7 (447-38cb3b7-release)`（2026-12-15 17:18）。
+  对应 GitHub Actions 产物 `NyaZygisk-v2.7-447-38cb3b7-release`（run `48717123282`，head `38cb3b7`，成功，2026-12-11）。
+  该产物不含 `d09fb454`。注意：`447` 这个编号不唯一，`447-159bf27`（2026-12-09）也存在，以 `38cb3b7` 为准。
+- NyaZygisk 439：GitHub release `v2.7`，资产 `NyaZygisk-v2.7-439-release.zip`（2,035,835 B，2026-12-06），tag 指向 `1bb0d70`。
+- 源码差异（`1bb0d70` → `38cb3b7` 的 blob 比对）：`injector/hook.cpp`、`injector/module.cpp`、`injector/unmount.cpp`、`zygiskd/src/mount.rs` 相同；
+  不同的是 `loader/src/init_bridge/plt_hook.cpp`（+1015 −421）与 `plt_hook.hpp`（+26 −2）。这是唯一的源码层差异，因果未证实。
+- 未完成：两个 zip 的二进制未能在本沙箱下载（release/Actions 存储域名不在出站白名单内），因此没有做 zip 内二进制的 sha256 比对。
 - 模块页同时显示 `Zygote injection with ptrace`：注入方式为 ptrace，对 WebView 挂载视图的影响尚未核实。
 - KernelSU，ColorOS 17.0，Android SDK 37，arm64-v8a
