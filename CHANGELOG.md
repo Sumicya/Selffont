@@ -1,3 +1,16 @@
+## 2026-12-15（十一）　更正（十）：源码比对已复核，zip 二进制未比对
+
+更正上一条两处：「上一会话的比对（未复核）」已在本轮复核；「447 不公开」是错的。
+
+- **复核（GitHub 按提交取源码，blob SHA）**：`1bb0d70`（439 = tag `v2.7`）与 `38cb3b7`（447）之间，
+  `loader/src/injector/hook.cpp`（`b9ae072f`）、`module.cpp`（`58ab63b6`）、`unmount.cpp`（`fee492c6`）、`zygiskd/src/mount.rs`（`bab5437e`）逐一相同。
+  唯一差异：`loader/src/init_bridge/plt_hook.cpp`（`38cb3b7` 为 `3dd74c20`）与 `plt_hook.hpp`。
+- **关键行号（两提交相同）**：`hook.cpp` L155 `DO_REVERT_UNMOUNT`、L157 `Root`、L164 `Clean`；`module.cpp` L636 `abort_zygote_unmount`、L667–670 `/font` 豁免；`mount.rs` L131 `collect_unmount_targets`，根来源 `magisk/KSU/APatch/kpatch`。
+- **447 是公开产物**：Actions 产物 `NyaZygisk-v2.7-447-38cb3b7-release`（run `48717123282`，head `38cb3b7`，2026-12-11）。
+  同编号还有 `447-159bf27`（2026-12-09），以 `38cb3b7` 为准。
+- **439 是公开 release**：`NyaZygisk-v2.7-439-release.zip`，2,035,835 B，tag `v2.7` 指向 `1bb0d70`。
+- **未做**：两个 zip 内二进制的 sha256 比对。本沙箱不能下载 release 与 Actions 存储域名，结论里不写“二进制相同”。
+
 ## 2026-12-15（十）　网页字体判据：更正 NyaZygisk 版本与回归点
 
 上一轮写的「447 含 main 新改动、回归点是 `d09fb454`」有两处不对，已更正。
