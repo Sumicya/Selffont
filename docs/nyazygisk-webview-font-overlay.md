@@ -30,8 +30,8 @@
 | `38cb3b7` | 2026-12-11 | 否（同上） |
 | `d09fb454`（PR #91，`fix(monitor,injector): … isolate late mount cleanup`） | 2026-12-13 | **是**：`hook.cpp` +18 −3，`module.cpp` +30 |
 
-另外，本地比对过：v2.7 与 `38cb3b7` 的 `hook.cpp`、`module.cpp`、`mount.rs`、`unmount.cpp`
-md5 逐一相同。所以**在这四个文件的范围内，439 与 447 的源码没有差别**。
+另外，上一会话的比对（**未复核**：当时的源文件已不在环境中）记录：v2.7 与 `38cb3b7` 的 `hook.cpp`、`module.cpp`、`mount.rs`、`unmount.cpp`
+md5 逐一相同。若成立，则**在这四个文件的范围内，439 与 447 的源码没有差别**。
 
 仓库里 `bc15df2` 的提交说明也写的是同一个结论：「447=v2.7(447-38cb3b7) 早于 d09fb454；
 439 与 447 的 mount.rs 逐字节相同——原 issue 的回归点论证待主人确认」。
@@ -87,5 +87,7 @@ if (ret == 0 && clean_after_unshare) ZygiskContext::clean_module_mount_traces();
 ## 环境
 
 - NyaZygisk 439 = GH release v2.7（2026-12-06，`1bb0d706`）：WebView 里汉字**是**被替换的
-- NyaZygisk 447：待核实，按 `bc15df2` 的说明应为 `38cb3b7`
+- NyaZygisk 447：已由设备模块页截图确认，版本串为 `v2.7 (447-38cb3b7-release)`（2026-12-15 17:18），即提交 `38cb3b7`，不含 `d09fb454`。
+  因此 `d09fb454` 不能解释这台设备的现象，原因未定论。
+- 模块页同时显示 `Zygote injection with ptrace`：注入方式为 ptrace，对 WebView 挂载视图的影响尚未核实。
 - KernelSU，ColorOS 17.0，Android SDK 37，arm64-v8a

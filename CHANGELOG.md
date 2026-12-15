@@ -4,8 +4,8 @@
 
 - **已核实（GitHub 源码 HSSkyBoy/NyaZygisk）**：`clean_module_mount_traces` / `clean_after_unshare`
   在 `1bb0d706`（v2.7）与 `38cb3b7` 里都没有，`d09fb454`（2026-12-13，PR #91）才加入（`hook.cpp` +18 −3，`module.cpp` +30）。
-- **本地比对**：v2.7 与 `38cb3b7` 的 hook / module / mount / unmount 源码 md5 相同。
-  所以 447（按 `bc15df2` 说明是 `38cb3b7`）**不含** `d09fb454`，它不能解释「447 看不见、439 能通」。
+- **上一会话的比对（未复核）**：v2.7 与 `38cb3b7` 的 hook / module / mount / unmount 源码 md5 相同（当时的源文件已不在环境中，本次未能重算）。
+  设备模块页截图确认装机 447 为 `v2.7 (447-38cb3b7-release)`，即 `38cb3b7`，**不含** `d09fb454`，所以它不能解释「447 看不见、439 能通」。模块页还显示注入方式为 ptrace，待核实。
   这一差异**未定论**，要先核实装机二进制（`zygiskd64` sha256）。
 
 改动：
