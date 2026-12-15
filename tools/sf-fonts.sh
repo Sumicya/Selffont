@@ -10,10 +10,10 @@
 #       SkFontMgr_New_Android(nullptr)，解析器把路径写死成 /system/etc/fonts.xml）。
 #   两条路都要求**读它的那个进程自己看得见模块挂载**。网页渲染进程常被放进独立 mount
 #   namespace；能不能看见，由 Zygisk 实现决定，不由字体文件决定。
-#   NyaZygisk 2.7 起多了「子进程 unshare 之后再把残留模块挂载摘一遍」的清理（2026-12-12
-#   PR #91 / 分支 fix/v2.7-monitor-and-mount，437→477 号段内的 449 就是这条），它只按
-#   挂载来源与路径判要不要摘，不认识字体覆盖（/system/etc/fonts.xml、/system/fonts 下的字件）。
-#   于是会出现一种假象：系统界面换了字，网页没换。
+#   NyaZygisk 上游 d09fb454（2026-12-13，PR #91）起多了「子进程 unshare 之后再把残留模块挂载
+#   摘一遍」的清理（clean_module_mount_traces），它只按挂载来源与路径判要不要摘，不豁免 /font。
+#   v2.7（1bb0d706）与 38cb3b7 不含这一步；装机版本是否含它要先核实（见 docs）。
+#   若装的是含它的版本，会出现一种假象：系统界面换了字，网页没换。
 #   这条命令不改任何东西，只把三处进程视图里的事实摆出来，并给出结论。
 #
 # 用法（在手机上跑，必须 root）：
@@ -169,16 +169,18 @@ if [ "$TOTAL" = 0 ]; then
 fi
 
 hr '④ 本模块的挂载点（只作记录，不是判据——见下面 2026-12-13 真机纠正）'
-# ⚠️ 2026-12-13 真机 539 实测，本段原来那句判据是**错的**，已删：
+# ⚠️ 2026-12-13 真机实测，本段原来那句判据是**不完整的**，已改：
 #   原判据写「挂载点含 /font ⇒ NyaZygisk 的字体救援会命中 ⇒ 网页看得见」。
 #   真机结果：`KSU on /system/fonts type overlay` 明明含 /font，webview_zygote 仍然看不见。
 #   原因是救援与清理在**两条不同的路**上（NyaZygisk 源码）：
 #     · module.cpp `abort_zygote_unmount()` 的 /font 救援保护的是 **zygote 自己**，
 #       它只在 `nativeForkAndSpecialize_pre` 那条路上被调用；
 #     · `webview_zygote` 走的是 `app_specialize_pre` 里的 `DO_REVERT_UNMOUNT`，
-#       而 hook.cpp 的 `unshare` 钩子对带这个标志的进程会在 **unshare 之后**再调一次
-#       `clean_module_mount_traces()`，把模块挂载从这个进程的私有命名空间里摘掉。
-#   所以**只要进程是 webview_zygote，字体覆盖就注定被摘**，与挂载点长什么样无关。
+#       unshare 时进入干净命名空间（Clean）；
+#     · 上游 d09fb454（2026-12-13）起，hook.cpp 还会在 unshare **之后**调
+#       `clean_module_mount_traces()` 摘模块挂载，且不豁免 /font。v2.7 与 38cb3b7 没有这一步。
+#   所以：**装有 d09fb454 的版本上，字体覆盖会被这一步摘掉**；没有它的版本，原因未定论（见 docs）。
+#   是否含 d09fb454 取决于装机的实际二进制，不取决于挂载点长什么样。
 # 这一段仍然留着，因为它记录了实际的挂载形态（overlay 来源、lowerdir 顺序），
 # 排查「同一份文件被别的模块盖住」时有用。mount 只读。
 if command -v mount >/dev/null 2>&1; then
@@ -188,7 +190,7 @@ if command -v mount >/dev/null 2>&1; then
         _hasfont=0
         printf '%s\n' "$_mp" | grep -qE '/system/fonts|/font' && _hasfont=1
         if [ "$_hasfont" = 1 ]; then
-            say "⇒ 含 /font：NyaZygisk 的字体救援**应该**命中（abort zygote unmount）"
+            say "⇒ 含 /font：zygote 自身的字体救援会命中（abort zygote unmount）；WebView 子进程的清理路径（d09fb454 及之后）不豁免 /font，见 docs"
         else
             say "⇒ 不含 /font：救援**不会**命中，zygote 与网页子进程会被摘成干净视图"
         fi
@@ -233,12 +235,10 @@ elif [ "$TOTAL" = 0 ]; then
 elif [ "$BLIND" -gt 0 ]; then
     say "网页进程看不见模块挂载（$BLIND/$TOTAL）：问题在命名空间，不在字体文件。"
     say '源码依据（NyaZygisk loader/src/injector/hook.cpp 的 unshare 钩子）：'
-    say '  带 DO_REVERT_UNMOUNT 的进程（webview_zygote 就是）在 unshare 之后会再调一次'
-    say '  clean_module_mount_traces()，把模块挂载从它自己的私有命名空间里摘掉；'
-    say '  module.cpp 的 /font 救援只保护 zygote 自己，管不到这条。'
-    say '⇒ 只要进程是 webview_zygote，字体覆盖就注定被摘，与挂载点形态无关。' 
-    say 'Zygisk 实现清理子进程挂载时只按挂载来源判，不认识字体覆盖（NyaZygisk 2.7 起的「子进程再扫一遍」就是这条），'
-    say '渲染进程读到的仍是原厂 /system/etc/fonts.xml，所以网页保持原样、系统界面却换了字。'
+    say '  带 DO_REVERT_UNMOUNT 的进程（webview_zygote 就是）在 unshare 时进入干净命名空间（Clean）。'
+    say '  上游 d09fb454（2026-12-13，PR #91）起，unshare 之后还会调 clean_module_mount_traces()，'
+    say '  把模块挂载从它自己的命名空间里摘掉，且不豁免 /font；v2.7 与 38cb3b7 不含这一步。'
+    say '⇒ 若本机 NyaZygisk 含 d09fb454，字体覆盖会在这一步被摘；若不含，原因在别处（未定论，见 docs）。'
     say '先查那个应用的「卸载模块」与 ⑤ 的 exclude_unmount；改完重启该应用即可，不必重启整机。'
 else
     say "网页进程看得见模块挂载（$SEEN/$TOTAL），$MARK 行也插在 /system/etc/fonts.xml 里。"

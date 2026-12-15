@@ -22,152 +22,70 @@
 ⑤ config.prop 无 exclude_apps、无 exclude_unmount
 ```
 
-## 版本对照（439 能通，447 不通）——源码级差异
+## 已核实的上游事实（HSSkyBoy/NyaZygisk，GitHub 源码）
 
-439 = 最新 GH release **v2.7**（2026-12-06，提交 `1bb0d706`）。
-447 = TG 频道构建，晚于 v2.7，包含 main 上的新改动。
+| 提交 | 日期 | 是否含 `clean_module_mount_traces` / `clean_after_unshare` |
+| --- | --- | --- |
+| `1bb0d706`（v2.7 release） | 2026-12-06 | 否（`module.cpp`、`hook.cpp` 均 0 处） |
+| `38cb3b7` | 2026-12-11 | 否（同上） |
+| `d09fb454`（PR #91，`fix(monitor,injector): … isolate late mount cleanup`） | 2026-12-13 | **是**：`hook.cpp` +18 −3，`module.cpp` +30 |
 
-同一函数 `loader/src/injector/hook.cpp` 的 `unshare` 钩子，两个版本对比：
+另外，本地比对过：v2.7 与 `38cb3b7` 的 `hook.cpp`、`module.cpp`、`mount.rs`、`unmount.cpp`
+md5 逐一相同。所以**在这四个文件的范围内，439 与 447 的源码没有差别**。
 
-**v2.7（439，`1bb0d706`）**
+仓库里 `bc15df2` 的提交说明也写的是同一个结论：「447=v2.7(447-38cb3b7) 早于 d09fb454；
+439 与 447 的 mount.rs 逐字节相同——原 issue 的回归点论证待主人确认」。
 
-```cpp
-DCL_HOOK_FUNC(static int, unshare, int flags) {
-    int saved_errno = errno;
-    if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE)) {
-        bool should_unmount = !(g_ctx->info_flags & (PROCESS_IS_MANAGER | PROCESS_GRANTED_ROOT)) &&
-                              (g_ctx->flags & DO_REVERT_UNMOUNT);
-        if (!should_unmount && g_hook->zygote_unmounted_times > 0) {
-            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
-        }
-        bool is_zygote_clean =
-            g_hook->zygote_unmounted_times > 0 && g_hook->zygote_traces.size() == 0;
-        if (should_unmount && !is_zygote_clean) {
-            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
-        }
-    }
-    errno = saved_errno;
-    return old_unshare(flags);      // ← 之后什么都不做
-}
-```
+## 这意味着什么
 
-**main（447 及之后）**
+1. **`d09fb454` 是真实存在的「unshare 之后再摘挂载」路径**，它不豁免 `/font`，
+   会对 `check_zygote_traces()` 找到的每个模块挂载执行 `umount2(MNT_DETACH)`。
+   它只出现在 `d09fb454` 及之后的构建里。
+2. **它不能解释 447 的现象**，前提是 447 确实是 `38cb3b7`（与 439 同源）。
+   之前文档说「447 是 TG 构建、含 main 新改动」，与上面的提交表矛盾，已撤回。
+3. 两个版本源码相同却表现不同，说明差异在别处：装机的二进制（zygiskd、loader so）、
+   模块 zip 的内容、或者启用顺序。**这一点还没有定论。**
 
-```cpp
-DCL_HOOK_FUNC(static int, unshare, int flags) {
-    int saved_errno = errno;
-    bool clean_after_unshare = false;                                    // ← 新增
-    if (g_ctx && (flags & CLONE_NEWNS) && !(g_ctx->flags & SERVER_FORK_AND_SPECIALIZE)) {
-        bool should_unmount = ...;
-        if (!should_unmount && g_hook->zygote_unmounted_times > 0) {
-            ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Root);
-        }
-        bool is_zygote_clean = ...;
-        if (should_unmount) {
-            if (!is_zygote_clean) {
-                ZygiskContext::update_mount_namespace(zygiskd::MountNamespace::Clean);
-            }
-            clean_after_unshare = true;                                  // ← 新增
-        }
-    }
-    errno = saved_errno;
-    const int ret = old_unshare(flags);
-    if (ret == 0 && clean_after_unshare) {                               // ← 新增
-        ZygiskContext::clean_module_mount_traces();                      // ← 新增
-    }
-    return ret;
-}
-```
+## WebView 进程的挂载路径（v2.7 与 38cb3b7 相同）
 
-**差异的意义**：
+`hook.cpp` 的 `unshare` 钩子里，带 `DO_REVERT_UNMOUNT` 的进程（`webview_zygote` 就是）在
+不是管理器、没有 root 授权时，会 `update_mount_namespace(Clean)`，即 `setns()` 进事先缓存的
+干净命名空间。`mount.rs` 生成那份缓存时，按 `collect_unmount_targets` 的挂载来源
+（magisk / KSU / APatch / kpatch）决定摘哪些挂载。
 
-- v2.7 只做 `setns()` 到事先缓存好的干净命名空间（`MountNamespace::Clean`）。
-  而 `abort_zygote_unmount()` 里的 `/font` 救援会让 zygote 的卸载被取消，
-  `zygiskd/src/mount.rs` 生成那个缓存命名空间时**没有摘干净的字体覆盖**，
-  所以 setns 过去仍能看到 `/system/fonts`。
-- main 新增的 `clean_module_mount_traces()` 是**进入 unshare 之后主动 `umount2()`**，
-  逐个摘 `check_zygote_traces()` 找到的模块挂载，**没有任何字体豁免**。
-  这一层绕过了 `/font` 救援，于是 WebView 子进程再也看不到字体覆盖。
+`abort_zygote_unmount()` 里的 `/font` 救援只在 zygote 自己的路径上生效（`module.cpp`），
+不覆盖 WebView 子进程。
 
-`clean_module_mount_traces()` 在 v2.7 的 `module.cpp` 里**不存在**（全文 grep 无此符号）。
-
-### 回归点：`d09fb454`（2026-12-13，PR #91）
-
-```
-fix(monitor,injector): add cooperative bootstrap deadline and isolate late mount cleanup (#91)
-loader/src/injector/hook.cpp    +18 -3
-loader/src/injector/module.cpp  +30 -0
-```
-
-该提交的 patch 里新增的正是这几行：
-
-```diff
-+    bool clean_after_unshare = false;
-+            clean_after_unshare = true;
-+    if (ret == 0 && clean_after_unshare) {
-+        ZygiskContext::clean_module_mount_traces();
-```
-
-`module.cpp` 的 `+30` 就是 `clean_module_mount_traces()` 这个函数本身。
-
-⇒ **回归点是 `d09fb454`，不是 `webview_zygote → DO_REVERT_UNMOUNT`**
-（那条 v2.7 就有，439 上能正常显示替换后的字体）。
-
-这个提交的意图（从注释看）是修「模块在扫描轮次跑完之后才 bind-mount 上去，于是
-在 DenyList 进程里仍然可见」这一类**泄漏**。代价是：**任何在扫描之后挂载的覆盖都会被摘**，
-字体模块正好属于这一类，而 `clean_module_mount_traces()` 里没有 `/font` 豁免。
-
-## 已排除的
-
-- 不是排除列表：`config.prop` 里 `exclude_apps` / `exclude_unmount` 都没有，WebUI 里也没排除该应用。
-- 不是挂载形态：模块挂载点里**明确含** `/system/fonts`，`target.find("/font")` 应该命中。
-- 不是字体文件：同一批字件在系统界面被正常使用。
-- 不是 `skia` 开关：`/system/etc/fonts.xml` 里我们的行确实写进去了（2 行，10/10 字件可读）。
-
-## 为什么 `/font` 豁免救不了
-
-`module.cpp` 的 `abort_zygote_unmount()` 里确实有一条字体豁免：
+## d09fb454 之后的路径（仅对该版本及更新的构建）
 
 ```cpp
-bool has_font_overlay = std::any_of(traces.begin(), traces.end(), [](const mount_info &trace) {
-    return trace.target.find("/font") != std::string::npos;
-});
-if (has_font_overlay) {
-    LOGV("abort unmounting zygote: font overlay detected");
-    return true;
+// d09fb454: hook.cpp unshare 钩子
+bool clean_after_unshare = false;
+if (should_unmount) {
+    if (!is_zygote_clean) update_mount_namespace(Clean);
+    clean_after_unshare = true;
 }
+const int ret = old_unshare(flags);
+if (ret == 0 && clean_after_unshare) ZygiskContext::clean_module_mount_traces();
 ```
 
-但这**只保护 zygote 自己**——它只在 `nativeForkAndSpecialize_pre` 这条路上被调用。
-`webview_zygote` 走的是 `app_specialize_pre` 里的 `DO_REVERT_UNMOUNT`（`module.cpp:547`），
-而 `d09fb454` 新增的 `clean_module_mount_traces()` 发生在**子进程 unshare 之后**，
-是另一条路径，绕过了上面那个豁免：
+`clean_module_mount_traces()` 在子进程 unshare 之后主动 `umount2()`，**没有 `/font` 豁免**。
+对装有 `d09fb454` 的版本，字体覆盖会在这里被摘掉。
 
-```cpp
-auto traces = check_zygote_traces(g_ctx->info_flags, 0);
-if (traces.empty()) return false;
-if (mount(nullptr, "/", nullptr, MS_SLAVE | MS_REC, nullptr) != 0) { ...; return false; }
-for (const auto &trace : traces) {
-    umount2(trace.target.c_str(), MNT_DETACH);   // 无条件，不查 /font
-}
-```
+## 应该怎么验证（先于任何修法）
 
-## 期望行为
+1. 在手机上确认 NyaZygisk 的实际版本与哈希：`zygiskd64` 的 sha256，与对应 release/TG 构建逐一比对。
+2. 若是 `38cb3b7`：不含 `d09fb454`，问题要在别处找（先比对二进制，再看挂载来源）。
+3. 若是含 `d09fb454` 的版本：回归点就是它，按下面的修法处理。
 
-字体/资源覆盖类模块（Magisk/KSU overlay 到 `/system/fonts` 这类）在 WebView 渲染进程里也应可见。
-
-## 可考虑的修法（你们判断）
+## 可考虑的修法（待上游作者判断，不是本仓库能改的）
 
 1. 在 `clean_module_mount_traces()` 里加与 `abort_zygote_unmount()` 同源的 `/font` 豁免；
-2. 或把 `webview_zygote` 从 `DO_REVERT_UNMOUNT` 里摘出来（代价是回到 `3a3f7d08` 之前那个
-   「隔离进程之间挂载视图不一致」的状态）；
+2. 或把 `webview_zygote` 从 `DO_REVERT_UNMOUNT` 里摘出来（代价是回到隔离进程之间挂载视图不一致的状态）；
 3. 或提供按挂载路径的白名单（`/system/fonts`、`/system/etc/fonts.xml` 等），让字体类覆盖不被摘。
 
 ## 环境
 
-- NyaZygisk `439` = **最新 GH release v2.7**（2026-12-06，`1bb0d706`）——此版本上 WebView 里汉字**是**被替换的
-- NyaZygisk `447` = TG 频道构建，晚于 v2.7（具体提交未知）
-- 结论：这是 **v2.7 之后的回归**，回归点在 `unshare` 钩子新增的 `clean_after_unshare` 分支
+- NyaZygisk 439 = GH release v2.7（2026-12-06，`1bb0d706`）：WebView 里汉字**是**被替换的
+- NyaZygisk 447：待核实，按 `bc15df2` 的说明应为 `38cb3b7`
 - KernelSU，ColorOS 17.0，Android SDK 37，arm64-v8a
-
-如果需要，我可以补 `logcat`（`ZygiskContext|zygiskd|MountNamespace|unmount` 过滤）或指定提交下的复现脚本。

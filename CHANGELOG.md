@@ -1,3 +1,19 @@
+## 2026-12-15（十）　网页字体判据：更正 NyaZygisk 版本与回归点
+
+上一轮写的「447 含 main 新改动、回归点是 `d09fb454`」有两处不对，已更正。
+
+- **已核实（GitHub 源码 HSSkyBoy/NyaZygisk）**：`clean_module_mount_traces` / `clean_after_unshare`
+  在 `1bb0d706`（v2.7）与 `38cb3b7` 里都没有，`d09fb454`（2026-12-13，PR #91）才加入（`hook.cpp` +18 −3，`module.cpp` +30）。
+- **本地比对**：v2.7 与 `38cb3b7` 的 hook / module / mount / unmount 源码 md5 相同。
+  所以 447（按 `bc15df2` 说明是 `38cb3b7`）**不含** `d09fb454`，它不能解释「447 看不见、439 能通」。
+  这一差异**未定论**，要先核实装机二进制（`zygiskd64` sha256）。
+
+改动：
+
+- `docs/nyazygisk-webview-font-overlay.md`：重写版本对照与回归点一节，区分「已核实」与「未定论」，撤回「447 含 main 改动」的说法。
+- `tools/sf-fonts.sh`：头部注释、④ 挂载点判据、⑥ BLIND 分支的源码依据，改为「装有 `d09fb454` 的版本才会在 unshare 后被摘」；删掉「webview_zygote 注定被摘」这一对所有版本的断言。
+- `build.py` `font_visibility`：断言输出含 `d09fb454` 与 `v2.7` 版本边界，且脚本不再含「注定被摘」。
+
 ## 2026-12-14（九）　「选居中」→ hcenter 实验包；真日志审出脱敏三道漏
 
 主人两条：**「选居中」** + 传了真机 KSU bugreport 让先审。

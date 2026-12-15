@@ -5087,6 +5087,7 @@ def font_visibility():
     assert 'id -u' in body and "exit 3" in body, "判据脚本必须自己标注非 root 的结论不可信"
     # 开关判据只许有一份口径：状态文件的 ver 必须等于当前版本（与 skia.sh 的 state() 同源）。
     assert 's/^ver=//p' in body and 's/^mode=//p' in body, "没有按 skia.sh 的口径读状态文件"
+    assert "注定被摘" not in body, "判据脚本仍写「注定被摘」：那是对所有版本的过度断言，只对含 d09fb454 的版本成立"
 
     with sandbox() as tmp:
         module = tmp / "data/adb/modules/selffont"
@@ -5126,6 +5127,7 @@ def font_visibility():
         out = run(pids="2000")
         assert "看得见" in out.stdout and "看不见" in out.stdout, out.stdout[-500:]
         assert "网页进程看不见模块挂载（1/1）" in out.stdout, f"看不见没被判出来：{out.stdout[-500:]}"
+        assert "d09fb454" in out.stdout and "v2.7" in out.stdout, "BLIND 分支没写清 d09fb454 与版本边界（会把 447 误判成同一回归）"
         # ③ 网页进程看得见：结论必须转到「页面自己指定了什么」。
         process(2000, "/system/bin/app_process64 --type=renderer com.via", ours)
         out = run(pids="2000")
