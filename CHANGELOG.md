@@ -1,3 +1,12 @@
+## 2026-12-15（十二）　继承并删除前分支 `arena/8fbe16f3-selffont`；继承树清零补扫 2 处死码
+
+- **主人原话**：「删掉前分支并且继承 遵守规范」。继承在先、删除在后（§14：删有提交的分支默认不做；主人指名「前分支」发起、批准落到本轮，才动）。
+- **继承（观测）**：本分支快进至 `afa9813abd54d1e60f9456fbef79668273091d11`（前分支 tip，2026-12-15 18:24:28+08:00）。改前头 `b5692bc`（`git rev-list --count HEAD` = 1）→ 改后 **900**（同命令），新收 `b5692bc..HEAD` **899** 个（`git rev-list --count b5692bc..HEAD`），含 `arena/72ea9bc2-selffont` 时代与 MFGA 合并全史；`git diff --stat afa9813 HEAD` 空——树与前分支逐字节一致。复算：`git rev-list --count HEAD && git rev-list --count b5692bc..HEAD && git diff --stat afa9813 HEAD`。这些计数只证明历史保留完整，不证明 899 个提交内容无误。
+- **删除（执行）**：推送本分支后 `git push origin --delete arena/8fbe16f3-selffont`；提交全数由本分支持有，删 ref 不丢历史。旧条目里 `raw.githubusercontent.com/…/arena/8fbe16f3-selffont/…` 的下载链接随之失效，取现行文件改用本分支名。
+- **规范读数（§2 开头 2026-12-15T18:41:10+08:00、收尾 18:45:54+08:00 同读数）**：生效提交 `a51b94b8b97ca818e83967fd4884bfb24c172fda`（`selfs` `arena/b32f671f-selfs` head，2026-12-14T17:00:58+08:00；无 open 规范 PR，所有 heads 里提交时刻最新，不退回 `main`），`GLOBAL.md` **11773 B**（`wc -c`）、blob `3cea9eba`、51 行。上一读 `c84adc06`／10322 B，两读之间 selfs 新提交 9 个。对齐见 `docs/spec-status.md`（`b1ed938`；含「无 open PR 则 main」旧口径作废的更正）。
+- **清零（§11，继承树补扫）**：`tools/deadcode.py` 报 2 处——`tools/sanitize_log.py` 的 `BIN_WORD`（常量零引用）、`_first_ok`（函数零调用；`_boundary_ok` 另有 2 处调用，不受累）。全仓唯一出现点就是定义行，能证明死，删（`e232a8b`，−17 行）。删后复跑 `tools/deadcode.py` **0 处**、`build.py --check` **39 项全部通过**，测试不减。
+- **挂账（不在本轮链路）**：现行 §13 号源是「产物内容＋去号哈希，总序号取最新产物名 +1，不读运行历史」，本仓 `tools/ci_version.py` 仍是「总序号 = `run_number` 原值」（README／本文件 2026-10-27 条同口径）。本轮不出号，按 §13「不出就写明为什么，且不涨号」：无产物、不触发 CI（分支与文档操作），`module.prop` 保持 `version=dev` / `versionCode=0`（复算：`grep -E '^(version|versionCode)' module/module.prop`）。取号机器要不要按 §13 重做，等主人定。
+
 ## 2026-12-15（十一）　更正（十）：源码比对已复核，zip 二进制未比对
 
 更正上一条两处：「上一会话的比对（未复核）」已在本轮复核；「447 不公开」是错的。
