@@ -1,3 +1,10 @@
+## 2026-12-16（十五）　垃圾清理保留 Skia 状态；补充可复现反例测试
+
+- 修复状态文件误删：tools/check_garbage.sh 原先把 /data/adb/selffont* 全部列为可删，并错误声称删除后回到默认 off；但 module/skia.sh 的 state() 在状态文件缺失或版本不匹配时返回 on。现在清理规则排除实际配置的 SELFFONT_SKIA_STATE（默认 /data/adb/selffont-skia.state），日志等临时件仍可清理，用户手动选择的 off 不再因垃圾清理而丢失。
+- 加入反例测试：tools/test_check_garbage.sh 在临时目录构造 off 状态文件与可删日志，执行真实清理脚本的 --delete，断言状态文件保留且临时日志被删除。旧规则会使状态文件断言失败。
+- 验证命令：sh -n tools/check_garbage.sh && sh -n tools/test_check_garbage.sh && sh tools/test_check_garbage.sh；本轮提交前在目标运行环境外的 POSIX shell 夹具验证，真机 Android/KernelSU 环境未验证。
+- 不出版本号：未生成模块包；module/module.prop 继续保持 version=dev / versionCode=0，不因脚本与文档修复涨号。
+
 ## 2026-12-16（十四）　继承并删除前分支 `arena/3f29c893-selffont`；真机 12-16 行距探针读数；主人口径「没有变化 449也一样」
 
 ### 一、继承（观测）

@@ -65,10 +65,11 @@ echo "根目录前缀=${BASE:-/}　uid=$(id -u)"
 
 # ============================================================ ① 本模块自己的临时件
 echo
-echo '==================== ① 本模块自己的临时件与状态（可删）'
-list '模块外的 selffont 状态/日志' yes \
-     'skia.sh 的开关状态与自检日志；删了等于回默认（off）' \
-     "$BASE/data/adb" -maxdepth 2 -name 'selffont*'
+echo '==================== ① 本模块自己的临时件（状态文件保留）'
+list '模块外的 selffont 临时件/日志（保留 Skia 开关状态）' yes \
+     '只清理日志等临时件。selffont-skia.state 必须保留：状态文件缺失时 skia.sh 默认 on' \
+     "$BASE/data/adb" -maxdepth 2 -name 'selffont*' \
+     ! -path "${SELFFONT_SKIA_STATE:-/data/adb/selffont-skia.state}"
 list '临时目录里的安装包副本' yes \
      '装完就没用了，装包本体留 Download 就行' \
      "$BASE/data/local/tmp" -maxdepth 2 \( -name 'selffont*' -o -name 'MFGA*.zip' \)
