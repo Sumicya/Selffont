@@ -1,3 +1,20 @@
+## 安全：固定 Selffont GitHub Actions 依赖提交（2026-12-16）
+
+### 原因与影响
+- 原工作流使用 `actions/checkout@v7`、`actions/setup-python@v7`、`actions/cache@v5`、`actions/upload-artifact@v7` 可变标签；标签被移动时，同一字体源提交可能运行不同的第三方 Action 代码。
+- 现固定到官方版本标签对应的完整提交：checkout `3d3c42e5aac5ba805825da76410c181273ba90b1`、setup-python `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`、cache `caa296126883cff596d87d8935842f9db880ef25`、upload-artifact `cf430e030ddbb5b0abf93d22962f4752f3646cd9`。版本不变，Python 3.14、缓存键、母版 SHA 校验、字体处理、真机指标验收、实验开关和产物清理策略均不变。
+- 影响范围仅为 `.github/workflows/build.yml` 的 Action 来源固定；不改字体轮廓、字宽、字距、行度量、模块版本或发布行为。
+
+### 测试与回滚
+- 已通过 GitHub 官方 tag ref 与 annotated tag 元数据核对每个 SHA 对应的 v7/v5 标签。
+- 推送后由现有工作流完整执行母版字节校验、字体处理、打包、验收与清理；结果待本轮 Actions 返回。Android 真机验收仍独立于 CI。
+- 回滚：`git revert <本提交 SHA>`，恢复原标签引用；不需要强推。
+- 行数（`wc -l` 口径）：workflow 380 行（改前 380 行）；仅替换 6 处引用并加版本注释，无新增步骤。
+
+### 规范读证
+- 当前生效规范：`Sumicya/selfs@c3d94e76fed4e4320cfb281b931ab994a878e97c`，`GLOBAL.md` blob `4e418701059ae1aaa7f663f4aaca1131bfb6faa2`（17,954 B；本轮已读取）。
+- 附录 A 十份上游读证沿用 Selffont 2026-12-13 已记录的采样，本轮未声称重新读取：DietrichGebert/ponytail `c0e8ebd941`；elder-plinius/CL4R1T4S `93a5847654`；nagi-studio/skills `80c8cae1ff`；morluto/rea `5a98cfbe75`；storytold/craft-anything `a348fd398b`；Balanov/uncut `e9864e42ee`；Dodaios/ste80-humanizer `0d6f7994a5`（此前记录为未验证）；openai/codex-security `e038ad4fc4`；agentes-chat/agentes-chat `c790d27bf2`；EL4CTEO/shrink-anything `49383f36ca`。
+
 ## 2026-12-16（十五）　垃圾清理保留 Skia 状态；补充可复现反例测试
 
 - 修复状态文件误删：tools/check_garbage.sh 原先把 /data/adb/selffont* 全部列为可删，并错误声称删除后回到默认 off；但 module/skia.sh 的 state() 在状态文件缺失或版本不匹配时返回 on。现在清理规则排除实际配置的 SELFFONT_SKIA_STATE（默认 /data/adb/selffont-skia.state），日志等临时件仍可清理，用户手动选择的 off 不再因垃圾清理而丢失。
