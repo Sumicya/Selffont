@@ -1,3 +1,13 @@
+## 2026-12-16（十六）　自版工作流固定 Action；清除重复验收夹具
+
+- **需求边界**：按 Ponytail Ultra 先质疑扩大重写的必要性。现有构建与字体处理链已有完整实现；本轮证据只支持清除重复代码和补齐工作流供应链固定，不支持重写字体算法或改变产品行为。
+- **工作流安全**：`.github/workflows/selffont.yml` 的 7 个 Action 引用全部固定到与 `build.yml` 相同的官方提交 SHA：checkout `3d3c42e5aac5ba805825da76410c181273ba90b1`、setup-python `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`、cache `caa296126883cff596d87d8935842f9db880ef25`、upload-artifact `cf430e030ddbb5b0abf93d22962f4752f3646cd9`。触发方式、权限、Python 3.14、缓存、产物保留期均未改变。
+- **重复代码清理**：`build.py` 中同一组 Skia 注释族回归夹具连续重复两次；保留一份完整夹具，删除第二份重复的 53 行，不改断言内容。文件从 5,346 行 / 333,807 B 降至 5,293 行 / 331,448 B（`wc -l`、`wc -c` 口径）；净减 53 行、2,359 B。字节数与行数由 GitHub 分支文件内容复算，尚未在本地工作树运行 wc。
+- **盲区说明**：`tools/blindspots.json` 更正 `tools/cjk_vf.py` 的职责：它是拉丁侧距/字偶距共享度量库，不再承担已下线的自研汉字 VF 编译；文件名沿用历史名，改名影响范围已明确。
+- **验证**：两份工作流的 Action 引用逐项核对为完整 SHA；重复夹具标记由 2 处降为 1 处；三文件差异相对本轮基线仅为 `.github/workflows/selffont.yml`、`build.py`、`tools/blindspots.json`。最新分支头 `60835624082199d749bfa5f11427c05d3c766957` 的 CI run `49791070696` 采样时仍为 pending，**不宣称本轮构建验收通过**。此前基线 `1b873d0f463540a379cf1fdedd693c5546f2f8a7` 的 run `49764480030` 为 success，但不能替代本轮复验。
+- **版本与权限**：未生成模块产物，不涨版本号；未改 `main`、未开/合 PR、未发布。工作分支相对 `main` 原为 ahead 479 / behind 0，本轮新增 3 个提交；不强推。
+- **规范读证**：`Sumicya/selfs@2386e8e82c24a3e39f2c4225a5f950a2413c24d2`；`GLOBAL.md` blob `e9cb261d964362e61de09e1241b045808295aa1f`，18,603 B，采样 2026-12-16 19:54 +08:00。Ponytail Ultra 来源 `DietrichGebert/ponytail/skills/ponytail/SKILL.md` 本轮已读取；其核心要求为先质疑需求、读完影响面、做最小完整改动并保留验证。
+
 ## 安全：固定 Selffont GitHub Actions 依赖提交（2026-12-16）
 
 ### 原因与影响
