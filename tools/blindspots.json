@@ -14,8 +14,8 @@
     },
     {
       "path": "tools/cjk_vf.py",
-      "why": "只服务自研汉字的 VF 编编译（gvar/GPOS 组装），汉字已下线，现在只为 side_target/kern_value 两张拉丁表保留读取函数。",
-      "limit": "删除这段 VF 逻辑后，拉丁的侧距与字偶距读取不受影响；未做拆分，靠 build.py 自检守着这两条路径。"
+      "why": "拉丁侧距与字偶距的共享几何度量库；自研汉字 VF 编译已下线，文件仅保留被现行工具调用的侧距目标、轮廓展开与逐行墨迹度量。",
+      "limit": "文件名仍沿用历史名称，容易误读为 VF 编译器；后续若改名，必须同步 kern_measure.py、side_measure.py、master_box.py 与 build.py 的调用，并验证拉丁度量输出不变。"
     },
     {
       "path": "tools/skia_paths.py",
