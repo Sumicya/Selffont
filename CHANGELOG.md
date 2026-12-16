@@ -44,14 +44,18 @@
 **主人原话**：「没有变化 449也一样」。
 
 - **hcenter 侧（「没有变化」）**：hcenter 相对设备原生只动 descent（−271 → −303），框心 388.5 → 372.5，差 **16 单位 = 0.016 em**（@16px 约 0.26 px），@48px 约 0.8 px——该档**设计上**不可肉眼分辨；「没有变化」与「包没生效」必须分开，本轮探针读数已证前者。若主人预期看得见变化，等于该实验的验收目标本身定不了，这条要主人裁决：行距线程是就此收尾，还是回落设备原生、还是单独试「只动 typo」「只动 hhea」两包覆盖读法分歧。
-- **「449也一样」（推断，待主人确认）**：本仓与本课题全史**没有任何 449 的记录**（`grep -rn "449"` 仅命中一个 sha256 片段）。GitHub 公开面能对上的只有 NyaZygisk：`HSSkyBoy/NyaZygisk` Actions 产物 **`NyaZygisk-v2.7-449-d09fb45-release`**（2,216,520 B，2026-12-13T08:07:58Z，head `d09fb454adcfc6edec5925269862c54b3d15da22`——即 PR #91「fix(monitor,injector): add cooperative bootstrap deadline and isolate late mount cleanup (#91)」合入 main 的提交，`hook.cpp` +18 −3、`module.cpp` +30，unshare 之后 `clean_module_mount_traces()` 无 `/font` 豁免；同批还有 `449-282bd54`，2026-12-13T07:41Z，head `282bd54` = 3.4 兼容合入，不含 #91）。**若主人说的 449 是 `449-d09fb45-release`，则「449也一样」= 含该清理与不含该清理（447=`38cb3b7`）两个构建在这台机子上表现一致**——把 12-15（十）「`d09fb454` 不能解释 447」再往前推一条实测：该 unshare 后清理路径**不是这台机子上 WebView 字体现象的分水岭**，回归点要在别处继续找（二进制 sha256 仍未比对）。
-- **若 449 不是它**：本仓侧 总序号 449 的 Selffont 构建（约 2026-12 上旬，介于已记录的 438（2026-11-26）与 504（2026-12-11）之间）查不到——`gh api actions/artifacts` 当前只保留最近 5 件（562–566），更早产物已按滚动清理过期，**该口径无法核**。**这条推断整体待主人确认，对上错了就作废。**
-- **不知道**：「449」指哪个构建；「一样」与哪个基准比（447？439？）；「没有变化」偏剩余行距线程还是偏网页字体线程；两条线程各自要到什么验收才算完。
+- **「449也一样」（主人 2026-12-16 当轮确认：**449 = NyaZygisk `v2.7-449-d09fb45-release`，「一样」= **与 447 同**）：本仓与本课题全史此前没有任何 449 记录（`grep -rn "449"` 仅命中一个 sha256 片段），先按编号对上、再由主人确认。GitHub 公开面：`HSSkyBoy/NyaZygisk` Actions 产物 **`NyaZygisk-v2.7-449-d09fb45-release`**（2,216,520 B，2026-12-13T08:07:58Z，head `d09fb454adcfc6edec5925269862c54b3d15da22`，即 PR #91 合入 main 的提交）。`38cb3b7`（447）→ `d09fb45`（449）之间**只有 2 个提交**（`gh api compare` 实查）：
+  - `c624e58`（2026-12-13T07:48:25Z）`fix(compat): support Linux 3.4 and pre-3.17 kernels without memfd/EXITKILL/process_vm`——ptracer（`ptracer.cpp`／`main.cpp`／`utils.cpp`）、`zygiskd` monitor（`mod.rs`／`recovery.rs`／`proc_utils.rs`／`zygiskd.rs`）、`seccomp.cpp`、`clean.cpp`、`dl.hpp` 等 14 个文件；
+  - `d09fb45`（2026-12-13T08:00:04Z，即 449 的 head）`fix(monitor,injector): add cooperative bootstrap deadline and isolate late mount cleanup (#91)`——`hook.cpp` +18 −3、`module.cpp` +30，unshare 之后 `clean_module_mount_traces()` 无 `/font` 豁免。
+  **两个构建在这台机子上表现一致**⇒ 447→449 新增的两条路径（3.4／前 3.17 内核兼容的 ptrace 链，#91 的 unshare 后摘挂载清理）**都不是这台机子上 WebView 字体现象的分水岭**——12-15（十）「d09fb454 不能解释 447」至此有 449 正反对照背书。剩余差异要在别处找：装机二进制（`zygiskd64`／loader 的 sha256）仍未比对；439（`1bb0d70`）与 447（`38cb3b7`）之间已核实 hook/module/mount/unmount 逐字节相同、唯一差异在 `init_bridge/plt_hook.cpp/hpp`（12-15 十一）；模块页注入方式（ptrace）未核实。
+  - 旁注（未动机子）：若主人想隔离 #91 单变量，公开产物里还有 `449-282bd54-release`（2026-12-13T07:41Z，3.4 兼容合入、不含 #91）——刷哪个由主人定，本轮不闪刷。
+- **自我更正**：原条目此处曾写「推断，待主人确认」与两条悬空口径（本仓 Selffont 总序号 449 的可能性）。已由主人当轮确认为 NyaZygisk 449 且「一样」基准是 447，两条悬空口径随之作废。
+- **不知道**：「没有变化」偏行距线程还是偏网页字体线程（本答按两条都记）；两条线程各自要到什么验收才算完；439→447 的 `plt_hook.cpp` 差异是否与网页字体有关（源码侧未审）。
 
 ### 五、挂账（本轮不动，等主人点名）
 
 - 行距线程：hcenter 真机「没有变化」后，是否保留 hcenter（接受「0.016 em 不可见」档）、回落设备原生、或拆两包测读法分歧——等点名。
-- 网页字体线程：若 449 确认为 NyaZygisk 449 且为「一样」，回归点论证继续被排除在 `d09fb454` 之外；下一块证据仍是装机二进制（`zygiskd64` sha256）与 WebView 进程可见性复测（`sf-fonts.sh` ④/⑤/⑥），等主人定跑哪条。
+- 网页字体线程：449 已确认「与 447 同」——447→449 之间新增的两条路径（3.4/前 3.17 兼容 ptrace 链 `c624e58`；#91 的 unshare 后清理 `d09fb45`）**都被这条实测排除为分水岭**；剩余嫌疑：装机二进制 sha256、模块页注入方式（ptrace 待核实）、439→447 的 `plt_hook.cpp` 差异（我可在源码侧审）。下一步跑哪条，等主人定。
 - 补充字库行高（NotoEmoji 2.4em / NotoSansPro 2.2em / Unicode17·18 2.1em）是否随主字体归一，未点名。
 - 自检这轮仍是 39 项（本轮没改自检，不虚涨数字）。
 ## 2026-12-15（十三）　§13 号源落地：取号链整份重做（产物内容＋去号哈希）；质疑规范认罚
