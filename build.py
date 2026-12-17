@@ -4440,7 +4440,2122 @@ def repo_constants():
                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
     repeated = sorted({name for name in definitions if definitions.count(name) > 1})
     assert not repeated, f"build.py 存在重复顶层定义（后者静默覆盖前者）：{repeated}"
-    assert re.search(r'^RETIRED_FONT = "WenYuan"        "退役字体名必须显式字面量，禁止拆分拼接规避审计"
+    assert re.search(r'^RETIRED_FONT = "WenYuan"    assert all(value in (__doc__ or "") for value in
+               ("hhea 1048/−271", "typo 850/−150/200", "usWin 1048/271")), \
+        "build.py 模块说明必须记录正式包设备行度量，而非母版源度量"
+    assert "模块 id 只许 `selffont`" in readme, "README 没钉死现行模块 id"
+    assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
+    assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
+    assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
+    for stale in ("881/−120", "974/−216", "885/−220", "883/−216", "881/−217",
+                  "930/−250", "1322/−549"):
+        assert stale not in readme, f"README 还写着已撤销的行距旧数 {stale}"
+    assert all(value in readme for value in ("hhea 1048/−271", "typo 850/−150/200",
+                                                "usWin 1048/271")), \
+        "README 未准确记录当前设备行度量基线"
+    assert "不是通用 Android 默认值" in readme, "README 未说明行度量是设备实测值"
+    assert all(name in readme for name in ("font_fallback*.xml", "fonts_base.xml", "fonts_ule.xml")), \
+        "README 未列全安装器实际探测的配置文件"
+    assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
+
+
+@check
+def dead_code():
+    """§9 旧代码清零：标识符只出现一次、import 零用、只写不读的变量。
+
+    判据不在本文件里另写一套——扫描器是 tools/deadcode.py，它自己列盲区。
+    这里只负责「非 0 就挂」，这样本地 --check 与 CI 走同一条判据。
+    """
+    result = subprocess.run([sys.executable, str(ROOT / "tools/deadcode.py")],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, "死码未清零：\n" + result.stdout[-3000:]
+    assert "合计 0 处死码" in result.stdout, result.stdout[-2000:]
+    #   ① ast 计数把赋值目标数了两遍（`FOO = 1` 的目标本来就是 ast.Name(Store)），
+    #      于是「零引用常量」检测率恒为 0%。夹具：临时文件里造一个零引用常量必须被抓出。
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("dc_probe", ROOT / "tools/deadcode.py")
+    _dc = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_dc)
+
+    import tempfile as _tf
+    _probe_root = Path(_tf.mkdtemp(prefix="sf-dcprobe-"))
+    probe = _probe_root
+    probe.mkdir(exist_ok=True)
+    (probe / "const_probe.py").write_text(
+        "UNUSED_CONST = 1\nUSED_CONST = 2\nprint(USED_CONST)\n", encoding="utf-8")
+    ast_counts = _dc.ast_name_counts(probe)
+    assert ast_counts.get("UNUSED_CONST") == 1, \
+        f"ast 计数把赋值数了两遍：UNUSED_CONST={ast_counts.get('UNUSED_CONST')}（应为 1），零引用常量永远抓不到"
+    assert ast_counts.get("USED_CONST") == 2, \
+        f"定义+一次引用应为 2：{ast_counts.get('USED_CONST')}"
+
+    (probe / "w.sh").write_text("#!/bin/sh\nDEAD_VAR=1\nLIVE_VAR=2\necho \"$LIVE_VAR\"\n",
+                                encoding="utf-8")
+    assert [n for _, n in _dc.shell_write_only(probe / "w.sh")] == ["DEAD_VAR"], \
+        f".sh 只写不读没扫对：{_dc.shell_write_only(probe / 'w.sh')}"
+    (probe / "e.sh").write_text(
+        "#!/bin/sh\nEVAL_VAR=1\neval \"$(sed -n '1p' x)\"\n", encoding="utf-8")
+    assert _dc.shell_write_only(probe / "e.sh") == [], \
+        "有 eval 的文件仍被判定只写不读：那变量可能被 eval 进来的函数读，删了就是真 bug"
+
+    #   `tools/cjk_vf.py` 里 `REJECTS = []  # 每次 build_vf 重置` 这一行，让只被 def 定义、
+    #   毫无调用的 `build_vf()`（190 行）在扫描器眼里「出现过两次」，常年零检出；
+    (probe / "tail_comment.py").write_text(
+        "def DEAD_FN():\n    return 1\n\n"
+        "KEEP = 2  # DEAD_FN 只在这条行尾注释里出现过\n"
+        "print(KEEP)\n", encoding="utf-8")
+    assert _dc.ast_name_counts(probe).get("DEAD_FN") == 1, \
+        _dc.ast_name_counts(probe).get("DEAD_FN")
+    assert _dc.repo_mention_counts(probe).get("DEAD_FN") == 1, \
+        (f"行尾注释仍被当成引用：DEAD_FN 计数 "
+         f"{_dc.repo_mention_counts(probe).get('DEAD_FN')}（应为 1，只有 def 那一行）")
+    assert _dc._strip_comment('x = "a#b"  # 注') == 'x = "a#b"  ', "字符串里的 # 被当成了注释起点"
+
+
+@check
+def sanitize_log_formats():
+    """`tools/sanitize_log.py` 必须处理 KSU 真正导出的格式，且不许静默放行。
+
+    2026-12-14 实测事故：KernelSU 管理器「发送日志 → 保存」导出的是
+    `KernelSU_bugreport_<yyyy-MM-dd_HH_mm>.tar.gz`（见管理器
+    `ui/util/LogEvent.kt` 的 `getBugreportFile()`，末尾 `tar czf` 写的就是
+    `.tar.gz`）。脚本早先只认 `.zip`，喂它 `.tar.gz` 时走了「单文件」分支，
+    `.gz` 不在 `TEXT_EXT` 里，于是**原样写出、打印「（没有需要抹的字段）」、
+    退出 0** —— 用的人以为脱敏过了，其实序列号/账号/已装包名全在里面。
+    **静默放行比报错危险得多**，所以这里同时钉两件：
+      ① `.tar.gz`/`.tgz` 有专用分支（do_tar），且压缩包里文本被抹、二进制逐字节不变；
+      ② 不认识的后缀必须退出 2，绝不能返回 0。
+    """
+    src = ROOT / "tools" / "sanitize_log.py"
+    body = src.read_text(encoding="utf-8")
+    assert "import tarfile" in body, "sanitize_log.py 没引入 tarfile（KSU 导出的是 .tar.gz）"
+    assert "def do_tar(" in body, "sanitize_log.py 缺 do_tar（.tar.gz 会被静默放行）"
+    assert "TAR_SUFFIXES" in body, "sanitize_log.py 缺 tar 后缀判定"
+    assert "return 2" in body, "sanitize_log.py 不认识的格式必须退出 2"
+    # 用真模块跑一遍两个方向（子进程，避免污染 --check 的输出计数器）
+    import subprocess
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "b" / "KernelSU_bugreport_2026-12-14_10_30"
+        bundle.mkdir(parents=True)
+        (bundle / "props.txt").write_text(
+            "serialno=SN12345678901234\nssid=MyHomeWifi\nbluetooth_name=Galaxy Buds Pro\n",
+            encoding="utf-8")
+        (bundle / "allowlist.bin").write_bytes(bytes(range(256)))
+        tgz = root / "ksu.tar.gz"
+        with tarfile.open(tgz, "w:gz") as t:
+            t.add(bundle / "props.txt", arcname="props.txt")
+            t.add(bundle / "allowlist.bin", arcname="allowlist.bin")
+        r = subprocess.run([sys.executable, str(src), str(tgz),
+                            "-o", str(root / "clean.tar.gz")],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, f"tar.gz 脱敏失败：{r.stderr[:200]}"
+        with tarfile.open(root / "clean.tar.gz") as t:
+            props = t.extractfile("props.txt").read().decode()
+            binary = t.extractfile("allowlist.bin").read()
+        assert "SN12345678901234" not in props, "tar.gz 里的序列号没抹掉"
+        assert "<SERIAL>" in props and "<SSID>" in props and "<BT_NAME>" in props, \
+            f"tar.gz 里的隐私字段没按预期占位：{props!r}"
+        assert binary == bytes(range(256)), "tar.gz 里的二进制成员被改了"
+        # ① 再深一层：KSU 的包里**嵌套**着 tombstones/dropbox/pstore/diag/
+        #    oplus/bootlog 六个 tar.gz 外加 defconfig.gz，全是非文本后缀，
+        #    不递归脱敏就等于整包原样送出。这里钉「嵌套包里的文本也要被抹」。
+        inner = root / "b" / "bootlog"
+        inner.mkdir(parents=True)
+        (inner / "kmsg.txt").write_text("serialno=SNINNER00009999\n", encoding="utf-8")
+        (inner / "blob.bin").write_bytes(b"\x00\x01\x02BLob")
+        nested_tgz = root / "bootlog.tar.gz"
+        with tarfile.open(nested_tgz, "w:gz") as t:
+            t.add(inner / "kmsg.txt", arcname="kmsg.txt")
+            t.add(inner / "blob.bin", arcname="blob.bin")
+        outer_tgz = root / "outer.tar.gz"
+        with tarfile.open(outer_tgz, "w:gz") as t:
+            t.add(nested_tgz, arcname="bootlog.tar.gz")
+        r3 = subprocess.run([sys.executable, str(src), str(outer_tgz),
+                             "-o", str(root / "outer_clean.tar.gz")],
+                            capture_output=True, text=True)
+        assert r3.returncode == 0, f"嵌套 tar 脱敏失败：{r3.stderr[:200]}"
+        with tarfile.open(root / "outer_clean.tar.gz") as t:
+            inner_bytes = t.extractfile("bootlog.tar.gz").read()
+        with tarfile.open(fileobj=io.BytesIO(inner_bytes), mode="r:*") as t:
+            kmsg = t.extractfile("kmsg.txt").read().decode()
+            blob = t.extractfile("blob.bin").read()
+        assert "SNINNER00009999" not in kmsg, \
+            f"嵌套 tar 包里的序列号没抹掉（整包原样送出）：{kmsg!r}"
+        assert "<SERIAL>" in kmsg, f"嵌套 tar 里的序列号没按预期占位：{kmsg!r}"
+        assert blob == b"\x00\x01\x02BLob", "嵌套 tar 里的二进制成员被改了"
+        # ② 不认识的格式必须退出 2
+        odd = root / "whatever.apk"
+        odd.write_bytes(b"not a log")
+        r2 = subprocess.run([sys.executable, str(src), str(odd), "--dry-run"],
+                            capture_output=True, text=True)
+        assert r2.returncode == 2, \
+            f"不认识的后缀必须退出 2，现在退出 {r2.returncode}（静默放行）"
+
+        # ★ 2026-12-14：真·KSU bugreport 里 `props.txt` 每行是 `[键]: [值]` 两个方括号，
+        #   键名与冒号之间隔着一个 `]`，`key\s*[=:]\s*value` 一条都命中不了 ——
+        #   实测脱敏后 `[ro.boot.serialno]: [3B656S00AUG00000]` 等 5 行原样留下。
+        #   init 报错行又是 `'ro.boot.serialno' to '...'`（单引号隔断）。
+        #   两处都钉住：这类格式必须被抹。
+        fmt = root / "weird_formats.txt"
+        fmt.write_text(
+            "[ro.boot.serialno]: [SNPROPS123456]\n"
+            "[persist.adb.wifi.guid]: [adb-SNPROPS123456-AAAA]\n"
+            "[persist.sys.ssid]: [OfficeWifi]\n"
+            "[gsm.sim.preiccid_0]: [8986008]\n"
+            "androidboot.serialno = \"SNBOOT99\"\n"
+            "<11>[ 3.1] init: Init cannot set 'ro.boot.serialno' to 'SNINIT77': Read-only\n",
+            encoding="utf-8")
+        r4 = subprocess.run([sys.executable, str(src), str(fmt),
+                             "-o", str(root / "fmt_clean.txt")],
+                            capture_output=True, text=True)
+        assert r4.returncode == 0, f"props 格式脱敏失败：{r4.stderr[:200]}"
+        got = (root / "fmt_clean.txt").read_text(encoding="utf-8")
+        for leak in ("SNPROPS123456", "SNBOOT99", "SNINIT77", "8986008", "OfficeWifi"):
+            assert leak not in got, f"props/init 格式的敏感值没抹掉：{leak!r}"
+        assert got.count("<SERIAL>") >= 3, f"[键]: [值] / androidboot / init 三处应各抹一次：{got!r}"
+
+        # ★ 2026-12-14：`dropbox.tar.gz` 里还有 `*.txt.gz`（gzip 压过的文本）。
+        #   `.gz` 不在文本扩展名表里 → 老口径整份原样送出；实测 `data_app_anr@*.txt.gz`
+        #   解压后仍含 `com.tencent.mm` / `com.tencent.mobileqq`。必须解压→抹→压回。
+        import gzip as _gz
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("_sl_mod", str(src))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        _c = _mod.Counter()
+        _gz_in = _gz.compress(b"ANR in com.tencent.mm\nssid=MyHomeWifi\n", mtime=0)
+        _gz_out = _mod.sanitize_bytes(_gz_in, "data_app_anr@1.txt.gz", _c)
+        _plain = _gz.decompress(_gz_out).decode("utf-8")
+        assert "com.tencent.mm" not in _plain, f".txt.gz 里的包名没抹掉：{_plain!r}"
+        assert "MyHomeWifi" not in _plain, f".txt.gz 里的 SSID 没抹掉：{_plain!r}"
+        assert "<PKG>" in _plain and "<SSID>" in _plain, f".txt.gz 没按预期占位：{_plain!r}"
+        # 二进制 .gz 必须原样（不能解出乱码再重压）
+        _bin = b"\x00\x01\x02" * 50
+        assert _mod.sanitize_bytes(_bin, "x.dat.gz", _c) == _bin, ".dat.gz 二进制被动了"
+
+
+@check
+def supplemental_font_reference():
+    """OFL 替代字体必须处在通用回退链，紧随 NotoUnicode，且来源固定。"""
+    root = ET.fromstring((ROOT / "fonts.xml").read_bytes())
+    references = [(node.text or "").strip() for node in root.iter("font")]
+    filename = NOTO_MUSIC_SOURCE["filename"]
+    assert references.count(filename) == 1, f"{filename} 必须恰好引用一次"
+    assert "Symbola-13.otf" not in references, "不可再分发的 Symbola 不得重新打包"
+    assert references.index(filename) == references.index("NotoUnicode.otf") + 1, \
+        "Noto Music 应在 NotoUnicode 之后补缺，避免覆盖它的控制字符字形"
+    families = [family for family in root.findall("family")
+                if any((node.text or "").strip() == filename for node in family.findall("font"))]
+    assert len(families) == 1 and families[0].get("lang") is None, \
+        "通用音乐符号回退不应误标为单一 Unicode Script"
+    assert len(NOTO_MUSIC_SOURCE["sha256"]) == len(NOTO_MUSIC_SOURCE["license_sha256"]) == 64
+    assert NOTO_MUSIC_SOURCE["coverage_range"] == (0x1D100, 0x1D1FF)
+    assert NOTO_MUSIC_SOURCE["minimum_outline_mappings"] >= 200
+
+
+# 三条产物三条工作流：build 出母版 Magisk（id=selffont）、selffont 出 Selfrounds Magisk（同 id，冻着）、
+# Selfrounds 字件本身不单开 CI：字体未合格，预览四字不是交付物。
+ARTIFACT_OWNER = {
+    "build-": {"build.yml"},
+    "selffont-": {"selffont.yml"},
+    "log-": {"build.yml", "selffont.yml"},
+}
+
+
+@check
+def workflow_format():
+    """§12 工作流格式：每个 workflow 同一套，几个、几种由仓里定。
+
+    这条检查故意不看文件内容做了什么，只看七样格式——name、注释行数、顶层 env、
+    并发组、清理 job、步骤名、artifact 三样。任何一样不齐就红，红了不许推送。
+    """
+    import re
+    import yaml
+
+    class _Strict(yaml.SafeLoader):
+        """重复键直接报错。
+
+        `yaml.safe_load` 遇到重复键只保留最后一个——同一次改动里我写出两段 `env:`、
+        两个 `overwrite:`，它一声不响地通过，GitHub 那边却整份判「invalid workflow」，
+        运行起来 0 个 job。宽松解析器给出的绿是假的。
+        """
+
+    def _no_dup(loader, node, deep=False):
+        seen = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            assert key not in seen, f"重复键 {key!r} 第 {key_node.start_mark.line + 1} 行"
+            seen[key] = loader.construct_object(value_node, deep=deep)
+        return seen
+
+    _Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_dup)
+
+    folder = ROOT / ".github" / "workflows"
+    names = {}
+    for path in sorted(folder.glob("*.yml")):
+        stem = path.stem
+        text = path.read_text(encoding="utf-8")
+        data = yaml.load(text, Loader=_Strict)
+
+        # 1. name 与文件名一致、不重复
+        assert data.get("name") == stem, f"{path.name}: name={data.get('name')!r} 应等于文件名 {stem!r}"
+        assert stem not in names, f"工作流名重复：{stem}"
+        names[stem] = path
+
+        # 2. 顶部注释 1–5 行
+        head = []
+        for line in text.splitlines():
+            if line.startswith("#"):
+                head.append(line)
+            else:
+                break
+        assert 1 <= len(head) <= 5, f"{path.name}: 顶部注释 {len(head)} 行，要求 1–5 行"
+
+        # 3. 顶层 env 两键
+        env = data.get("env") or {}
+        assert env.get("SEGMENTS") == "5" or env.get("SEGMENTS") == 5, f"{path.name}: 顶层 env 缺 SEGMENTS"
+        assert str(env.get("CLEANUP_APPLY")).lower() == "true", f"{path.name}: 顶层 env 缺 CLEANUP_APPLY"
+
+        # 4. 并发组 <仓>-<用途>、cancel-in-progress 为 false
+        conc = data.get("concurrency") or {}
+        assert conc.get("group") == f"selffont-{stem}", \
+            f"{path.name}: 并发组 {conc.get('group')!r}，要求 selffont-{stem}"
+        assert str(conc.get("cancel-in-progress")).lower() == "false", f"{path.name}: cancel-in-progress 必须为 false"
+
+        # 5. 自带清理 job：if: always()、调 cleanup.py（同组由第 4 条的顶层并发组保证）
+        cleanup = [job for job in (data.get("jobs") or {}).values()
+                   if "tools/cleanup.py" in str(job)]
+        assert cleanup, f"{path.name}: 没有调 tools/cleanup.py 的清理 job"
+        for job in cleanup:
+            assert "always()" in str(job.get("if", "")), f"{path.name}: 清理 job 必须挂 if: always()"
+
+        # 6. 步骤名中文
+        for job_name, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                label = step.get("name")
+                assert label, f"{path.name}/{job_name}: 有步骤没有 name"
+                assert re.search(r"[\u4e00-\u9fff]", label), f"{path.name}/{job_name}: 步骤名不是中文：{label!r}"
+
+        # 7. artifact 三样
+        for job_name, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                with_ = step.get("with") or {}
+                for key in ("retention-days", "if-no-files-found", "overwrite"):
+                    assert key in with_, f"{path.name}/{job_name}: artifact 缺 {key}"
+                assert with_["if-no-files-found"] == "error", \
+                    f"{path.name}/{job_name}: if-no-files-found 必须是 error"
+
+        # 8a. 冻结要能被检查：尚未合格的自研字体工作流不许挂 push。
+        if stem in ("selffont",):
+            triggers = data.get("on") or data.get(True) or {}
+            if isinstance(triggers, str):
+                triggers = {triggers: None}
+            assert "push" not in triggers, \
+                (f"{path.name} 冻结中，不许挂 push（字体不合格，出包要有合格命令）。"
+                 "job 级 if 挡不住，实测 2026-11-06 白跑一次 53 分钟）")
+
+        # 8. 名字与产物一对一：四类前缀各归各的工作流，工作流名与 job 名必须是自己的产物
+        for job_name, job in (data.get("jobs") or {}).items():
+            prefixes = set()
+            for step in job.get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                label = str((step.get("with") or {}).get("name", ""))
+                prefix = label.split("${{")[0]
+                owner = ARTIFACT_OWNER.get(prefix)
+                assert owner, f"{path.name}/{job_name}: 产物前缀 {prefix!r} 不在四类里（{sorted(ARTIFACT_OWNER)}）"
+                assert path.name in owner, \
+                    f"{path.name}/{job_name}: 产物 {label!r} 只属于 {sorted(owner)}，不该在这里出"
+                prefixes.add(prefix)
+            if prefixes:
+                # 一个 job 只许出一类产物：非诊断产物前缀只许一个（`log-` 是诊断件，不计）。
+                products = prefixes - {"log-"}
+                assert len(products) <= 1, \
+                    f"{path.name}/{job_name}: 一个 job 出了 {sorted(products)} 多类产物，一类都不许多"
+        # 工作流名必须等于自己的产物名（`build`↔`build-` 正是这一条）。
+        if stem in {p.rstrip("-") for p in ARTIFACT_OWNER}:
+            assert path.name in ARTIFACT_OWNER[f"{stem}-"], \
+                f"{path.name}: 前缀 {stem}- 归 {sorted(ARTIFACT_OWNER[f'{stem}-'])}，不含本文件"
+        else:
+            owned = [p for p, ws in ARTIFACT_OWNER.items() if path.name in ws and p != "log-"]
+            assert owned, f"{path.name}: 这件工作流一件属于自己的产物都没有（{sorted(ARTIFACT_OWNER)}）"
+            assert len(owned) == 1, f"{path.name}: 它名下有 {owned} 多个前缀，一条工作流只许一类产物"
+
+        # 8b. 母版产物的名字与保留期（按主人口径）：名字是 `build-<版本>`，保留期 5 天。
+        if stem == "build":
+            for step in (data.get("jobs") or {}).get("build", {}).get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                with_ = step.get("with") or {}
+                label = str(with_.get("name", ""))
+                assert label == f"build-${{{{ env.VERSION }}}}", \
+                    f"{path.name}: 母版产物名必须是 build-<版本>，收到 {label!r}"
+                assert str(with_.get("retention-days")) == "5", \
+                    f"{path.name}: 母版产物 retention-days 必须是 5（30 天太占，Actions 产物总量上限 5 个）"
+
+        # 直通件同样盖成设备行度量；字形轮廓、非空映射、可变轴、head 与 fsSelection 保持。
+        # 空白映射按回退链规则清理，拉丁／希腊／西里尔 hmtx 允许侧距重算。
+        if stem == "build":
+            verify = [step for step in (data.get("jobs") or {}).get("build", {}).get("steps", [])
+                      if "验收" in str(step.get("name", ""))]
+            assert verify, f"{path.name}: 找不到验收步骤"
+            body = "\n".join(str(step.get("run", "")) for step in verify)
+            assert "assert packed == fixed_bytes" not in body, \
+                f"{path.name}: 验收还在要求「包内字节整份相等」——逐项判据才是正解"
+            # 验收算式单源在 verify_packaged_metrics；内联只调不抄。
+            assert "build.verify_packaged_metrics(" in body, \
+                f"{path.name}: 验收没走 build.verify_packaged_metrics（契约算式必须单源）"
+            import inspect as _isp
+            _vsrc = _isp.getsource(verify_packaged_metrics)
+            assert "LAYOUT" not in _vsrc and "BOX_ASC" not in _vsrc and "BOX_DESC" not in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 还残留 LAYOUT/BOX 常量（行距手术已撤销）"
+            assert '_p["hhea"]' in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 应检查 hhea（现行口径：设备原生基线）"
+            assert "STOCK_HHEA" in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 应钉设备原生基线 STOCK_HHEA（2026-12-13 真机根因）"
+            assert "sTypoAscender" in _vsrc, f"{path.name}: 缺 typo 照母版原生断言"
+            assert "usWinAscent" in _vsrc, f"{path.name}: 缺 usWin 照母版原生断言"
+            assert "fsSelection" in _vsrc, f"{path.name}: 缺 fsSelection 不许动断言"
+            # ★ 2026-12-14：实验包的行距是自变量，验收必须认识 keep_line_metrics。
+            #   漏传时 run 49252527869 在「hhea 应等于设备原生 (1048,-271,0)，实际 (974,-216,0)」
+            #   上炸——产物对、验收错。这里同时钉两边：函数必须收这个参数，
+            #   CI 调用必须把它传进去（默认值 false 会让它悄悄退回死钉原生）。
+            assert "keep_line_metrics" in _isp.signature(verify_packaged_metrics).parameters, \
+                f"{path.name}: verify_packaged_metrics 缺 keep_line_metrics 参数（实验包验收会炸）"
+            assert "keep_line_metrics=" in body, \
+                f"{path.name}: 验收调用没传 keep_line_metrics（实验包会在正确的产物上失败）"
+            # 实验分支必须拿**源件**的值当期望，不能又写死一组常量
+            assert "_want_hhea" in _vsrc and '_s["hhea"]' in _vsrc, \
+                f"{path.name}: 实验分支的 hhea 期望值必须取自源件 _s，不是写死常量"
+            # ★ 2026-12-14：验收步骤自己算 DECOUPLE_TEST（bash 里那串 event_name+五个
+            #   input 的 or 链），与出包步骤的 env 表达式是**两份独立副本**。
+            #   任一份漏掉某个开关，实验包就会在正确的产物上验失败。
+            #   这里钉：两份必须提到同样多的 *_test 名，且验收步骤要把结果 export 出去。
+            _six = ("decouple_test", "inkcenter_test", "linebox_test",
+                    "bboxcenter_test", "bboxstock_test", "hcenter_test")
+            for _nm in _six:
+                assert _nm in body, f"{path.name}: 验收步骤的 DECOUPLE_TEST 算漏了 {_nm}"
+            assert "export DECOUPLE_TEST" in body, \
+                f"{path.name}: 验收步骤没 export DECOUPLE_TEST，python 侧读不到"
+            # 出包步骤的 env 里那串 or 链（DECOUPLE_TEST: ${{ ... }}）
+            _jobs = (data.get("jobs") or {}).get("build", {}) or {}
+            _pack_env = {}
+            for _st in (_jobs.get("steps") or []):
+                if "出包" in str(_st.get("name", "")):
+                    _pack_env = _st.get("env") or {}
+                    break
+            _env_decouple = str(_pack_env.get("DECOUPLE_TEST", ""))
+            assert _env_decouple, f"{path.name}: 出包步骤没有 DECOUPLE_TEST env"
+            for _nm in _six:
+                assert _nm in _env_decouple, f"{path.name}: 出包步骤的 env 算漏了 {_nm}"
+
+
+@check
+def hcenter_variant():
+    """「居中」实验档（hcenter）= hhea/typo 1048/−303，框心对齐墨心；且探针能读出它。
+
+    2026-12-14 主人点名「选居中」。两档必须钉死：
+      · hcenter：hhea/typo 1048/−303（行高 1351、框心 372.5）
+      · linebox：hhea/typo 974/−216（行高 1190）—— 仍是另一档，不许被 hcenter 覆盖
+
+    顺带钉一个实测 bug：`tools/probe_linebox.sh` 原先把 `head.yMax` 读成 `+40`
+    （那是 xMax=2406），所以探针印出的「head 框心 928」全是假的、
+    `bboxcenter/bboxstock` 的判定永远不命中。head 表偏移是
+    xMin +36 / yMin +38 / xMax +40 / yMax +42。
+    """
+    src = (ROOT / "tools" / "decouple_metrics.py").read_text(encoding="utf-8")
+    assert "HCENTER_BOX = (1048, -303, 0)" in src, "decouple_metrics 缺 hcenter 档"
+    assert "LINEBOX_BOX = (974, -216, 0)" in src, "linebox 档被覆盖了"
+    assert '"hcenter"' in src and "VARIANTS" in src, "hcenter 没进 VARIANTS"
+    wf = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    assert "hcenter_test" in wf, "build.yml 缺 hcenter_test 输入"
+    for name in ("decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock", "hcenter"):
+        assert f"{name}_test" in wf, f"build.yml 的 DECOUPLE_TEST 算漏了 {name}_test"
+    probe = (ROOT / "tools" / "probe_linebox.sh").read_text(encoding="utf-8")
+    assert "1048/-303" in probe, "探针不认 hcenter（1048/−303）"
+    assert "+ 42" in probe or "+42" in probe, "探针 head.yMax 偏移必须读 +42（+40 是 xMax）"
+    # yMax 的旧偏移（+40）不许再出现于 report()/verdict() 的 head 段
+    for line in probe.splitlines():
+        if "ymax=" in line.lower() and "i16" in line:
+            assert "+ 42" in line or "+42" in line, f"探针还在用旧偏移读 yMax：{line.strip()}"
+
+
+@check
+def no_auto_publish():
+    """流水线里不许有发版能力，产物名里不许带 SHA。
+
+    2026-11-06 的现场：为了「325 没有链接」加了 `gh release create`，出了 326；随后整段撤回、
+    连 Release 一起删；再之后又加回来，还补了 `--target`。三轮反复都因为一件事没有定论——
+    **发版是手工动作**（规范 §11／§13：Release 手工）。所以这条检查只钉死两件：
+    一，`.github` 里不出现任何发版调用（`gh release` / `action-gh-release` / `push --tags`）；
+    二，README 不承诺 Release 下载地址。要让直链出现，必须先改这条检查——那一步必然是一次显式的对话。
+
+    顺带钉 §13 的命名：artifact 名只许 `<项目名>-<版本>`，后缀里不带 SHA。所以四条工作流里
+    任何 `upload-artifact` 的 name 都不许出现 `SHA8` / `GITHUB_SHA`。
+    """
+    folder = ROOT / ".github"
+    tokens = ("gh release", "action-gh-release", "push --tags")
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.suffix not in {".yml", ".yaml", ".py"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in tokens:
+            assert token not in text, \
+                f"{path.relative_to(ROOT)}: 出现发版调用 {token!r}——发版是手工动作，流水线里不许有"
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "releases/latest" not in readme and "releases/download" not in readme, \
+        "README 不许承诺 Release 下载地址：发版是手工动作，流水线不再产出它"
+
+    import yaml
+    for path in sorted((folder / "workflows").glob("*.yml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                label = str((step.get("with") or {}).get("name", ""))
+                assert "SHA8" not in label and "GITHUB_SHA" not in label, \
+                    f"{path.name}/{job_name}: 产物名 {label!r} 带 SHA——§13 后缀只许 <版本>"
+                if label.startswith("log-"):
+                    continue          # 诊断件（失败日志），名字走 run_id，不是交付物
+                assert label.endswith("${{ env.VERSION }}"), \
+                    f"{path.name}/{job_name}: 产物名 {label!r} 的后缀必须是 ${{{{ env.VERSION }}}}（五段版本）"
+
+
+def run_checks(only: str | None = None) -> None:
+    failed = 0
+    selected = [fn for fn in CHECKS if only is None or fn.__name__ == only]
+    if only is not None and not selected:
+        print(f"没有叫 {only} 的检查项；现有：{', '.join(fn.__name__ for fn in CHECKS)}")
+        sys.exit(2)
+    for fn in selected:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except Exception as error:  # noqa: BLE001
+            failed += 1
+            traceback.print_exc()
+            print(f"FAIL {fn.__name__}: {error}")
+    if failed:
+        print(f"{failed} 个检查失败")
+        sys.exit(1)
+    print(f"{len(selected)} 项全部通过")
+
+
+@check
+def latin_advance():
+    """拉丁/希腊/西里尔按自家墨迹定宽——「超宽」的判据。
+
+    母版把 424 个拉丁扩展字硬塞成全角 1000（ā 占 a 的两倍宽）。实测自量更贴近原厂
+    （与原厂值之差中位 56 单位，现状 340）。判据钉四件：
+      ① 改完 advance == 墨迹右边界 + LATIN_SIDE；
+      ② lsb 与轮廓一个点不动（改 lsb 会让引擎平移轮廓）；
+      ③ 汉字/假名/CJK 标点/全角区段一个都没变（那些本来就该全角）；
+      ④ 墨迹仍在新字格内（左边距 >= 0 的字必须满足；母版本身有负左边距的不强求）。
+    """
+    src = make_font(axes=False)
+    fitted, n = fit_latin_advance(src)
+    if not n:
+        assert fitted == src, "没改动时不许换字节"
+        return
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(fitted))
+    _ca, _cb = _a.getBestCmap() or {}, _b.getBestCmap() or {}
+    for cp, _g in _ca.items():
+        _adv_a, _lsb_a = _a["hmtx"][_g]
+        _adv_b, _lsb_b = _b["hmtx"][_g]
+        assert _lsb_a == _lsb_b, f"U+{cp:04X} 的 lsb 被动了（会让引擎平移轮廓）"
+        if not any(lo <= cp <= hi for lo, hi in LATIN_RANGES):
+            assert _adv_a == _adv_b, f"U+{cp:04X} 不在拉丁范围却被改了宽度"
+            continue
+        _bounds = _glyph_bounds(_a, _g)
+        if _bounds is None:
+            assert _adv_a == _adv_b, f"U+{cp:04X} 是空白字形，宽度不该变"
+            continue
+        _want = max(int(round(_bounds[2] + LATIN_SIDE)),
+                    int(round(_bounds[2] - _bounds[0])) + LATIN_SIDE)
+        assert _adv_b == _want, f"U+{cp:04X} advance {_adv_b} 应等于 {_want}"
+        if _bounds[0] >= 0:
+            assert _bounds[2] <= _adv_b, f"U+{cp:04X} 墨迹右边 {_bounds[2]:.0f} 越出字格 {_adv_b}"
+    # 轮廓逐点不动
+    import fontTools.pens.recordingPen as _rp
+    _ga, _gb = _a.getGlyphSet(), _b.getGlyphSet()
+    for _g in _b.getGlyphOrder():
+        _p1, _p2 = _rp.RecordingPen(), _rp.RecordingPen()
+        _ga[_g].draw(_p1)
+        _gb[_g].draw(_p2)
+        assert _p1.value == _p2.value, f"{_g} 的轮廓被改动了"
+    # 幂等
+    _again, _n2 = fit_latin_advance(fitted)
+    assert not _n2 and _again == fitted, "fit_latin_advance 不幂等"
+
+
+@check
+def combining_advance():
+    """组合符不许占位宽：「超宽」的横向那一半。
+
+    Unicode 类 Mn（非间距标记）/ Me（包围标记）的 advance 必须是 0，否则 `か` + `゙` 会渲染成
+    「か ゙」，每叠加一个音标多空一整格。母版 18 个组合符里 8 个本来就是 0（U+0300 一族），
+    这 10 个被误设成 1000。判据三件：
+      ① 母版里那 10 个确实是 1000（真相在字件里，不靠印象）；
+      ② 改完是 0，且 lsb／轮廓／其余字形一律不动；
+      ③ 已经是 0 的 8 个不被碰，重复调用幂等。
+    """
+    src = make_font(axes=False)
+    once, fixed = zero_combining_advance(src)
+    if not fixed:
+        # 夹具字体没有这些码位，只能验「不误伤 + 幂等」。
+        assert once == src, "没有可归零的组合符时不许改动字节"
+        again, second = zero_combining_advance(once)
+        assert not second and again == once, "zero_combining_advance 不幂等"
+        return
+    assert tuple(fixed) == tuple(sorted(ZERO_WIDTH_COMBINING)), f"改错码位：{fixed}"
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(once))
+    _cm = _b.getBestCmap() or {}
+    for cp in ZERO_WIDTH_COMBINING:
+        _g = _cm.get(cp)
+        if _g:
+            assert _b["hmtx"][_g][0] == 0, f"U+{cp:04X} 的 advance 没归零"
+            assert _b["hmtx"][_g][1] == _a["hmtx"][_g][1], f"U+{cp:04X} 的 lsb 被动了"
+    # 轮廓不许动
+    import fontTools.pens.recordingPen as _rp
+    _ga, _gb = _a.getGlyphSet(), _b.getGlyphSet()
+    for _g in _b.getGlyphOrder():
+        _p1, _p2 = _rp.RecordingPen(), _rp.RecordingPen()
+        _ga[_g].draw(_p1); _gb[_g].draw(_p2)
+        assert _p1.value == _p2.value, f"{_g} 的轮廓被改动了"
+    # 幂等
+    twice, again = zero_combining_advance(once)
+    assert not again and twice == once, "zero_combining_advance 不幂等"
+    # 非组合符的 advance 一个都不许变
+    for _g in _a.getGlyphOrder():
+        if _a["hmtx"][_g][0] and _a["hmtx"][_g][0] != _b["hmtx"][_g][0]:
+            raise AssertionError(f"{_g} 不是组合符却被改了 advance")
+
+
+@check
+def overshoot_bbox():
+    """「字往下掉一半」的真根因判据：head 墨迹框必须回到原厂量级。
+
+    Skia 的 `fTop`/`fBottom` 取 head.yMin/yMax 的反号（SkFontHost_FreeType.cpp 1629-1636），
+    **不是 hhea**。母版被 12 个符号撑到 -549/1322（行高 1.871 em），原厂 SysSans-Hans 是
+    -271/1056（1.327 em）——行框高 54%，排版器按它摆基线，整段文字就掉下去了。
+    2026-12-13 第一版只改 hhea，fTop/fBottom 没动，真机上毫无改善（529 版），教训记在这里。
+
+    处理分两档：`SQUEEZE_SYMBOLS` 等比缩小（形状不变、不删字），`DROP_SYMBOLS` 删除
+    （横向墨迹在负坐标的坏数据）。判据钉四件：
+      ① 缩小的落在 SQUEEZE_BAND 内，且**宽高同比例**（形状不许变形）；
+      ② 删除的确实只剩空轮廓，且映射被剪；
+      ③ 两档之外的码位一律保留原始轮廓；
+      ④ head 行高回到原厂 ±64 单位内，且 yMax 不超过原厂上界 + 8。
+    """
+    src = make_font(axes=False)
+    fitted, report = fit_overshoot_symbols(src)
+    if not report["squeezed"] and not report["dropped"]:
+        assert fitted == src, "没有可处理的码位时不许改动字节"
+        return
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(fitted))
+    _ca, _cb = _a.getBestCmap() or {}, _b.getBestCmap() or {}
+    # ① 缩放：落带内 + 宽高同比例
+    for cp in report["squeezed"]:
+        _g = _cb.get(cp)
+        assert _g, f"U+{cp:04X} 只是缩小，不该被删"
+        _ba, _bb = _glyph_bounds(_a, _ca[cp]), _glyph_bounds(_b, _g)
+        assert _bb is not None, f"U+{cp:04X} 缩完没墨了"
+        assert SQUEEZE_BAND[0] - 1 <= _bb[1] and _bb[3] <= SQUEEZE_BAND[1] + 1, \
+            f"U+{cp:04X} 缩完仍在带外：{_bb[1]:.0f}..{_bb[3]:.0f}"
+        _ha, _hb = _ba[3] - _ba[1], _bb[3] - _bb[1]
+        _wa, _wb = _ba[2] - _ba[0], _bb[2] - _bb[0]
+        assert abs(_hb / _ha - _wb / _wa) < 0.02, \
+            f"U+{cp:04X} 缩放的宽高比不一致（变形了）：高 {_hb/_ha:.3f} 宽 {_wb/_wa:.3f}"
+        # ★ 不许左移：墨迹中心在字格里的相对位置必须保持。
+        #   2026-12-13 真机反馈「〱 成了偏左的小尖角」——当时以墨迹中心为不动点缩放，
+        #   而墨迹中心 ≠ 字格中心，缩完整体左移了 81 单位。现在以字格中心为不动点。
+        _cma, _cmb = (_ba[0] + _ba[2]) / 2, (_bb[0] + _bb[2]) / 2
+        _adv = _b["hmtx"][_g][0]
+        assert abs(_cmb - _cma) <= 0.03 * _adv, \
+            f"U+{cp:04X} 缩放后横向位移过大：中心 {_cma:.0f} → {_cmb:.0f}（字宽 {_adv}）"
+        # 缩完仍须落在字格内（advance 内），否则会压到邻字
+        assert _bb[0] >= -0.02 * _adv and _bb[2] <= _adv * 1.02, \
+            f"U+{cp:04X} 缩完横向越出字格：{_bb[0]:.0f}..{_bb[2]:.0f}（字宽 {_adv}）"
+    # ② 删除：空轮廓 + 映射没了
+    for cp in report["dropped"]:
+        assert cp not in _cb, f"U+{cp:04X} 声称删了，映射还在"
+    # ③ 两档之外不许动
+    _allowed = set(SQUEEZE_SYMBOLS) | set(DROP_SYMBOLS)
+    for cp, _g in _cb.items():
+        if cp in _allowed or _g not in _a.getGlyphOrder():
+            continue
+        _ba, _bb = _glyph_bounds(_a, _g), _glyph_bounds(_b, _g)
+        assert _ba == _bb, f"U+{cp:04X} 不在处理名单里却被改了"
+    # ④ head 行高
+    _stock_height = STOCK_BBOX[1] - STOCK_BBOX[0]
+    _h = _b["head"].yMax - _b["head"].yMin
+    assert abs(_h - _stock_height) <= 64, \
+        f"head 行高 {_h} 应回到原厂 {_stock_height}±64"
+    assert _b["head"].yMax <= STOCK_BBOX[1] + 8, \
+        f"head.yMax {_b['head'].yMax} 超过原厂上界：还有字形撑着"
+
+
+@check
+def stock_metrics():
+    """「字整段往下掉一半」的根因判据：行度量必须是设备原生那组，且盖它不许碰字形。
+
+    2026-12-13 真机根因（实测自 ColorOS 17 的三个原厂字件，见 STOCK_* 常量）：
+      · SysSans-Hans（中文正主）hhea 1048/−271、typo 850/−150、usWin 1048/271；
+      · 母版 hhea 1160/−288，比它高 112 单位 → 引擎把字摆进更高的行框上沿 → 基线整体下移。
+    这条自检钉三件：
+      ① STOCK_* 与实测值一致（防止有人凭印象改数）；
+      ② stamp_stock_metrics 只动 hhea/OS-2 的六个字段，轮廓／hmtx／cmap／head／fsSelection 全不动；
+      ③ 盖完之后 `prefers_typo_metrics()` 仍是 False（母版与原厂都不置 bit7，不许趁改度量顺手开）。
+    """
+    assert STOCK_HHEA == (1048, -271) and STOCK_TYPO == (850, -150, 200) and STOCK_WIN == (1048, 271), \
+        "STOCK_* 与 ColorOS 原厂实测不符（改数必须带新证据）"
+    before = make_font(axes=False)
+    after = stamp_stock_metrics(before)
+    assert_metrics_did_not_touch_outlines(before, after)
+    _a, _b = TTFont(io.BytesIO(before)), TTFont(io.BytesIO(after))
+    assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == (1048, -271, 0)
+    assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender,
+            _b["OS/2"].sTypoLineGap) == (850, -150, 200)
+    assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == (1048, 271)
+    assert _b["OS/2"].fsSelection == _a["OS/2"].fsSelection, "盖度量动了 fsSelection"
+    # 行高：1048+271 = 1319 单位 = 1.319 em（原厂 SysSans 的 FreeType 读数 133px@100px 含取整）
+    assert _b["hhea"].ascent - _b["hhea"].descent == 1319, "行盒高度不对"
+
+
+@check
+def drop_probe():
+    """「字整段往下掉一半」判据：`tools/sf-drop.sh` 必须把「哪一份字件生效」与「引擎取哪张表」分开报。
+
+    2026-12-13 真机：主人报全部字、到处都往下掉一半。本地已证伪三条：
+      · 汉字轮廓——墨心 376.5，原厂 Noto Sans SC 378.3，差 1.8 单位；
+      · 行度量四位——hhea 1160/−288、typo 880/−120、usWin 1160/288 与原厂 Noto CJK 逐字段相同；
+      · 「只缺 USE_TYPO_METRICS」——原厂 Noto 也不置这一位，FreeType 实测两边都是 145px@100px。
+    于是剩下唯一能解释「我们的掉、原厂不掉」的分岔是「生效字件／配置不是我们以为的那一份」。
+    这条自检钉住判据的三个不许：不许无 python 时报假度量、不许把「模块内配置」当「生效配置」、
+    不许在非 root 时给结论。
+    """
+    script = ROOT / "tools/sf-drop.sh"
+    assert script.is_file(), "缺 tools/sf-drop.sh（字整段下移判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    assert "id -u" in body and "exit 3" in body, "非 root 必须拒绝给结论"
+    # 度量必须按 fsSelection bit7 选表，不许固定读一张。
+    assert "fs & 0x80" in body or "fsSelection" in body, "没有按 USE_TYPO_METRICS 位选表"
+    assert "typo" in body and "hhea" in body, "两张表都必须在结论里出现"
+    # 生效配置与模块内配置必须分两段报：混成一段就是把「装了什么」当「生效什么」。
+    assert "生效配置里的族首" in body and "框架配置（模块内）" in body, \
+        "没有把「模块内配置」与「生效配置」分开报"
+
+    with sandbox() as tmp:
+        module = tmp / "data/adb/modules/selffont"
+        (module / "system/fonts").mkdir(parents=True)
+        # 一份真字件：判据要真读表头，占位字节会走「python 读失败」分支。
+        (module / "system/fonts/Selffont-Test.ttf").write_bytes(make_font(axes=False))
+        (module / "system/fonts/Roboto-Regular.ttf").symlink_to("Selffont-Test.ttf")
+        (module / "system/etc").mkdir(parents=True)
+        (module / "system/etc/font_fallback.xml").write_text(
+            '<familyset>\n<family name="sans-serif">\n'
+            '<font weight="400">Roboto-Regular.ttf</font>\n</family>\n</familyset>\n',
+            encoding="utf-8")
+        # 系统视图（模块挂上）：sans-serif 族首仍是原厂名，但该名字已指向我们的字件。
+        (tmp / "sys/system/fonts").mkdir(parents=True)
+        (tmp / "sys/system/etc").mkdir(parents=True)
+        (tmp / "sys/system/fonts/Selffont-Test.ttf").write_bytes(make_font(axes=False))
+        (tmp / "sys/system/etc/font_fallback.xml").write_text(
+            '<familyset>\n<family name="sans-serif">\n'
+            '<font weight="400">Roboto-Regular.ttf</font>\n'
+            '<font weight="400">Selffont-Test.ttf</font>\n</family>\n</familyset>\n',
+            encoding="utf-8")
+        (tmp / "sys/system/fonts/Roboto-Regular.ttf").write_bytes(make_font(axes=False))
+        env = dict(os.environ, SELFFONT_ROOT=str(tmp), SELFFONT_SYSTEM_ROOT=str(tmp / "sys"))
+        out = sh([str(script)], env)
+        assert out.returncode == 0, out.stderr[-500:]
+        # ① 模块里「哪个名字指向哪个实体」必须报出来（软链是现行安装方式）。
+        assert "Roboto-Regular.ttf -> Selffont-Test.ttf" in out.stdout, \
+            f"软链没有解析出来：{out.stdout[-600:]}"
+        # ② 引擎取值必须按 hhea 报（这组夹具不置 bit7），并给出 144.8px@100px。
+        assert "hhea 1160/-288" in out.stdout and "144.8px@100px" in out.stdout, \
+            f"度量取值不对：{out.stdout[-800:]}"
+        # ③ 生效配置段里必须出现族首的编号列表（1./2. 就是「谁排第一」）。
+        assert "1. Roboto-Regular.ttf" in out.stdout and "2. Selffont-Test.ttf" in out.stdout, \
+            f"生效族首没列出来：{out.stdout[-800:]}"
+
+
+@check
+def drop_probe_one():
+    """`tools/sf-drop-one.sh`：不落地版判据，必须只用 shell 就能解出与 python 相同的行度量。
+
+    2026-12-13 真机回执 `No such file or directory`：`tools/*.sh` 从不进安装包
+    （`write_module` 只打包 `module/`），所以「拷到 /data/local/tmp 再跑」这条路在手机上多半断。
+    本自检钉住三件：① 不用嵌套 heredoc（`su -c` 下不可靠）；② 纯 shell 解 hhea/OS-2 的读数
+    必须与 fontTools 一致；③ 不按固定表读——fsSelection 位决定取 hhea 还是 typo。
+    """
+    script = ROOT / "tools/sf-drop-one.sh"
+    assert script.is_file(), "缺 tools/sf-drop-one.sh（不落地版判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    assert "<<'SH'" not in body and "<<'PY'" not in body, \
+        "嵌套 heredoc 在 `su -c` 下解析不了（真机回执过的坑），判据必须自包含"
+    assert "fs / 128" in body or "(_fs / 128)" in body, "没有按 fsSelection bit7 选表"
+
+    # 真读一份字体：纯 shell 读数必须与 fontTools 一致，且两个方向都测
+    for use_typo in (False, True):
+        with sandbox() as tmp:
+            data = make_font(axes=False)          # hhea 1160/−288、typo 880/−120
+            font = TTFont(io.BytesIO(data))
+            font["OS/2"].fsSelection |= 0x80 if use_typo else 0
+            out = io.BytesIO(); font.save(out)
+            module = tmp / "modules/selffont/system/fonts"
+            module.mkdir(parents=True)
+            (module / "Selffont-T.ttf").write_bytes(out.getvalue())
+            (module / "Roboto-Regular.ttf").symlink_to("Selffont-T.ttf")
+            result = sh([str(script)], dict(os.environ, SELFFONT_MODULE=str(tmp / "modules/selffont")))
+            assert result.returncode == 0, result.stderr[-400:]
+            text = result.stdout
+            assert "hhea 1160/-288" in text and "typo 880/-120" in text, text[-600:]
+            if use_typo:
+                assert "引擎按 typo 取值：880/-120" in text and "100px" in text, text[-600:]
+            else:
+                assert "引擎按 hhea 取值：1160/-288" in text and "145px" in text, text[-600:]
+
+
+@check
+def font_visibility():
+    """网页字体判据：`tools/sf-fonts.sh` 的分支必须真由进程视图决定，不靠字面自证。
+
+    2026-12-13 真机（NyaZygisk 477）：系统界面换了字、网页没换。根因方向不在字形或
+    metrics，而在「读 /system/etc/fonts.xml 的那个进程看不看得见模块挂载」。这条自检
+    把四种形状逐一造出来打靶：模块没挂上、网页进程看不见、网页进程看得见、skia=off。
+    """
+    script = ROOT / "tools/sf-fonts.sh"
+    assert script.is_file(), "缺 tools/sf-fonts.sh（网页字体判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    # 非 root 必须直接拒绝：/proc/<pid>/root 只有 root 读得到，假「看不见」比没查更坏。
+    assert 'id -u' in body and "exit 3" in body, "判据脚本必须自己标注非 root 的结论不可信"
+    # 开关判据只许有一份口径：状态文件的 ver 必须等于当前版本（与 skia.sh 的 state() 同源）。
+    assert 's/^ver=//p' in body and 's/^mode=//p' in body, "没有按 skia.sh 的口径读状态文件"
+    assert "注定被摘" not in body, "判据脚本仍写「注定被摘」：那是对所有版本的过度断言，只对含 d09fb454 的版本成立"
+
+    with sandbox() as tmp:
+        module = tmp / "data/adb/modules/selffont"
+        (module / "system/fonts").mkdir(parents=True)
+        (module / "module.prop").write_text("id=selffont\nversion=26.12.13.1.999\n", encoding="utf-8")
+        (module / "system/fonts/Selffont-MarukoGothicCJKsc.ttf").write_bytes(b"font")
+        stock = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<familyset version=\"23\">\n    <family name=\"sans-serif\">\n        <font weight=\"400\" style=\"normal\">OPPOSans-Regular.ttf</font>\n    </family>\n</familyset>\n"
+        ours = stock.replace(
+            '        <font weight="400" style="normal">OPPOSans-Regular.ttf</font>',
+            '        <font weight="400" style="normal">Selffont-MarukoGothicCJKsc.ttf</font>')
+
+        def process(pid, cmdline, xml):
+            proc = tmp / f"proc/{pid}"
+            (proc / "root/system/etc").mkdir(parents=True, exist_ok=True)
+            (proc / "root/system/fonts").mkdir(parents=True, exist_ok=True)
+            (proc / "cmdline").write_bytes(cmdline.encode() + b"\0")
+            (proc / "root/system/etc/fonts.xml").write_text(xml, encoding="utf-8")
+            return proc
+
+        def run(*args, pids=""):
+            # 夹具里 /proc 是造出来的：给 SELFFONT_PIDS 直接点名，不再扫宿主机的进程表。
+            env = dict(os.environ, SELFFONT_ROOT=str(tmp), SELFFONT_FAKE_ROOT="1",
+                       SELFFONT_PIDS=pids)
+            return sh([str(script), *args], env)
+
+        # ① 模块没挂上：三个视图都只有原厂文件。
+        (tmp / "system/etc").mkdir(parents=True)
+        (tmp / "system/fonts").mkdir(parents=True)
+        (tmp / "system/etc/fonts.xml").write_text(stock, encoding="utf-8")
+        process(1, "/system/bin/init", stock)
+        process(1000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        out = run(pids="1 1000")
+        assert "模块自身没挂上" in out.stdout, f"没挂上却给了别的结论：{out.stdout[-500:]}"
+        # ② 模块挂上、网页进程看不见（真机 477 的形状）。
+        (tmp / "system/etc/fonts.xml").write_text(ours, encoding="utf-8")
+        process(2000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        out = run(pids="2000")
+        assert "看得见" in out.stdout and "看不见" in out.stdout, out.stdout[-500:]
+        assert "网页进程看不见模块挂载（1/1）" in out.stdout, f"看不见没被判出来：{out.stdout[-500:]}"
+        assert "d09fb454" in out.stdout and "v2.7" in out.stdout, "BLIND 分支没写清 d09fb454 与版本边界（会把 447 误判成同一回归）"
+        # ③ 网页进程看得见：结论必须转到「页面自己指定了什么」。
+        process(2000, "/system/bin/app_process64 --type=renderer com.via", ours)
+        out = run(pids="2000")
+        assert "看得见模块挂载（1/1）" in out.stdout, out.stdout[-500:]
+        assert "问题在选择" in out.stdout, "看得见却没把方向转到选择上（会让人继续改字体）"
+        # ④ skia=off 且模块没插：先说开关，不说挂载。
+        (tmp / "system/etc/fonts.xml").write_text(stock, encoding="utf-8")
+        process(3000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        (tmp / "data/adb/selffont-skia.state").write_text("mode=off\nver=26.12.13.1.999\n",
+                                                          encoding="utf-8")
+        out = run(pids="3000")
+        assert "skia=off" in out.stdout and "网页与 Flutter 都不会变字" in out.stdout, \
+            out.stdout[-500:]
+        # 旧版本留下的 off 不算数：ver 对不上时按默认 on（与 skia.sh 同一条口径）。
+        (tmp / "data/adb/selffont-skia.state").write_text("mode=off\nver=0.0.0\n", encoding="utf-8")
+        out = run(pids="3000")
+        assert "skia 生效值：on" in out.stdout, "旧版本的 off 跨版本生效了（skia.sh 不这么读）"
+        # ⑤ 没有渲染进程在跑：不许硬下结论，要让人先打开那一页。
+        out = run(pids="")
+        assert "没有正在运行的网页渲染进程" in out.stdout, out.stdout[-500:]
+        # ⑥ 未知参数不许当默认跑。
+        assert run("--yes").returncode == 2, "未知参数没有拒绝"
+
+
+@check
+def passthrough_font():
+    """母版直通件：保留轮廓、非空 cmap 映射、可变轴与 head/fsSelection；按规则剪空白映射。
+
+    ★ 2026-11-10 判据改了，写清为什么：
+      原判据是「包里字件 sha256 必须等于源文件」——那等于禁止任何改动（含改名）。
+      当前出包会重算拉丁／希腊／西里尔 advance，并将 hhea/typo/usWin 盖成设备 STOCK_* 基线；
+      CJK advance、轮廓与非空映射保持，head bbox 与 fsSelection 保持母版值。
+      判据：glyph_signature 保留轮廓和非空映射；hmtx 只允许拉丁／希腊／西里尔侧距变化；
+      hhea/typo/usWin 必须等于 STOCK_*；head bbox/fsSelection 必须等于母版。
+      另外断言配置里不许出现 name+lang 混合节点（原厂 192 个 family 里这种写法是 0 个）。
+    """
+    with tempfile.TemporaryDirectory() as tmp_name:
+        tmp = Path(tmp_name)
+        base = tmp / "base.zip"
+        base_zip(base, {"Roboto-Regular.ttf": make_carrier()})
+        regular = tmp / "P-Regular.ttf"
+        regular.write_bytes(make_font())
+        mother = tmp / "MarukoGothicCJKsc-Regular.ttf"
+        # 夹具必须带**汉字**字形：直通件 hmtx 逐字锁死，拉丁-only 的夹具无法检出汉字侧的 hmtx 漂移。
+        mother.write_bytes(make_font(family="Maruko Gothic", axes=False, han=True))
+        output = tmp / "out" / "Selffont.zip"
+        build(base=str(base), font=str(regular), output=output, build_num="9", day="2",
+              date="26.9.30", supplemental_font_sources=(),
+              passthrough_mother=str(mother), fixture=True)
+        with zipfile.ZipFile(output) as archive:
+            member = f"system/fonts/{mother.name}"
+            assert member in archive.namelist(), sorted(archive.namelist())
+            packed = archive.read(member)
+            # 轮廓 / 非空 cmap 映射 / 可变轴逐项保留；名字表按 OFL 改名，空白映射按规则剪除。
+            assert_glyphs_preserved(mother.read_bytes(), packed)
+            # 字宽：只有拉丁/希腊/西里尔区允许变（fit_latin_advance），其它区逐字相同
+            assert_advance_only_latin(mother.read_bytes(), packed)
+            with TTFont(io.BytesIO(packed)) as _b, TTFont(io.BytesIO(mother.read_bytes())) as _ma:
+                # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
+                assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == \
+                    (STOCK_HHEA[0], STOCK_HHEA[1], 0), "直通件 hhea 应盖成设备原生"
+                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender,
+                        _b["OS/2"].sTypoLineGap) == STOCK_TYPO, \
+                    "直通件 typo 应盖成设备原生"
+                assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == STOCK_WIN, \
+                    "直通件 usWin 应盖成设备原生"
+                assert _b["OS/2"].fsSelection == _ma["OS/2"].fsSelection, "fsSelection 不许动"
+                assert (_b["head"].yMin, _b["head"].yMax) == (_ma["head"].yMin, _ma["head"].yMax), \
+                    "head bbox 应照母版原生"
+            xml = archive.read("font_fallback.xml").decode()
+            root = ET.fromstring(xml)
+            own = [f for f in root.iter("family")
+                   if any((n.text or "").strip() == mother.name for n in f.findall("font"))]
+            assert own, "配置里没有引用直通字件"
+            node = own[0].find("font")
+            assert node.get("weight") == "400" and node.get("supportedAxes") is None, \
+                "静态母版不许写成 supportedAxes（那是可变字件的写法）"
+            # ★ 混合节点必须绝迹：原厂 192 个 family 里同时带 name 与 lang 的是 0 个。
+            #   带 name 走 readNamedFamily()，不进语言回退链 —— 中文就落不到这个族。
+            for _fam in root.findall("family"):
+                assert not (_fam.get("name") and (_fam.get("lang") or _fam.get("variant"))), \
+                    (f"配置里出现了 name+lang 混合 family：{_fam.get('name')!r} / "
+                     f"{_fam.get('lang')!r} —— 原厂一个都没有，带 name 的不进语言回退链")
+            assert archive.read("fonts-insert.xml").decode().count(mother.name) >= 1, \
+                "Skia 那份插入行里也得有直通字件"
+
+        #   判法不是读代码，是把默认源换成一个**必然连不上**的地址再出一次包：
+        #   只要它真去取，构建就会在这里抛 URLError；出得来包，就证明这条路径一次网络都没发。
+        with tempfile.TemporaryDirectory() as dead_name:
+            dead = Path(dead_name)
+            base_zip(dead / "base.zip", {"Roboto-Regular.ttf": make_carrier()})
+            _real_url, _real_sha = globals()["PRIMARY_URL"], globals()["PRIMARY_SHA256"]
+            globals()["PRIMARY_URL"] = "http://127.0.0.1:9/never-fetched.ttf"
+            try:
+                offline = dead / "out" / "offline.zip"
+                build(base=str(dead / "base.zip"), font=None, output=offline, build_num="9", day="2",
+                      date="26.9.30", supplemental_font_sources=(),
+                      passthrough_mother=str(mother), fixture=True)
+            finally:
+                globals()["PRIMARY_URL"], globals()["PRIMARY_SHA256"] = _real_url, _real_sha
+            with zipfile.ZipFile(offline) as archive:
+                # 母版进包就必须带母版的 OFL：改名发布不改许可义务。
+                assert "licenses/MarukoGothic-OFL.txt" in archive.namelist(), \
+                    f"母版进了包却没带它的许可：{sorted(n for n in archive.namelist() if 'licenses/' in n)}"
+                assert not [n for n in archive.namelist() if RETIRED_FONT in n], \
+                    "母版包里混进了已退役字体的成员"
+                fonts_in_zip = sorted(n for n in archive.namelist() if n.startswith("system/fonts/"))
+                # 主字体＝母版字节（改名后的安装副本），直通件不再重复投放一份，
+                # 否则包里会有两份 20 MB 的同一份汉字字件，配置里还会出现两条指同一份的引用。
+                assert f"system/fonts/{mother.name}" not in fonts_in_zip, \
+                    f"母版直通包里重复投放了同一份汉字字件：{fonts_in_zip}"
+                assert f"system/fonts/{PRIMARY_NAME}" in fonts_in_zip, fonts_in_zip
+        assert sum(n.endswith(".ttf") for n in fonts_in_zip) == 1, \
+            f"包内只该有主字体一份（Roboto-Regular.ttf 由安装时软链接生成）：{fonts_in_zip}"
+
+        # 母版包与自研包是同一个产品：id 必须是 selffont。再给直通包另起 selffont-bench
+        # 会让升级变成「新模块 + 停旧模块」，管理器里两套抢配置。
+        mother_zip = tmp / "out" / "mother.zip"
+        build(base=str(base), font=str(regular), output=mother_zip, build_num="7", day="1",
+              fixture=True, date="26.11.1", supplemental_font_sources=(),
+              passthrough_mother=str(mother))
+        with zipfile.ZipFile(mother_zip) as archive:
+            mother_prop = archive.read("module.prop").decode()
+        fields = dict(line.split("=", 1) for line in mother_prop.splitlines() if "=" in line)
+        assert fields["id"] == "selffont", f"母版包 id 必须是 selffont，不能另起旧名：{fields['id']}"
+        assert fields["name"] == "Selffont", f"管理器显示名必须是 Selffont：{fields['name']}"
+        assert fields["versionCode"] == "7", f"不该抬 versionCode：{fields['versionCode']}"
+        assert "selffont-bench" not in mother_prop and "母版直通" not in mother_prop, mother_prop
+        override = tmp / "out" / "override.zip"
+        build(base=str(base), font=str(regular), output=override, build_num="7", day="1",
+              fixture=True, date="26.11.1", supplemental_font_sources=(),
+              passthrough_mother=str(mother), module_id="tmp-override")
+        with zipfile.ZipFile(override) as archive:
+            over_prop = archive.read("module.prop").decode()
+        assert "id=tmp-override" in over_prop, over_prop
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true", help="跑内建自检：不下载、不打包")
+    # 只跑指定的检查项。变异测试要一条一条验，全量一次 25 秒，五次就两分钟起步。
+    parser.add_argument("--only", metavar="名字", help="只跑这一项检查（配合 --check）")
+    parser.add_argument("--passthrough-mother", metavar="TTF",
+                        help="母版直通：把这份 TTF 原样放进包（不改任何轮廓），只用于量基准")
+    parser.add_argument("--module-id", metavar="ID",
+                        help="改写模块 id（默认跟 module.prop，现行是 selffont；不要再写成 selffont-bench）")
+    parser.add_argument("--base", help="基础包 ZIP：本地路径或 URL（默认下载并缓存）")
+    parser.add_argument("--font", metavar="PATH|URL", help="主字体：本地文件或 URL（默认用内置来源）")
+    parser.add_argument("--output", type=Path,
+                        help="产物路径（默认跟版本走：build/selffont-<五段版本>.zip）")
+    parser.add_argument("--build", help="总序号：版本号倒数第一段，同时写进 versionCode（默认读 $SELFFONT_BUILD）")
+    parser.add_argument("--day", help="当日序号：不传就是四段版本 yy.m.d.总序号（默认读 $SELFFONT_DAY）")
+    parser.add_argument("--date", help="版本日期 YY.M.D（默认读 $SELFFONT_DATE）")
+    parser.add_argument("--query-ci", action="store_true",
+                        help="用 gh api 现场取号：总序号=本次 run_number，当日序号按差值锚定法算；"
+                             "不查 git 提交数；取不到就报错停止（不出包、不上传），"
+                             "不与 --build/--day/--date 混用")
+    args = parser.parse_args()
+    if args.check:
+        run_checks(args.only)
+    else:
+        build(base=args.base, font=args.font, output=args.output, build_num=args.build,
+              day=args.day, date=args.date, query=args.query_ci,
+              passthrough_mother=args.passthrough_mother, module_id=args.module_id)
+
+
+@check
+def review_marks():
+    """§19 检讨标记机自检：`tools/mark.py` 的插与验必须同源、且真能抓假。
+
+    这批自检是必要的，因为上一轮「先用 tools/mark.py 实测通过」这句话说了三遍，
+    而那个文件**从来没存在过** —— 工具不接进 --check，就会烂成一句空话。
+    """
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location("mark_probe", ROOT / "tools/mark.py")
+    mk = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mk)
+
+    head = "> 等级：当面记字　字数：10200（tools/mark.py 实测）\n"
+    body = head + "汉字" * 5100               # 篇首等级行 + 10200 汉字
+    marked = mk.insert(body)
+    assert mk.strip_marks(mk.split_head(marked)[1]) == mk.split_head(body)[1], "插标记吃掉了正文"
+    assert [int(x) for x in mk.MARK.findall(marked)] == list(range(100, 10201, 100)), \
+        "标记位置不是每满 100 汉字一枚"
+    ok, problems, line = mk.check(marked)
+    assert ok, f"合规稿被判不合格：{problems}"
+
+    # 六种造假各造一次，必须全部变红（宁可这个自检自己挂，也不许造假蒙过去）
+    cases = {
+        "手改标记": marked.replace("〖200〗", "〖150〗", 1),
+        "删一个汉字（间隔变 99）": marked[:marked.index("汉", 10)] + marked[marked.index("汉", 10) + 1:],
+        "末尾漏标 240 字": marked + "汉字" * 120,
+        "极短稿只有 1 枚标记（不足一万）": mk.insert("汉字" * 150),
+        "无标记裸稿": "汉字" * 90,
+        "删掉首枚标记": marked.replace("〖100〗", "", 1),
+        "标记数虚报（去掉一半）": mk.MARK.sub("", marked[: len(marked) // 2]) + marked[len(marked) // 2:],
+        # 2026-11-27 三条新判据的反例（各有一次事故：part20/21 没篇首、主人罚图不内联）：
+        "篇首缺等级行": mk.insert("汉字" * 5100),
+        "篇首字数虚报": marked.replace("字数：10200", "字数：9999", 1),
+        "提到现存 png 却不内联": marked + "\n见 docs/evidence/2026-11-26-roster-20.png。",
+    }
+    for label, text in cases.items():
+        bad_ok, bad_problems, _ = mk.check(text)
+        assert not bad_ok, f"造假没被抓：{label}"
+    # 内联判据不许过拦：给了 ![…](…) 的现存 png 必须放行
+    good = marked + "\n![roster-20](docs/evidence/2026-11-26-roster-20.png)"
+    good_ok, good_problems, _ = mk.check(good)
+    assert good_ok, f"合规内联被判不合格：{good_problems}"
+    assert "本篇汉字 10200" in line and "末枚〖10200〗" in line, line
+
+
+if __name__ == "__main__":
+    main()
+, source, re.M), \
+        "退役字体名必须显式字面量，禁止拆分拼接规避审计"
+    assert all(value in (__doc__ or "") for value in
+               ("hhea 1048/−271", "typo 850/−150/200", "usWin 1048/271")), \
+        "build.py 模块说明必须记录正式包设备行度量，而非母版源度量"
+    assert "模块 id 只许 `selffont`" in readme, "README 没钉死现行模块 id"
+    assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
+    assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
+    assert "只把偏出字格中线的字整体平移归位" not in readme, "README 还把汉字平移写成现行出包"
+    for stale in ("881/−120", "974/−216", "885/−220", "883/−216", "881/−217",
+                  "930/−250", "1322/−549"):
+        assert stale not in readme, f"README 还写着已撤销的行距旧数 {stale}"
+    assert all(value in readme for value in ("hhea 1048/−271", "typo 850/−150/200",
+                                                "usWin 1048/271")), \
+        "README 未准确记录当前设备行度量基线"
+    assert "不是通用 Android 默认值" in readme, "README 未说明行度量是设备实测值"
+    assert all(name in readme for name in ("font_fallback*.xml", "fonts_base.xml", "fonts_ule.xml")), \
+        "README 未列全安装器实际探测的配置文件"
+    assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
+
+
+@check
+def dead_code():
+    """§9 旧代码清零：标识符只出现一次、import 零用、只写不读的变量。
+
+    判据不在本文件里另写一套——扫描器是 tools/deadcode.py，它自己列盲区。
+    这里只负责「非 0 就挂」，这样本地 --check 与 CI 走同一条判据。
+    """
+    result = subprocess.run([sys.executable, str(ROOT / "tools/deadcode.py")],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, "死码未清零：\n" + result.stdout[-3000:]
+    assert "合计 0 处死码" in result.stdout, result.stdout[-2000:]
+    #   ① ast 计数把赋值目标数了两遍（`FOO = 1` 的目标本来就是 ast.Name(Store)），
+    #      于是「零引用常量」检测率恒为 0%。夹具：临时文件里造一个零引用常量必须被抓出。
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("dc_probe", ROOT / "tools/deadcode.py")
+    _dc = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_dc)
+
+    import tempfile as _tf
+    _probe_root = Path(_tf.mkdtemp(prefix="sf-dcprobe-"))
+    probe = _probe_root
+    probe.mkdir(exist_ok=True)
+    (probe / "const_probe.py").write_text(
+        "UNUSED_CONST = 1\nUSED_CONST = 2\nprint(USED_CONST)\n", encoding="utf-8")
+    ast_counts = _dc.ast_name_counts(probe)
+    assert ast_counts.get("UNUSED_CONST") == 1, \
+        f"ast 计数把赋值数了两遍：UNUSED_CONST={ast_counts.get('UNUSED_CONST')}（应为 1），零引用常量永远抓不到"
+    assert ast_counts.get("USED_CONST") == 2, \
+        f"定义+一次引用应为 2：{ast_counts.get('USED_CONST')}"
+
+    (probe / "w.sh").write_text("#!/bin/sh\nDEAD_VAR=1\nLIVE_VAR=2\necho \"$LIVE_VAR\"\n",
+                                encoding="utf-8")
+    assert [n for _, n in _dc.shell_write_only(probe / "w.sh")] == ["DEAD_VAR"], \
+        f".sh 只写不读没扫对：{_dc.shell_write_only(probe / 'w.sh')}"
+    (probe / "e.sh").write_text(
+        "#!/bin/sh\nEVAL_VAR=1\neval \"$(sed -n '1p' x)\"\n", encoding="utf-8")
+    assert _dc.shell_write_only(probe / "e.sh") == [], \
+        "有 eval 的文件仍被判定只写不读：那变量可能被 eval 进来的函数读，删了就是真 bug"
+
+    #   `tools/cjk_vf.py` 里 `REJECTS = []  # 每次 build_vf 重置` 这一行，让只被 def 定义、
+    #   毫无调用的 `build_vf()`（190 行）在扫描器眼里「出现过两次」，常年零检出；
+    (probe / "tail_comment.py").write_text(
+        "def DEAD_FN():\n    return 1\n\n"
+        "KEEP = 2  # DEAD_FN 只在这条行尾注释里出现过\n"
+        "print(KEEP)\n", encoding="utf-8")
+    assert _dc.ast_name_counts(probe).get("DEAD_FN") == 1, \
+        _dc.ast_name_counts(probe).get("DEAD_FN")
+    assert _dc.repo_mention_counts(probe).get("DEAD_FN") == 1, \
+        (f"行尾注释仍被当成引用：DEAD_FN 计数 "
+         f"{_dc.repo_mention_counts(probe).get('DEAD_FN')}（应为 1，只有 def 那一行）")
+    assert _dc._strip_comment('x = "a#b"  # 注') == 'x = "a#b"  ', "字符串里的 # 被当成了注释起点"
+
+
+@check
+def sanitize_log_formats():
+    """`tools/sanitize_log.py` 必须处理 KSU 真正导出的格式，且不许静默放行。
+
+    2026-12-14 实测事故：KernelSU 管理器「发送日志 → 保存」导出的是
+    `KernelSU_bugreport_<yyyy-MM-dd_HH_mm>.tar.gz`（见管理器
+    `ui/util/LogEvent.kt` 的 `getBugreportFile()`，末尾 `tar czf` 写的就是
+    `.tar.gz`）。脚本早先只认 `.zip`，喂它 `.tar.gz` 时走了「单文件」分支，
+    `.gz` 不在 `TEXT_EXT` 里，于是**原样写出、打印「（没有需要抹的字段）」、
+    退出 0** —— 用的人以为脱敏过了，其实序列号/账号/已装包名全在里面。
+    **静默放行比报错危险得多**，所以这里同时钉两件：
+      ① `.tar.gz`/`.tgz` 有专用分支（do_tar），且压缩包里文本被抹、二进制逐字节不变；
+      ② 不认识的后缀必须退出 2，绝不能返回 0。
+    """
+    src = ROOT / "tools" / "sanitize_log.py"
+    body = src.read_text(encoding="utf-8")
+    assert "import tarfile" in body, "sanitize_log.py 没引入 tarfile（KSU 导出的是 .tar.gz）"
+    assert "def do_tar(" in body, "sanitize_log.py 缺 do_tar（.tar.gz 会被静默放行）"
+    assert "TAR_SUFFIXES" in body, "sanitize_log.py 缺 tar 后缀判定"
+    assert "return 2" in body, "sanitize_log.py 不认识的格式必须退出 2"
+    # 用真模块跑一遍两个方向（子进程，避免污染 --check 的输出计数器）
+    import subprocess
+    import tarfile
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        bundle = root / "b" / "KernelSU_bugreport_2026-12-14_10_30"
+        bundle.mkdir(parents=True)
+        (bundle / "props.txt").write_text(
+            "serialno=SN12345678901234\nssid=MyHomeWifi\nbluetooth_name=Galaxy Buds Pro\n",
+            encoding="utf-8")
+        (bundle / "allowlist.bin").write_bytes(bytes(range(256)))
+        tgz = root / "ksu.tar.gz"
+        with tarfile.open(tgz, "w:gz") as t:
+            t.add(bundle / "props.txt", arcname="props.txt")
+            t.add(bundle / "allowlist.bin", arcname="allowlist.bin")
+        r = subprocess.run([sys.executable, str(src), str(tgz),
+                            "-o", str(root / "clean.tar.gz")],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, f"tar.gz 脱敏失败：{r.stderr[:200]}"
+        with tarfile.open(root / "clean.tar.gz") as t:
+            props = t.extractfile("props.txt").read().decode()
+            binary = t.extractfile("allowlist.bin").read()
+        assert "SN12345678901234" not in props, "tar.gz 里的序列号没抹掉"
+        assert "<SERIAL>" in props and "<SSID>" in props and "<BT_NAME>" in props, \
+            f"tar.gz 里的隐私字段没按预期占位：{props!r}"
+        assert binary == bytes(range(256)), "tar.gz 里的二进制成员被改了"
+        # ① 再深一层：KSU 的包里**嵌套**着 tombstones/dropbox/pstore/diag/
+        #    oplus/bootlog 六个 tar.gz 外加 defconfig.gz，全是非文本后缀，
+        #    不递归脱敏就等于整包原样送出。这里钉「嵌套包里的文本也要被抹」。
+        inner = root / "b" / "bootlog"
+        inner.mkdir(parents=True)
+        (inner / "kmsg.txt").write_text("serialno=SNINNER00009999\n", encoding="utf-8")
+        (inner / "blob.bin").write_bytes(b"\x00\x01\x02BLob")
+        nested_tgz = root / "bootlog.tar.gz"
+        with tarfile.open(nested_tgz, "w:gz") as t:
+            t.add(inner / "kmsg.txt", arcname="kmsg.txt")
+            t.add(inner / "blob.bin", arcname="blob.bin")
+        outer_tgz = root / "outer.tar.gz"
+        with tarfile.open(outer_tgz, "w:gz") as t:
+            t.add(nested_tgz, arcname="bootlog.tar.gz")
+        r3 = subprocess.run([sys.executable, str(src), str(outer_tgz),
+                             "-o", str(root / "outer_clean.tar.gz")],
+                            capture_output=True, text=True)
+        assert r3.returncode == 0, f"嵌套 tar 脱敏失败：{r3.stderr[:200]}"
+        with tarfile.open(root / "outer_clean.tar.gz") as t:
+            inner_bytes = t.extractfile("bootlog.tar.gz").read()
+        with tarfile.open(fileobj=io.BytesIO(inner_bytes), mode="r:*") as t:
+            kmsg = t.extractfile("kmsg.txt").read().decode()
+            blob = t.extractfile("blob.bin").read()
+        assert "SNINNER00009999" not in kmsg, \
+            f"嵌套 tar 包里的序列号没抹掉（整包原样送出）：{kmsg!r}"
+        assert "<SERIAL>" in kmsg, f"嵌套 tar 里的序列号没按预期占位：{kmsg!r}"
+        assert blob == b"\x00\x01\x02BLob", "嵌套 tar 里的二进制成员被改了"
+        # ② 不认识的格式必须退出 2
+        odd = root / "whatever.apk"
+        odd.write_bytes(b"not a log")
+        r2 = subprocess.run([sys.executable, str(src), str(odd), "--dry-run"],
+                            capture_output=True, text=True)
+        assert r2.returncode == 2, \
+            f"不认识的后缀必须退出 2，现在退出 {r2.returncode}（静默放行）"
+
+        # ★ 2026-12-14：真·KSU bugreport 里 `props.txt` 每行是 `[键]: [值]` 两个方括号，
+        #   键名与冒号之间隔着一个 `]`，`key\s*[=:]\s*value` 一条都命中不了 ——
+        #   实测脱敏后 `[ro.boot.serialno]: [3B656S00AUG00000]` 等 5 行原样留下。
+        #   init 报错行又是 `'ro.boot.serialno' to '...'`（单引号隔断）。
+        #   两处都钉住：这类格式必须被抹。
+        fmt = root / "weird_formats.txt"
+        fmt.write_text(
+            "[ro.boot.serialno]: [SNPROPS123456]\n"
+            "[persist.adb.wifi.guid]: [adb-SNPROPS123456-AAAA]\n"
+            "[persist.sys.ssid]: [OfficeWifi]\n"
+            "[gsm.sim.preiccid_0]: [8986008]\n"
+            "androidboot.serialno = \"SNBOOT99\"\n"
+            "<11>[ 3.1] init: Init cannot set 'ro.boot.serialno' to 'SNINIT77': Read-only\n",
+            encoding="utf-8")
+        r4 = subprocess.run([sys.executable, str(src), str(fmt),
+                             "-o", str(root / "fmt_clean.txt")],
+                            capture_output=True, text=True)
+        assert r4.returncode == 0, f"props 格式脱敏失败：{r4.stderr[:200]}"
+        got = (root / "fmt_clean.txt").read_text(encoding="utf-8")
+        for leak in ("SNPROPS123456", "SNBOOT99", "SNINIT77", "8986008", "OfficeWifi"):
+            assert leak not in got, f"props/init 格式的敏感值没抹掉：{leak!r}"
+        assert got.count("<SERIAL>") >= 3, f"[键]: [值] / androidboot / init 三处应各抹一次：{got!r}"
+
+        # ★ 2026-12-14：`dropbox.tar.gz` 里还有 `*.txt.gz`（gzip 压过的文本）。
+        #   `.gz` 不在文本扩展名表里 → 老口径整份原样送出；实测 `data_app_anr@*.txt.gz`
+        #   解压后仍含 `com.tencent.mm` / `com.tencent.mobileqq`。必须解压→抹→压回。
+        import gzip as _gz
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location("_sl_mod", str(src))
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        _c = _mod.Counter()
+        _gz_in = _gz.compress(b"ANR in com.tencent.mm\nssid=MyHomeWifi\n", mtime=0)
+        _gz_out = _mod.sanitize_bytes(_gz_in, "data_app_anr@1.txt.gz", _c)
+        _plain = _gz.decompress(_gz_out).decode("utf-8")
+        assert "com.tencent.mm" not in _plain, f".txt.gz 里的包名没抹掉：{_plain!r}"
+        assert "MyHomeWifi" not in _plain, f".txt.gz 里的 SSID 没抹掉：{_plain!r}"
+        assert "<PKG>" in _plain and "<SSID>" in _plain, f".txt.gz 没按预期占位：{_plain!r}"
+        # 二进制 .gz 必须原样（不能解出乱码再重压）
+        _bin = b"\x00\x01\x02" * 50
+        assert _mod.sanitize_bytes(_bin, "x.dat.gz", _c) == _bin, ".dat.gz 二进制被动了"
+
+
+@check
+def supplemental_font_reference():
+    """OFL 替代字体必须处在通用回退链，紧随 NotoUnicode，且来源固定。"""
+    root = ET.fromstring((ROOT / "fonts.xml").read_bytes())
+    references = [(node.text or "").strip() for node in root.iter("font")]
+    filename = NOTO_MUSIC_SOURCE["filename"]
+    assert references.count(filename) == 1, f"{filename} 必须恰好引用一次"
+    assert "Symbola-13.otf" not in references, "不可再分发的 Symbola 不得重新打包"
+    assert references.index(filename) == references.index("NotoUnicode.otf") + 1, \
+        "Noto Music 应在 NotoUnicode 之后补缺，避免覆盖它的控制字符字形"
+    families = [family for family in root.findall("family")
+                if any((node.text or "").strip() == filename for node in family.findall("font"))]
+    assert len(families) == 1 and families[0].get("lang") is None, \
+        "通用音乐符号回退不应误标为单一 Unicode Script"
+    assert len(NOTO_MUSIC_SOURCE["sha256"]) == len(NOTO_MUSIC_SOURCE["license_sha256"]) == 64
+    assert NOTO_MUSIC_SOURCE["coverage_range"] == (0x1D100, 0x1D1FF)
+    assert NOTO_MUSIC_SOURCE["minimum_outline_mappings"] >= 200
+
+
+# 三条产物三条工作流：build 出母版 Magisk（id=selffont）、selffont 出 Selfrounds Magisk（同 id，冻着）、
+# Selfrounds 字件本身不单开 CI：字体未合格，预览四字不是交付物。
+ARTIFACT_OWNER = {
+    "build-": {"build.yml"},
+    "selffont-": {"selffont.yml"},
+    "log-": {"build.yml", "selffont.yml"},
+}
+
+
+@check
+def workflow_format():
+    """§12 工作流格式：每个 workflow 同一套，几个、几种由仓里定。
+
+    这条检查故意不看文件内容做了什么，只看七样格式——name、注释行数、顶层 env、
+    并发组、清理 job、步骤名、artifact 三样。任何一样不齐就红，红了不许推送。
+    """
+    import re
+    import yaml
+
+    class _Strict(yaml.SafeLoader):
+        """重复键直接报错。
+
+        `yaml.safe_load` 遇到重复键只保留最后一个——同一次改动里我写出两段 `env:`、
+        两个 `overwrite:`，它一声不响地通过，GitHub 那边却整份判「invalid workflow」，
+        运行起来 0 个 job。宽松解析器给出的绿是假的。
+        """
+
+    def _no_dup(loader, node, deep=False):
+        seen = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            assert key not in seen, f"重复键 {key!r} 第 {key_node.start_mark.line + 1} 行"
+            seen[key] = loader.construct_object(value_node, deep=deep)
+        return seen
+
+    _Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_dup)
+
+    folder = ROOT / ".github" / "workflows"
+    names = {}
+    for path in sorted(folder.glob("*.yml")):
+        stem = path.stem
+        text = path.read_text(encoding="utf-8")
+        data = yaml.load(text, Loader=_Strict)
+
+        # 1. name 与文件名一致、不重复
+        assert data.get("name") == stem, f"{path.name}: name={data.get('name')!r} 应等于文件名 {stem!r}"
+        assert stem not in names, f"工作流名重复：{stem}"
+        names[stem] = path
+
+        # 2. 顶部注释 1–5 行
+        head = []
+        for line in text.splitlines():
+            if line.startswith("#"):
+                head.append(line)
+            else:
+                break
+        assert 1 <= len(head) <= 5, f"{path.name}: 顶部注释 {len(head)} 行，要求 1–5 行"
+
+        # 3. 顶层 env 两键
+        env = data.get("env") or {}
+        assert env.get("SEGMENTS") == "5" or env.get("SEGMENTS") == 5, f"{path.name}: 顶层 env 缺 SEGMENTS"
+        assert str(env.get("CLEANUP_APPLY")).lower() == "true", f"{path.name}: 顶层 env 缺 CLEANUP_APPLY"
+
+        # 4. 并发组 <仓>-<用途>、cancel-in-progress 为 false
+        conc = data.get("concurrency") or {}
+        assert conc.get("group") == f"selffont-{stem}", \
+            f"{path.name}: 并发组 {conc.get('group')!r}，要求 selffont-{stem}"
+        assert str(conc.get("cancel-in-progress")).lower() == "false", f"{path.name}: cancel-in-progress 必须为 false"
+
+        # 5. 自带清理 job：if: always()、调 cleanup.py（同组由第 4 条的顶层并发组保证）
+        cleanup = [job for job in (data.get("jobs") or {}).values()
+                   if "tools/cleanup.py" in str(job)]
+        assert cleanup, f"{path.name}: 没有调 tools/cleanup.py 的清理 job"
+        for job in cleanup:
+            assert "always()" in str(job.get("if", "")), f"{path.name}: 清理 job 必须挂 if: always()"
+
+        # 6. 步骤名中文
+        for job_name, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                label = step.get("name")
+                assert label, f"{path.name}/{job_name}: 有步骤没有 name"
+                assert re.search(r"[\u4e00-\u9fff]", label), f"{path.name}/{job_name}: 步骤名不是中文：{label!r}"
+
+        # 7. artifact 三样
+        for job_name, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                with_ = step.get("with") or {}
+                for key in ("retention-days", "if-no-files-found", "overwrite"):
+                    assert key in with_, f"{path.name}/{job_name}: artifact 缺 {key}"
+                assert with_["if-no-files-found"] == "error", \
+                    f"{path.name}/{job_name}: if-no-files-found 必须是 error"
+
+        # 8a. 冻结要能被检查：尚未合格的自研字体工作流不许挂 push。
+        if stem in ("selffont",):
+            triggers = data.get("on") or data.get(True) or {}
+            if isinstance(triggers, str):
+                triggers = {triggers: None}
+            assert "push" not in triggers, \
+                (f"{path.name} 冻结中，不许挂 push（字体不合格，出包要有合格命令）。"
+                 "job 级 if 挡不住，实测 2026-11-06 白跑一次 53 分钟）")
+
+        # 8. 名字与产物一对一：四类前缀各归各的工作流，工作流名与 job 名必须是自己的产物
+        for job_name, job in (data.get("jobs") or {}).items():
+            prefixes = set()
+            for step in job.get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                label = str((step.get("with") or {}).get("name", ""))
+                prefix = label.split("${{")[0]
+                owner = ARTIFACT_OWNER.get(prefix)
+                assert owner, f"{path.name}/{job_name}: 产物前缀 {prefix!r} 不在四类里（{sorted(ARTIFACT_OWNER)}）"
+                assert path.name in owner, \
+                    f"{path.name}/{job_name}: 产物 {label!r} 只属于 {sorted(owner)}，不该在这里出"
+                prefixes.add(prefix)
+            if prefixes:
+                # 一个 job 只许出一类产物：非诊断产物前缀只许一个（`log-` 是诊断件，不计）。
+                products = prefixes - {"log-"}
+                assert len(products) <= 1, \
+                    f"{path.name}/{job_name}: 一个 job 出了 {sorted(products)} 多类产物，一类都不许多"
+        # 工作流名必须等于自己的产物名（`build`↔`build-` 正是这一条）。
+        if stem in {p.rstrip("-") for p in ARTIFACT_OWNER}:
+            assert path.name in ARTIFACT_OWNER[f"{stem}-"], \
+                f"{path.name}: 前缀 {stem}- 归 {sorted(ARTIFACT_OWNER[f'{stem}-'])}，不含本文件"
+        else:
+            owned = [p for p, ws in ARTIFACT_OWNER.items() if path.name in ws and p != "log-"]
+            assert owned, f"{path.name}: 这件工作流一件属于自己的产物都没有（{sorted(ARTIFACT_OWNER)}）"
+            assert len(owned) == 1, f"{path.name}: 它名下有 {owned} 多个前缀，一条工作流只许一类产物"
+
+        # 8b. 母版产物的名字与保留期（按主人口径）：名字是 `build-<版本>`，保留期 5 天。
+        if stem == "build":
+            for step in (data.get("jobs") or {}).get("build", {}).get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                with_ = step.get("with") or {}
+                label = str(with_.get("name", ""))
+                assert label == f"build-${{{{ env.VERSION }}}}", \
+                    f"{path.name}: 母版产物名必须是 build-<版本>，收到 {label!r}"
+                assert str(with_.get("retention-days")) == "5", \
+                    f"{path.name}: 母版产物 retention-days 必须是 5（30 天太占，Actions 产物总量上限 5 个）"
+
+        # 直通件同样盖成设备行度量；字形轮廓、非空映射、可变轴、head 与 fsSelection 保持。
+        # 空白映射按回退链规则清理，拉丁／希腊／西里尔 hmtx 允许侧距重算。
+        if stem == "build":
+            verify = [step for step in (data.get("jobs") or {}).get("build", {}).get("steps", [])
+                      if "验收" in str(step.get("name", ""))]
+            assert verify, f"{path.name}: 找不到验收步骤"
+            body = "\n".join(str(step.get("run", "")) for step in verify)
+            assert "assert packed == fixed_bytes" not in body, \
+                f"{path.name}: 验收还在要求「包内字节整份相等」——逐项判据才是正解"
+            # 验收算式单源在 verify_packaged_metrics；内联只调不抄。
+            assert "build.verify_packaged_metrics(" in body, \
+                f"{path.name}: 验收没走 build.verify_packaged_metrics（契约算式必须单源）"
+            import inspect as _isp
+            _vsrc = _isp.getsource(verify_packaged_metrics)
+            assert "LAYOUT" not in _vsrc and "BOX_ASC" not in _vsrc and "BOX_DESC" not in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 还残留 LAYOUT/BOX 常量（行距手术已撤销）"
+            assert '_p["hhea"]' in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 应检查 hhea（现行口径：设备原生基线）"
+            assert "STOCK_HHEA" in _vsrc, \
+                f"{path.name}: verify_packaged_metrics 应钉设备原生基线 STOCK_HHEA（2026-12-13 真机根因）"
+            assert "sTypoAscender" in _vsrc, f"{path.name}: 缺 typo 照母版原生断言"
+            assert "usWinAscent" in _vsrc, f"{path.name}: 缺 usWin 照母版原生断言"
+            assert "fsSelection" in _vsrc, f"{path.name}: 缺 fsSelection 不许动断言"
+            # ★ 2026-12-14：实验包的行距是自变量，验收必须认识 keep_line_metrics。
+            #   漏传时 run 49252527869 在「hhea 应等于设备原生 (1048,-271,0)，实际 (974,-216,0)」
+            #   上炸——产物对、验收错。这里同时钉两边：函数必须收这个参数，
+            #   CI 调用必须把它传进去（默认值 false 会让它悄悄退回死钉原生）。
+            assert "keep_line_metrics" in _isp.signature(verify_packaged_metrics).parameters, \
+                f"{path.name}: verify_packaged_metrics 缺 keep_line_metrics 参数（实验包验收会炸）"
+            assert "keep_line_metrics=" in body, \
+                f"{path.name}: 验收调用没传 keep_line_metrics（实验包会在正确的产物上失败）"
+            # 实验分支必须拿**源件**的值当期望，不能又写死一组常量
+            assert "_want_hhea" in _vsrc and '_s["hhea"]' in _vsrc, \
+                f"{path.name}: 实验分支的 hhea 期望值必须取自源件 _s，不是写死常量"
+            # ★ 2026-12-14：验收步骤自己算 DECOUPLE_TEST（bash 里那串 event_name+五个
+            #   input 的 or 链），与出包步骤的 env 表达式是**两份独立副本**。
+            #   任一份漏掉某个开关，实验包就会在正确的产物上验失败。
+            #   这里钉：两份必须提到同样多的 *_test 名，且验收步骤要把结果 export 出去。
+            _six = ("decouple_test", "inkcenter_test", "linebox_test",
+                    "bboxcenter_test", "bboxstock_test", "hcenter_test")
+            for _nm in _six:
+                assert _nm in body, f"{path.name}: 验收步骤的 DECOUPLE_TEST 算漏了 {_nm}"
+            assert "export DECOUPLE_TEST" in body, \
+                f"{path.name}: 验收步骤没 export DECOUPLE_TEST，python 侧读不到"
+            # 出包步骤的 env 里那串 or 链（DECOUPLE_TEST: ${{ ... }}）
+            _jobs = (data.get("jobs") or {}).get("build", {}) or {}
+            _pack_env = {}
+            for _st in (_jobs.get("steps") or []):
+                if "出包" in str(_st.get("name", "")):
+                    _pack_env = _st.get("env") or {}
+                    break
+            _env_decouple = str(_pack_env.get("DECOUPLE_TEST", ""))
+            assert _env_decouple, f"{path.name}: 出包步骤没有 DECOUPLE_TEST env"
+            for _nm in _six:
+                assert _nm in _env_decouple, f"{path.name}: 出包步骤的 env 算漏了 {_nm}"
+
+
+@check
+def hcenter_variant():
+    """「居中」实验档（hcenter）= hhea/typo 1048/−303，框心对齐墨心；且探针能读出它。
+
+    2026-12-14 主人点名「选居中」。两档必须钉死：
+      · hcenter：hhea/typo 1048/−303（行高 1351、框心 372.5）
+      · linebox：hhea/typo 974/−216（行高 1190）—— 仍是另一档，不许被 hcenter 覆盖
+
+    顺带钉一个实测 bug：`tools/probe_linebox.sh` 原先把 `head.yMax` 读成 `+40`
+    （那是 xMax=2406），所以探针印出的「head 框心 928」全是假的、
+    `bboxcenter/bboxstock` 的判定永远不命中。head 表偏移是
+    xMin +36 / yMin +38 / xMax +40 / yMax +42。
+    """
+    src = (ROOT / "tools" / "decouple_metrics.py").read_text(encoding="utf-8")
+    assert "HCENTER_BOX = (1048, -303, 0)" in src, "decouple_metrics 缺 hcenter 档"
+    assert "LINEBOX_BOX = (974, -216, 0)" in src, "linebox 档被覆盖了"
+    assert '"hcenter"' in src and "VARIANTS" in src, "hcenter 没进 VARIANTS"
+    wf = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    assert "hcenter_test" in wf, "build.yml 缺 hcenter_test 输入"
+    for name in ("decouple", "inkcenter", "linebox", "bboxcenter", "bboxstock", "hcenter"):
+        assert f"{name}_test" in wf, f"build.yml 的 DECOUPLE_TEST 算漏了 {name}_test"
+    probe = (ROOT / "tools" / "probe_linebox.sh").read_text(encoding="utf-8")
+    assert "1048/-303" in probe, "探针不认 hcenter（1048/−303）"
+    assert "+ 42" in probe or "+42" in probe, "探针 head.yMax 偏移必须读 +42（+40 是 xMax）"
+    # yMax 的旧偏移（+40）不许再出现于 report()/verdict() 的 head 段
+    for line in probe.splitlines():
+        if "ymax=" in line.lower() and "i16" in line:
+            assert "+ 42" in line or "+42" in line, f"探针还在用旧偏移读 yMax：{line.strip()}"
+
+
+@check
+def no_auto_publish():
+    """流水线里不许有发版能力，产物名里不许带 SHA。
+
+    2026-11-06 的现场：为了「325 没有链接」加了 `gh release create`，出了 326；随后整段撤回、
+    连 Release 一起删；再之后又加回来，还补了 `--target`。三轮反复都因为一件事没有定论——
+    **发版是手工动作**（规范 §11／§13：Release 手工）。所以这条检查只钉死两件：
+    一，`.github` 里不出现任何发版调用（`gh release` / `action-gh-release` / `push --tags`）；
+    二，README 不承诺 Release 下载地址。要让直链出现，必须先改这条检查——那一步必然是一次显式的对话。
+
+    顺带钉 §13 的命名：artifact 名只许 `<项目名>-<版本>`，后缀里不带 SHA。所以四条工作流里
+    任何 `upload-artifact` 的 name 都不许出现 `SHA8` / `GITHUB_SHA`。
+    """
+    folder = ROOT / ".github"
+    tokens = ("gh release", "action-gh-release", "push --tags")
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file() or path.suffix not in {".yml", ".yaml", ".py"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for token in tokens:
+            assert token not in text, \
+                f"{path.relative_to(ROOT)}: 出现发版调用 {token!r}——发版是手工动作，流水线里不许有"
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "releases/latest" not in readme and "releases/download" not in readme, \
+        "README 不许承诺 Release 下载地址：发版是手工动作，流水线不再产出它"
+
+    import yaml
+    for path in sorted((folder / "workflows").glob("*.yml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in (data.get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                if "upload-artifact" not in str(step.get("uses", "")):
+                    continue
+                label = str((step.get("with") or {}).get("name", ""))
+                assert "SHA8" not in label and "GITHUB_SHA" not in label, \
+                    f"{path.name}/{job_name}: 产物名 {label!r} 带 SHA——§13 后缀只许 <版本>"
+                if label.startswith("log-"):
+                    continue          # 诊断件（失败日志），名字走 run_id，不是交付物
+                assert label.endswith("${{ env.VERSION }}"), \
+                    f"{path.name}/{job_name}: 产物名 {label!r} 的后缀必须是 ${{{{ env.VERSION }}}}（五段版本）"
+
+
+def run_checks(only: str | None = None) -> None:
+    failed = 0
+    selected = [fn for fn in CHECKS if only is None or fn.__name__ == only]
+    if only is not None and not selected:
+        print(f"没有叫 {only} 的检查项；现有：{', '.join(fn.__name__ for fn in CHECKS)}")
+        sys.exit(2)
+    for fn in selected:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except Exception as error:  # noqa: BLE001
+            failed += 1
+            traceback.print_exc()
+            print(f"FAIL {fn.__name__}: {error}")
+    if failed:
+        print(f"{failed} 个检查失败")
+        sys.exit(1)
+    print(f"{len(selected)} 项全部通过")
+
+
+@check
+def latin_advance():
+    """拉丁/希腊/西里尔按自家墨迹定宽——「超宽」的判据。
+
+    母版把 424 个拉丁扩展字硬塞成全角 1000（ā 占 a 的两倍宽）。实测自量更贴近原厂
+    （与原厂值之差中位 56 单位，现状 340）。判据钉四件：
+      ① 改完 advance == 墨迹右边界 + LATIN_SIDE；
+      ② lsb 与轮廓一个点不动（改 lsb 会让引擎平移轮廓）；
+      ③ 汉字/假名/CJK 标点/全角区段一个都没变（那些本来就该全角）；
+      ④ 墨迹仍在新字格内（左边距 >= 0 的字必须满足；母版本身有负左边距的不强求）。
+    """
+    src = make_font(axes=False)
+    fitted, n = fit_latin_advance(src)
+    if not n:
+        assert fitted == src, "没改动时不许换字节"
+        return
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(fitted))
+    _ca, _cb = _a.getBestCmap() or {}, _b.getBestCmap() or {}
+    for cp, _g in _ca.items():
+        _adv_a, _lsb_a = _a["hmtx"][_g]
+        _adv_b, _lsb_b = _b["hmtx"][_g]
+        assert _lsb_a == _lsb_b, f"U+{cp:04X} 的 lsb 被动了（会让引擎平移轮廓）"
+        if not any(lo <= cp <= hi for lo, hi in LATIN_RANGES):
+            assert _adv_a == _adv_b, f"U+{cp:04X} 不在拉丁范围却被改了宽度"
+            continue
+        _bounds = _glyph_bounds(_a, _g)
+        if _bounds is None:
+            assert _adv_a == _adv_b, f"U+{cp:04X} 是空白字形，宽度不该变"
+            continue
+        _want = max(int(round(_bounds[2] + LATIN_SIDE)),
+                    int(round(_bounds[2] - _bounds[0])) + LATIN_SIDE)
+        assert _adv_b == _want, f"U+{cp:04X} advance {_adv_b} 应等于 {_want}"
+        if _bounds[0] >= 0:
+            assert _bounds[2] <= _adv_b, f"U+{cp:04X} 墨迹右边 {_bounds[2]:.0f} 越出字格 {_adv_b}"
+    # 轮廓逐点不动
+    import fontTools.pens.recordingPen as _rp
+    _ga, _gb = _a.getGlyphSet(), _b.getGlyphSet()
+    for _g in _b.getGlyphOrder():
+        _p1, _p2 = _rp.RecordingPen(), _rp.RecordingPen()
+        _ga[_g].draw(_p1)
+        _gb[_g].draw(_p2)
+        assert _p1.value == _p2.value, f"{_g} 的轮廓被改动了"
+    # 幂等
+    _again, _n2 = fit_latin_advance(fitted)
+    assert not _n2 and _again == fitted, "fit_latin_advance 不幂等"
+
+
+@check
+def combining_advance():
+    """组合符不许占位宽：「超宽」的横向那一半。
+
+    Unicode 类 Mn（非间距标记）/ Me（包围标记）的 advance 必须是 0，否则 `か` + `゙` 会渲染成
+    「か ゙」，每叠加一个音标多空一整格。母版 18 个组合符里 8 个本来就是 0（U+0300 一族），
+    这 10 个被误设成 1000。判据三件：
+      ① 母版里那 10 个确实是 1000（真相在字件里，不靠印象）；
+      ② 改完是 0，且 lsb／轮廓／其余字形一律不动；
+      ③ 已经是 0 的 8 个不被碰，重复调用幂等。
+    """
+    src = make_font(axes=False)
+    once, fixed = zero_combining_advance(src)
+    if not fixed:
+        # 夹具字体没有这些码位，只能验「不误伤 + 幂等」。
+        assert once == src, "没有可归零的组合符时不许改动字节"
+        again, second = zero_combining_advance(once)
+        assert not second and again == once, "zero_combining_advance 不幂等"
+        return
+    assert tuple(fixed) == tuple(sorted(ZERO_WIDTH_COMBINING)), f"改错码位：{fixed}"
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(once))
+    _cm = _b.getBestCmap() or {}
+    for cp in ZERO_WIDTH_COMBINING:
+        _g = _cm.get(cp)
+        if _g:
+            assert _b["hmtx"][_g][0] == 0, f"U+{cp:04X} 的 advance 没归零"
+            assert _b["hmtx"][_g][1] == _a["hmtx"][_g][1], f"U+{cp:04X} 的 lsb 被动了"
+    # 轮廓不许动
+    import fontTools.pens.recordingPen as _rp
+    _ga, _gb = _a.getGlyphSet(), _b.getGlyphSet()
+    for _g in _b.getGlyphOrder():
+        _p1, _p2 = _rp.RecordingPen(), _rp.RecordingPen()
+        _ga[_g].draw(_p1); _gb[_g].draw(_p2)
+        assert _p1.value == _p2.value, f"{_g} 的轮廓被改动了"
+    # 幂等
+    twice, again = zero_combining_advance(once)
+    assert not again and twice == once, "zero_combining_advance 不幂等"
+    # 非组合符的 advance 一个都不许变
+    for _g in _a.getGlyphOrder():
+        if _a["hmtx"][_g][0] and _a["hmtx"][_g][0] != _b["hmtx"][_g][0]:
+            raise AssertionError(f"{_g} 不是组合符却被改了 advance")
+
+
+@check
+def overshoot_bbox():
+    """「字往下掉一半」的真根因判据：head 墨迹框必须回到原厂量级。
+
+    Skia 的 `fTop`/`fBottom` 取 head.yMin/yMax 的反号（SkFontHost_FreeType.cpp 1629-1636），
+    **不是 hhea**。母版被 12 个符号撑到 -549/1322（行高 1.871 em），原厂 SysSans-Hans 是
+    -271/1056（1.327 em）——行框高 54%，排版器按它摆基线，整段文字就掉下去了。
+    2026-12-13 第一版只改 hhea，fTop/fBottom 没动，真机上毫无改善（529 版），教训记在这里。
+
+    处理分两档：`SQUEEZE_SYMBOLS` 等比缩小（形状不变、不删字），`DROP_SYMBOLS` 删除
+    （横向墨迹在负坐标的坏数据）。判据钉四件：
+      ① 缩小的落在 SQUEEZE_BAND 内，且**宽高同比例**（形状不许变形）；
+      ② 删除的确实只剩空轮廓，且映射被剪；
+      ③ 两档之外的码位一律保留原始轮廓；
+      ④ head 行高回到原厂 ±64 单位内，且 yMax 不超过原厂上界 + 8。
+    """
+    src = make_font(axes=False)
+    fitted, report = fit_overshoot_symbols(src)
+    if not report["squeezed"] and not report["dropped"]:
+        assert fitted == src, "没有可处理的码位时不许改动字节"
+        return
+    _a, _b = TTFont(io.BytesIO(src)), TTFont(io.BytesIO(fitted))
+    _ca, _cb = _a.getBestCmap() or {}, _b.getBestCmap() or {}
+    # ① 缩放：落带内 + 宽高同比例
+    for cp in report["squeezed"]:
+        _g = _cb.get(cp)
+        assert _g, f"U+{cp:04X} 只是缩小，不该被删"
+        _ba, _bb = _glyph_bounds(_a, _ca[cp]), _glyph_bounds(_b, _g)
+        assert _bb is not None, f"U+{cp:04X} 缩完没墨了"
+        assert SQUEEZE_BAND[0] - 1 <= _bb[1] and _bb[3] <= SQUEEZE_BAND[1] + 1, \
+            f"U+{cp:04X} 缩完仍在带外：{_bb[1]:.0f}..{_bb[3]:.0f}"
+        _ha, _hb = _ba[3] - _ba[1], _bb[3] - _bb[1]
+        _wa, _wb = _ba[2] - _ba[0], _bb[2] - _bb[0]
+        assert abs(_hb / _ha - _wb / _wa) < 0.02, \
+            f"U+{cp:04X} 缩放的宽高比不一致（变形了）：高 {_hb/_ha:.3f} 宽 {_wb/_wa:.3f}"
+        # ★ 不许左移：墨迹中心在字格里的相对位置必须保持。
+        #   2026-12-13 真机反馈「〱 成了偏左的小尖角」——当时以墨迹中心为不动点缩放，
+        #   而墨迹中心 ≠ 字格中心，缩完整体左移了 81 单位。现在以字格中心为不动点。
+        _cma, _cmb = (_ba[0] + _ba[2]) / 2, (_bb[0] + _bb[2]) / 2
+        _adv = _b["hmtx"][_g][0]
+        assert abs(_cmb - _cma) <= 0.03 * _adv, \
+            f"U+{cp:04X} 缩放后横向位移过大：中心 {_cma:.0f} → {_cmb:.0f}（字宽 {_adv}）"
+        # 缩完仍须落在字格内（advance 内），否则会压到邻字
+        assert _bb[0] >= -0.02 * _adv and _bb[2] <= _adv * 1.02, \
+            f"U+{cp:04X} 缩完横向越出字格：{_bb[0]:.0f}..{_bb[2]:.0f}（字宽 {_adv}）"
+    # ② 删除：空轮廓 + 映射没了
+    for cp in report["dropped"]:
+        assert cp not in _cb, f"U+{cp:04X} 声称删了，映射还在"
+    # ③ 两档之外不许动
+    _allowed = set(SQUEEZE_SYMBOLS) | set(DROP_SYMBOLS)
+    for cp, _g in _cb.items():
+        if cp in _allowed or _g not in _a.getGlyphOrder():
+            continue
+        _ba, _bb = _glyph_bounds(_a, _g), _glyph_bounds(_b, _g)
+        assert _ba == _bb, f"U+{cp:04X} 不在处理名单里却被改了"
+    # ④ head 行高
+    _stock_height = STOCK_BBOX[1] - STOCK_BBOX[0]
+    _h = _b["head"].yMax - _b["head"].yMin
+    assert abs(_h - _stock_height) <= 64, \
+        f"head 行高 {_h} 应回到原厂 {_stock_height}±64"
+    assert _b["head"].yMax <= STOCK_BBOX[1] + 8, \
+        f"head.yMax {_b['head'].yMax} 超过原厂上界：还有字形撑着"
+
+
+@check
+def stock_metrics():
+    """「字整段往下掉一半」的根因判据：行度量必须是设备原生那组，且盖它不许碰字形。
+
+    2026-12-13 真机根因（实测自 ColorOS 17 的三个原厂字件，见 STOCK_* 常量）：
+      · SysSans-Hans（中文正主）hhea 1048/−271、typo 850/−150、usWin 1048/271；
+      · 母版 hhea 1160/−288，比它高 112 单位 → 引擎把字摆进更高的行框上沿 → 基线整体下移。
+    这条自检钉三件：
+      ① STOCK_* 与实测值一致（防止有人凭印象改数）；
+      ② stamp_stock_metrics 只动 hhea/OS-2 的六个字段，轮廓／hmtx／cmap／head／fsSelection 全不动；
+      ③ 盖完之后 `prefers_typo_metrics()` 仍是 False（母版与原厂都不置 bit7，不许趁改度量顺手开）。
+    """
+    assert STOCK_HHEA == (1048, -271) and STOCK_TYPO == (850, -150, 200) and STOCK_WIN == (1048, 271), \
+        "STOCK_* 与 ColorOS 原厂实测不符（改数必须带新证据）"
+    before = make_font(axes=False)
+    after = stamp_stock_metrics(before)
+    assert_metrics_did_not_touch_outlines(before, after)
+    _a, _b = TTFont(io.BytesIO(before)), TTFont(io.BytesIO(after))
+    assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == (1048, -271, 0)
+    assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender,
+            _b["OS/2"].sTypoLineGap) == (850, -150, 200)
+    assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == (1048, 271)
+    assert _b["OS/2"].fsSelection == _a["OS/2"].fsSelection, "盖度量动了 fsSelection"
+    # 行高：1048+271 = 1319 单位 = 1.319 em（原厂 SysSans 的 FreeType 读数 133px@100px 含取整）
+    assert _b["hhea"].ascent - _b["hhea"].descent == 1319, "行盒高度不对"
+
+
+@check
+def drop_probe():
+    """「字整段往下掉一半」判据：`tools/sf-drop.sh` 必须把「哪一份字件生效」与「引擎取哪张表」分开报。
+
+    2026-12-13 真机：主人报全部字、到处都往下掉一半。本地已证伪三条：
+      · 汉字轮廓——墨心 376.5，原厂 Noto Sans SC 378.3，差 1.8 单位；
+      · 行度量四位——hhea 1160/−288、typo 880/−120、usWin 1160/288 与原厂 Noto CJK 逐字段相同；
+      · 「只缺 USE_TYPO_METRICS」——原厂 Noto 也不置这一位，FreeType 实测两边都是 145px@100px。
+    于是剩下唯一能解释「我们的掉、原厂不掉」的分岔是「生效字件／配置不是我们以为的那一份」。
+    这条自检钉住判据的三个不许：不许无 python 时报假度量、不许把「模块内配置」当「生效配置」、
+    不许在非 root 时给结论。
+    """
+    script = ROOT / "tools/sf-drop.sh"
+    assert script.is_file(), "缺 tools/sf-drop.sh（字整段下移判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    assert "id -u" in body and "exit 3" in body, "非 root 必须拒绝给结论"
+    # 度量必须按 fsSelection bit7 选表，不许固定读一张。
+    assert "fs & 0x80" in body or "fsSelection" in body, "没有按 USE_TYPO_METRICS 位选表"
+    assert "typo" in body and "hhea" in body, "两张表都必须在结论里出现"
+    # 生效配置与模块内配置必须分两段报：混成一段就是把「装了什么」当「生效什么」。
+    assert "生效配置里的族首" in body and "框架配置（模块内）" in body, \
+        "没有把「模块内配置」与「生效配置」分开报"
+
+    with sandbox() as tmp:
+        module = tmp / "data/adb/modules/selffont"
+        (module / "system/fonts").mkdir(parents=True)
+        # 一份真字件：判据要真读表头，占位字节会走「python 读失败」分支。
+        (module / "system/fonts/Selffont-Test.ttf").write_bytes(make_font(axes=False))
+        (module / "system/fonts/Roboto-Regular.ttf").symlink_to("Selffont-Test.ttf")
+        (module / "system/etc").mkdir(parents=True)
+        (module / "system/etc/font_fallback.xml").write_text(
+            '<familyset>\n<family name="sans-serif">\n'
+            '<font weight="400">Roboto-Regular.ttf</font>\n</family>\n</familyset>\n',
+            encoding="utf-8")
+        # 系统视图（模块挂上）：sans-serif 族首仍是原厂名，但该名字已指向我们的字件。
+        (tmp / "sys/system/fonts").mkdir(parents=True)
+        (tmp / "sys/system/etc").mkdir(parents=True)
+        (tmp / "sys/system/fonts/Selffont-Test.ttf").write_bytes(make_font(axes=False))
+        (tmp / "sys/system/etc/font_fallback.xml").write_text(
+            '<familyset>\n<family name="sans-serif">\n'
+            '<font weight="400">Roboto-Regular.ttf</font>\n'
+            '<font weight="400">Selffont-Test.ttf</font>\n</family>\n</familyset>\n',
+            encoding="utf-8")
+        (tmp / "sys/system/fonts/Roboto-Regular.ttf").write_bytes(make_font(axes=False))
+        env = dict(os.environ, SELFFONT_ROOT=str(tmp), SELFFONT_SYSTEM_ROOT=str(tmp / "sys"))
+        out = sh([str(script)], env)
+        assert out.returncode == 0, out.stderr[-500:]
+        # ① 模块里「哪个名字指向哪个实体」必须报出来（软链是现行安装方式）。
+        assert "Roboto-Regular.ttf -> Selffont-Test.ttf" in out.stdout, \
+            f"软链没有解析出来：{out.stdout[-600:]}"
+        # ② 引擎取值必须按 hhea 报（这组夹具不置 bit7），并给出 144.8px@100px。
+        assert "hhea 1160/-288" in out.stdout and "144.8px@100px" in out.stdout, \
+            f"度量取值不对：{out.stdout[-800:]}"
+        # ③ 生效配置段里必须出现族首的编号列表（1./2. 就是「谁排第一」）。
+        assert "1. Roboto-Regular.ttf" in out.stdout and "2. Selffont-Test.ttf" in out.stdout, \
+            f"生效族首没列出来：{out.stdout[-800:]}"
+
+
+@check
+def drop_probe_one():
+    """`tools/sf-drop-one.sh`：不落地版判据，必须只用 shell 就能解出与 python 相同的行度量。
+
+    2026-12-13 真机回执 `No such file or directory`：`tools/*.sh` 从不进安装包
+    （`write_module` 只打包 `module/`），所以「拷到 /data/local/tmp 再跑」这条路在手机上多半断。
+    本自检钉住三件：① 不用嵌套 heredoc（`su -c` 下不可靠）；② 纯 shell 解 hhea/OS-2 的读数
+    必须与 fontTools 一致；③ 不按固定表读——fsSelection 位决定取 hhea 还是 typo。
+    """
+    script = ROOT / "tools/sf-drop-one.sh"
+    assert script.is_file(), "缺 tools/sf-drop-one.sh（不落地版判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    assert "<<'SH'" not in body and "<<'PY'" not in body, \
+        "嵌套 heredoc 在 `su -c` 下解析不了（真机回执过的坑），判据必须自包含"
+    assert "fs / 128" in body or "(_fs / 128)" in body, "没有按 fsSelection bit7 选表"
+
+    # 真读一份字体：纯 shell 读数必须与 fontTools 一致，且两个方向都测
+    for use_typo in (False, True):
+        with sandbox() as tmp:
+            data = make_font(axes=False)          # hhea 1160/−288、typo 880/−120
+            font = TTFont(io.BytesIO(data))
+            font["OS/2"].fsSelection |= 0x80 if use_typo else 0
+            out = io.BytesIO(); font.save(out)
+            module = tmp / "modules/selffont/system/fonts"
+            module.mkdir(parents=True)
+            (module / "Selffont-T.ttf").write_bytes(out.getvalue())
+            (module / "Roboto-Regular.ttf").symlink_to("Selffont-T.ttf")
+            result = sh([str(script)], dict(os.environ, SELFFONT_MODULE=str(tmp / "modules/selffont")))
+            assert result.returncode == 0, result.stderr[-400:]
+            text = result.stdout
+            assert "hhea 1160/-288" in text and "typo 880/-120" in text, text[-600:]
+            if use_typo:
+                assert "引擎按 typo 取值：880/-120" in text and "100px" in text, text[-600:]
+            else:
+                assert "引擎按 hhea 取值：1160/-288" in text and "145px" in text, text[-600:]
+
+
+@check
+def font_visibility():
+    """网页字体判据：`tools/sf-fonts.sh` 的分支必须真由进程视图决定，不靠字面自证。
+
+    2026-12-13 真机（NyaZygisk 477）：系统界面换了字、网页没换。根因方向不在字形或
+    metrics，而在「读 /system/etc/fonts.xml 的那个进程看不看得见模块挂载」。这条自检
+    把四种形状逐一造出来打靶：模块没挂上、网页进程看不见、网页进程看得见、skia=off。
+    """
+    script = ROOT / "tools/sf-fonts.sh"
+    assert script.is_file(), "缺 tools/sf-fonts.sh（网页字体判据）"
+    assert_shell_syntax(script)
+    body = script.read_text(encoding="utf-8")
+    # 非 root 必须直接拒绝：/proc/<pid>/root 只有 root 读得到，假「看不见」比没查更坏。
+    assert 'id -u' in body and "exit 3" in body, "判据脚本必须自己标注非 root 的结论不可信"
+    # 开关判据只许有一份口径：状态文件的 ver 必须等于当前版本（与 skia.sh 的 state() 同源）。
+    assert 's/^ver=//p' in body and 's/^mode=//p' in body, "没有按 skia.sh 的口径读状态文件"
+    assert "注定被摘" not in body, "判据脚本仍写「注定被摘」：那是对所有版本的过度断言，只对含 d09fb454 的版本成立"
+
+    with sandbox() as tmp:
+        module = tmp / "data/adb/modules/selffont"
+        (module / "system/fonts").mkdir(parents=True)
+        (module / "module.prop").write_text("id=selffont\nversion=26.12.13.1.999\n", encoding="utf-8")
+        (module / "system/fonts/Selffont-MarukoGothicCJKsc.ttf").write_bytes(b"font")
+        stock = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<familyset version=\"23\">\n    <family name=\"sans-serif\">\n        <font weight=\"400\" style=\"normal\">OPPOSans-Regular.ttf</font>\n    </family>\n</familyset>\n"
+        ours = stock.replace(
+            '        <font weight="400" style="normal">OPPOSans-Regular.ttf</font>',
+            '        <font weight="400" style="normal">Selffont-MarukoGothicCJKsc.ttf</font>')
+
+        def process(pid, cmdline, xml):
+            proc = tmp / f"proc/{pid}"
+            (proc / "root/system/etc").mkdir(parents=True, exist_ok=True)
+            (proc / "root/system/fonts").mkdir(parents=True, exist_ok=True)
+            (proc / "cmdline").write_bytes(cmdline.encode() + b"\0")
+            (proc / "root/system/etc/fonts.xml").write_text(xml, encoding="utf-8")
+            return proc
+
+        def run(*args, pids=""):
+            # 夹具里 /proc 是造出来的：给 SELFFONT_PIDS 直接点名，不再扫宿主机的进程表。
+            env = dict(os.environ, SELFFONT_ROOT=str(tmp), SELFFONT_FAKE_ROOT="1",
+                       SELFFONT_PIDS=pids)
+            return sh([str(script), *args], env)
+
+        # ① 模块没挂上：三个视图都只有原厂文件。
+        (tmp / "system/etc").mkdir(parents=True)
+        (tmp / "system/fonts").mkdir(parents=True)
+        (tmp / "system/etc/fonts.xml").write_text(stock, encoding="utf-8")
+        process(1, "/system/bin/init", stock)
+        process(1000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        out = run(pids="1 1000")
+        assert "模块自身没挂上" in out.stdout, f"没挂上却给了别的结论：{out.stdout[-500:]}"
+        # ② 模块挂上、网页进程看不见（真机 477 的形状）。
+        (tmp / "system/etc/fonts.xml").write_text(ours, encoding="utf-8")
+        process(2000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        out = run(pids="2000")
+        assert "看得见" in out.stdout and "看不见" in out.stdout, out.stdout[-500:]
+        assert "网页进程看不见模块挂载（1/1）" in out.stdout, f"看不见没被判出来：{out.stdout[-500:]}"
+        assert "d09fb454" in out.stdout and "v2.7" in out.stdout, "BLIND 分支没写清 d09fb454 与版本边界（会把 447 误判成同一回归）"
+        # ③ 网页进程看得见：结论必须转到「页面自己指定了什么」。
+        process(2000, "/system/bin/app_process64 --type=renderer com.via", ours)
+        out = run(pids="2000")
+        assert "看得见模块挂载（1/1）" in out.stdout, out.stdout[-500:]
+        assert "问题在选择" in out.stdout, "看得见却没把方向转到选择上（会让人继续改字体）"
+        # ④ skia=off 且模块没插：先说开关，不说挂载。
+        (tmp / "system/etc/fonts.xml").write_text(stock, encoding="utf-8")
+        process(3000, "/system/bin/app_process64 --type=renderer com.via", stock)
+        (tmp / "data/adb/selffont-skia.state").write_text("mode=off\nver=26.12.13.1.999\n",
+                                                          encoding="utf-8")
+        out = run(pids="3000")
+        assert "skia=off" in out.stdout and "网页与 Flutter 都不会变字" in out.stdout, \
+            out.stdout[-500:]
+        # 旧版本留下的 off 不算数：ver 对不上时按默认 on（与 skia.sh 同一条口径）。
+        (tmp / "data/adb/selffont-skia.state").write_text("mode=off\nver=0.0.0\n", encoding="utf-8")
+        out = run(pids="3000")
+        assert "skia 生效值：on" in out.stdout, "旧版本的 off 跨版本生效了（skia.sh 不这么读）"
+        # ⑤ 没有渲染进程在跑：不许硬下结论，要让人先打开那一页。
+        out = run(pids="")
+        assert "没有正在运行的网页渲染进程" in out.stdout, out.stdout[-500:]
+        # ⑥ 未知参数不许当默认跑。
+        assert run("--yes").returncode == 2, "未知参数没有拒绝"
+
+
+@check
+def passthrough_font():
+    """母版直通件：保留轮廓、非空 cmap 映射、可变轴与 head/fsSelection；按规则剪空白映射。
+
+    ★ 2026-11-10 判据改了，写清为什么：
+      原判据是「包里字件 sha256 必须等于源文件」——那等于禁止任何改动（含改名）。
+      当前出包会重算拉丁／希腊／西里尔 advance，并将 hhea/typo/usWin 盖成设备 STOCK_* 基线；
+      CJK advance、轮廓与非空映射保持，head bbox 与 fsSelection 保持母版值。
+      判据：glyph_signature 保留轮廓和非空映射；hmtx 只允许拉丁／希腊／西里尔侧距变化；
+      hhea/typo/usWin 必须等于 STOCK_*；head bbox/fsSelection 必须等于母版。
+      另外断言配置里不许出现 name+lang 混合节点（原厂 192 个 family 里这种写法是 0 个）。
+    """
+    with tempfile.TemporaryDirectory() as tmp_name:
+        tmp = Path(tmp_name)
+        base = tmp / "base.zip"
+        base_zip(base, {"Roboto-Regular.ttf": make_carrier()})
+        regular = tmp / "P-Regular.ttf"
+        regular.write_bytes(make_font())
+        mother = tmp / "MarukoGothicCJKsc-Regular.ttf"
+        # 夹具必须带**汉字**字形：直通件 hmtx 逐字锁死，拉丁-only 的夹具无法检出汉字侧的 hmtx 漂移。
+        mother.write_bytes(make_font(family="Maruko Gothic", axes=False, han=True))
+        output = tmp / "out" / "Selffont.zip"
+        build(base=str(base), font=str(regular), output=output, build_num="9", day="2",
+              date="26.9.30", supplemental_font_sources=(),
+              passthrough_mother=str(mother), fixture=True)
+        with zipfile.ZipFile(output) as archive:
+            member = f"system/fonts/{mother.name}"
+            assert member in archive.namelist(), sorted(archive.namelist())
+            packed = archive.read(member)
+            # 轮廓 / 非空 cmap 映射 / 可变轴逐项保留；名字表按 OFL 改名，空白映射按规则剪除。
+            assert_glyphs_preserved(mother.read_bytes(), packed)
+            # 字宽：只有拉丁/希腊/西里尔区允许变（fit_latin_advance），其它区逐字相同
+            assert_advance_only_latin(mother.read_bytes(), packed)
+            with TTFont(io.BytesIO(packed)) as _b, TTFont(io.BytesIO(mother.read_bytes())) as _ma:
+                # 行度量＝设备原生（直通件与主字体同一口径，见 STOCK_* 常量）
+                assert (_b["hhea"].ascent, _b["hhea"].descent, _b["hhea"].lineGap) == \
+                    (STOCK_HHEA[0], STOCK_HHEA[1], 0), "直通件 hhea 应盖成设备原生"
+                assert (_b["OS/2"].sTypoAscender, _b["OS/2"].sTypoDescender,
+                        _b["OS/2"].sTypoLineGap) == STOCK_TYPO, \
+                    "直通件 typo 应盖成设备原生"
+                assert (_b["OS/2"].usWinAscent, _b["OS/2"].usWinDescent) == STOCK_WIN, \
+                    "直通件 usWin 应盖成设备原生"
+                assert _b["OS/2"].fsSelection == _ma["OS/2"].fsSelection, "fsSelection 不许动"
+                assert (_b["head"].yMin, _b["head"].yMax) == (_ma["head"].yMin, _ma["head"].yMax), \
+                    "head bbox 应照母版原生"
+            xml = archive.read("font_fallback.xml").decode()
+            root = ET.fromstring(xml)
+            own = [f for f in root.iter("family")
+                   if any((n.text or "").strip() == mother.name for n in f.findall("font"))]
+            assert own, "配置里没有引用直通字件"
+            node = own[0].find("font")
+            assert node.get("weight") == "400" and node.get("supportedAxes") is None, \
+                "静态母版不许写成 supportedAxes（那是可变字件的写法）"
+            # ★ 混合节点必须绝迹：原厂 192 个 family 里同时带 name 与 lang 的是 0 个。
+            #   带 name 走 readNamedFamily()，不进语言回退链 —— 中文就落不到这个族。
+            for _fam in root.findall("family"):
+                assert not (_fam.get("name") and (_fam.get("lang") or _fam.get("variant"))), \
+                    (f"配置里出现了 name+lang 混合 family：{_fam.get('name')!r} / "
+                     f"{_fam.get('lang')!r} —— 原厂一个都没有，带 name 的不进语言回退链")
+            assert archive.read("fonts-insert.xml").decode().count(mother.name) >= 1, \
+                "Skia 那份插入行里也得有直通字件"
+
+        #   判法不是读代码，是把默认源换成一个**必然连不上**的地址再出一次包：
+        #   只要它真去取，构建就会在这里抛 URLError；出得来包，就证明这条路径一次网络都没发。
+        with tempfile.TemporaryDirectory() as dead_name:
+            dead = Path(dead_name)
+            base_zip(dead / "base.zip", {"Roboto-Regular.ttf": make_carrier()})
+            _real_url, _real_sha = globals()["PRIMARY_URL"], globals()["PRIMARY_SHA256"]
+            globals()["PRIMARY_URL"] = "http://127.0.0.1:9/never-fetched.ttf"
+            try:
+                offline = dead / "out" / "offline.zip"
+                build(base=str(dead / "base.zip"), font=None, output=offline, build_num="9", day="2",
+                      date="26.9.30", supplemental_font_sources=(),
+                      passthrough_mother=str(mother), fixture=True)
+            finally:
+                globals()["PRIMARY_URL"], globals()["PRIMARY_SHA256"] = _real_url, _real_sha
+            with zipfile.ZipFile(offline) as archive:
+                # 母版进包就必须带母版的 OFL：改名发布不改许可义务。
+                assert "licenses/MarukoGothic-OFL.txt" in archive.namelist(), \
+                    f"母版进了包却没带它的许可：{sorted(n for n in archive.namelist() if 'licenses/' in n)}"
+                assert not [n for n in archive.namelist() if RETIRED_FONT in n], \
+                    "母版包里混进了已退役字体的成员"
+                fonts_in_zip = sorted(n for n in archive.namelist() if n.startswith("system/fonts/"))
+                # 主字体＝母版字节（改名后的安装副本），直通件不再重复投放一份，
+                # 否则包里会有两份 20 MB 的同一份汉字字件，配置里还会出现两条指同一份的引用。
+                assert f"system/fonts/{mother.name}" not in fonts_in_zip, \
+                    f"母版直通包里重复投放了同一份汉字字件：{fonts_in_zip}"
+                assert f"system/fonts/{PRIMARY_NAME}" in fonts_in_zip, fonts_in_zip
+        assert sum(n.endswith(".ttf") for n in fonts_in_zip) == 1, \
+            f"包内只该有主字体一份（Roboto-Regular.ttf 由安装时软链接生成）：{fonts_in_zip}"
+
+        # 母版包与自研包是同一个产品：id 必须是 selffont。再给直通包另起 selffont-bench
+        # 会让升级变成「新模块 + 停旧模块」，管理器里两套抢配置。
+        mother_zip = tmp / "out" / "mother.zip"
+        build(base=str(base), font=str(regular), output=mother_zip, build_num="7", day="1",
+              fixture=True, date="26.11.1", supplemental_font_sources=(),
+              passthrough_mother=str(mother))
+        with zipfile.ZipFile(mother_zip) as archive:
+            mother_prop = archive.read("module.prop").decode()
+        fields = dict(line.split("=", 1) for line in mother_prop.splitlines() if "=" in line)
+        assert fields["id"] == "selffont", f"母版包 id 必须是 selffont，不能另起旧名：{fields['id']}"
+        assert fields["name"] == "Selffont", f"管理器显示名必须是 Selffont：{fields['name']}"
+        assert fields["versionCode"] == "7", f"不该抬 versionCode：{fields['versionCode']}"
+        assert "selffont-bench" not in mother_prop and "母版直通" not in mother_prop, mother_prop
+        override = tmp / "out" / "override.zip"
+        build(base=str(base), font=str(regular), output=override, build_num="7", day="1",
+              fixture=True, date="26.11.1", supplemental_font_sources=(),
+              passthrough_mother=str(mother), module_id="tmp-override")
+        with zipfile.ZipFile(override) as archive:
+            over_prop = archive.read("module.prop").decode()
+        assert "id=tmp-override" in over_prop, over_prop
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true", help="跑内建自检：不下载、不打包")
+    # 只跑指定的检查项。变异测试要一条一条验，全量一次 25 秒，五次就两分钟起步。
+    parser.add_argument("--only", metavar="名字", help="只跑这一项检查（配合 --check）")
+    parser.add_argument("--passthrough-mother", metavar="TTF",
+                        help="母版直通：把这份 TTF 原样放进包（不改任何轮廓），只用于量基准")
+    parser.add_argument("--module-id", metavar="ID",
+                        help="改写模块 id（默认跟 module.prop，现行是 selffont；不要再写成 selffont-bench）")
+    parser.add_argument("--base", help="基础包 ZIP：本地路径或 URL（默认下载并缓存）")
+    parser.add_argument("--font", metavar="PATH|URL", help="主字体：本地文件或 URL（默认用内置来源）")
+    parser.add_argument("--output", type=Path,
+                        help="产物路径（默认跟版本走：build/selffont-<五段版本>.zip）")
+    parser.add_argument("--build", help="总序号：版本号倒数第一段，同时写进 versionCode（默认读 $SELFFONT_BUILD）")
+    parser.add_argument("--day", help="当日序号：不传就是四段版本 yy.m.d.总序号（默认读 $SELFFONT_DAY）")
+    parser.add_argument("--date", help="版本日期 YY.M.D（默认读 $SELFFONT_DATE）")
+    parser.add_argument("--query-ci", action="store_true",
+                        help="用 gh api 现场取号：总序号=本次 run_number，当日序号按差值锚定法算；"
+                             "不查 git 提交数；取不到就报错停止（不出包、不上传），"
+                             "不与 --build/--day/--date 混用")
+    args = parser.parse_args()
+    if args.check:
+        run_checks(args.only)
+    else:
+        build(base=args.base, font=args.font, output=args.output, build_num=args.build,
+              day=args.day, date=args.date, query=args.query_ci,
+              passthrough_mother=args.passthrough_mother, module_id=args.module_id)
+
+
+@check
+def review_marks():
+    """§19 检讨标记机自检：`tools/mark.py` 的插与验必须同源、且真能抓假。
+
+    这批自检是必要的，因为上一轮「先用 tools/mark.py 实测通过」这句话说了三遍，
+    而那个文件**从来没存在过** —— 工具不接进 --check，就会烂成一句空话。
+    """
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location("mark_probe", ROOT / "tools/mark.py")
+    mk = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mk)
+
+    head = "> 等级：当面记字　字数：10200（tools/mark.py 实测）\n"
+    body = head + "汉字" * 5100               # 篇首等级行 + 10200 汉字
+    marked = mk.insert(body)
+    assert mk.strip_marks(mk.split_head(marked)[1]) == mk.split_head(body)[1], "插标记吃掉了正文"
+    assert [int(x) for x in mk.MARK.findall(marked)] == list(range(100, 10201, 100)), \
+        "标记位置不是每满 100 汉字一枚"
+    ok, problems, line = mk.check(marked)
+    assert ok, f"合规稿被判不合格：{problems}"
+
+    # 六种造假各造一次，必须全部变红（宁可这个自检自己挂，也不许造假蒙过去）
+    cases = {
+        "手改标记": marked.replace("〖200〗", "〖150〗", 1),
+        "删一个汉字（间隔变 99）": marked[:marked.index("汉", 10)] + marked[marked.index("汉", 10) + 1:],
+        "末尾漏标 240 字": marked + "汉字" * 120,
+        "极短稿只有 1 枚标记（不足一万）": mk.insert("汉字" * 150),
+        "无标记裸稿": "汉字" * 90,
+        "删掉首枚标记": marked.replace("〖100〗", "", 1),
+        "标记数虚报（去掉一半）": mk.MARK.sub("", marked[: len(marked) // 2]) + marked[len(marked) // 2:],
+        # 2026-11-27 三条新判据的反例（各有一次事故：part20/21 没篇首、主人罚图不内联）：
+        "篇首缺等级行": mk.insert("汉字" * 5100),
+        "篇首字数虚报": marked.replace("字数：10200", "字数：9999", 1),
+        "提到现存 png 却不内联": marked + "\n见 docs/evidence/2026-11-26-roster-20.png。",
+    }
+    for label, text in cases.items():
+        bad_ok, bad_problems, _ = mk.check(text)
+        assert not bad_ok, f"造假没被抓：{label}"
+    # 内联判据不许过拦：给了 ![…](…) 的现存 png 必须放行
+    good = marked + "\n![roster-20](docs/evidence/2026-11-26-roster-20.png)"
+    good_ok, good_problems, _ = mk.check(good)
+    assert good_ok, f"合规内联被判不合格：{good_problems}"
+    assert "本篇汉字 10200" in line and "末枚〖10200〗" in line, line
+
+
+if __name__ == "__main__":
+    main()
+, source, re.M), \
+        "退役字体名必须显式字面量，禁止拆分拼接规避审计"
     assert all(value in (__doc__ or "") for value in
                ("hhea 1048/−271", "typo 850/−150/200", "usWin 1048/271")), \
         "build.py 模块说明必须记录正式包设备行度量，而非母版源度量"
