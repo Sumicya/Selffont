@@ -52,13 +52,25 @@ case "${1:-install}" in
         [ -d "$DATA_DIR" ] || die "没有目录 $DATA_DIR"
         # 只在首次接入时备份原调试应用；模块升级不得把已被我们设置的 Firefox
         # 覆盖成「原值」。卸载时仅当当前值仍是 Firefox 才恢复，尊重用户后续手动修改。
-        if [ ! -f "$DEBUG_APP_BACKUP" ] && command -v settings >/dev/null 2>&1; then
-            _previous=$(settings get global debug_app 2>/dev/null) || _previous=''
+        if [ ! -f "$DEBUG_APP_BACKUP" ]; then
+            command -v settings >/dev/null 2>&1 ||
+                die "缺少 settings，无法备份调试应用；拒绝留下不可逆的系统状态"
+            _previous=$(settings get global debug_app 2>/dev/null) ||
+                die "无法读取 global debug_app；拒绝接管"
             case "$_previous" in
-                ''|null|"$PKG") _previous=__SELFFONT_NONE__ ;;
+                ''|null) _previous=__SELFFONT_NONE__ ;;
+                "$PKG")
+                    # 若 GeckoView 配置已存在，这是旧版 Selffont 接管的残留；
+                    # 若配置不存在，则 Firefox 可能是用户原本的调试应用，必须保留。
+                    [ -f "$CONFIG" ] && _previous=__SELFFONT_NONE__
+                    ;;
             esac
-            mkdir -p "${DEBUG_APP_BACKUP%/*}" 2>/dev/null
-            printf '%s\n' "$_previous" > "$DEBUG_APP_BACKUP" 2>/dev/null
+            mkdir -p "${DEBUG_APP_BACKUP%/*}" ||
+                die "无法创建调试应用备份目录"
+            printf '%s\n' "$_previous" > "$DEBUG_APP_BACKUP" ||
+                die "无法写入调试应用备份；拒绝接管"
+        elif [ ! -s "$DEBUG_APP_BACKUP" ]; then
+            die "调试应用备份文件为空；拒绝覆盖未知状态"
         fi
         # 先写临时文件再 mv：写到一半失败时不会留下半份 YAML（Gecko 会因解析失败静默不用）。
         tmp="$CONFIG.tmp.$$"
@@ -78,30 +90,43 @@ case "${1:-install}" in
         echo "  退出：sh $0 remove"
         ;;
     remove)
+        _had_config=0
+        [ -f "$CONFIG" ] && _had_config=1
         rm -f "$CONFIG"
         _current=$(settings get global debug_app 2>/dev/null || echo '')
-        if [ "$_current" = "$PKG" ]; then
+        _keep_backup=0
+        if [ -z "$_current" ]; then
+            echo "!!! 无法读取当前 debug_app；保留备份供手动恢复。"
+            _keep_backup=1
+        elif [ "$_current" = "$PKG" ]; then
             if [ -f "$DEBUG_APP_BACKUP" ]; then
                 _previous=$(cat "$DEBUG_APP_BACKUP" 2>/dev/null)
                 case "$_previous" in
                     __SELFFONT_NONE__|'')
-                        am clear-debug-app 2>/dev/null ||
-                            echo "!!! am clear-debug-app 失败（原调试应用未能恢复）"
+                        if ! am clear-debug-app 2>/dev/null; then
+                            echo "!!! am clear-debug-app 失败；保留备份供重试。"
+                            _keep_backup=1
+                        fi
                         ;;
                     *)
-                        am set-debug-app --persistent "$_previous" 2>/dev/null ||
-                            echo "!!! 无法恢复原调试应用 $_previous"
+                        if ! am set-debug-app --persistent "$_previous" 2>/dev/null; then
+                            echo "!!! 无法恢复原调试应用 $_previous；保留备份供重试。"
+                            _keep_backup=1
+                        fi
                         ;;
                 esac
-            else
-                # 旧版安装没有备份文件：只清理由本模块占用的 Firefox 调试应用。
+            elif [ "$_had_config" = 1 ]; then
+                # 旧版安装没有备份文件，但 GeckoView 配置证明该桥接曾被启用。
                 am clear-debug-app 2>/dev/null ||
                     echo "!!! am clear-debug-app 失败（重启后可能还在）"
+            else
+                # 模块可能从未启用 Firefox 桥接；不能清除用户自己的调试应用。
+                echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
             fi
         else
-            echo "调试应用已由用户改为 ${_current:-未知}，不覆盖用户选择。"
+            echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
         fi
-        rm -f "$DEBUG_APP_BACKUP"
+        [ "$_keep_backup" = 0 ] && rm -f "$DEBUG_APP_BACKUP"
         echo "已退出火狐接入，重启火狐后恢复它自己的名单。"
         ;;
     status)
