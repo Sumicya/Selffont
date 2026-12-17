@@ -2626,6 +2626,78 @@ def firefox_bridge():
     assert "module" in (ROOT / "build.py").read_text(encoding="utf-8")
 
 
+
+@check
+def firefox_debug_app_lifecycle():
+    """安装接管调试应用，卸载/手动退出必须恢复原值且不覆盖用户后续修改。"""
+    script = ROOT / "module/firefox.sh"
+    uninstall = ROOT / "module/uninstall.sh"
+    assert script.is_file() and uninstall.is_file(), "Firefox 接入缺少卸载恢复入口"
+
+    with sandbox() as tmp:
+        fake_bin = tmp / "bin"
+        fake_bin.mkdir()
+        data_dir = tmp / "local-tmp"
+        data_dir.mkdir()
+        state = tmp / "debug-app"
+        backup = tmp / "state" / "debug-app.previous"
+
+        settings = fake_bin / "settings"
+        settings.write_text(
+            "#!/bin/sh\n"
+            "[ \"$1\" = get ] && [ \"$2\" = global ] && [ \"$3\" = debug_app ] || exit 2\n"
+            "if [ -s \"$SELFFONT_TEST_DEBUG_APP\" ]; then cat \"$SELFFONT_TEST_DEBUG_APP\"; "
+            "else echo null; fi\n", encoding="utf-8")
+        settings.chmod(0o755)
+        am = fake_bin / "am"
+        am.write_text(
+            "#!/bin/sh\n"
+            "case \"$1\" in\n"
+            "  set-debug-app) for arg in \"$@\"; do last=$arg; done; "
+            "printf '%s\\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "  clear-debug-app) : > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "  *) exit 2 ;;\n"
+            "esac\n", encoding="utf-8")
+        am.chmod(0o755)
+
+        env = {
+            **os.environ,
+            "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
+            "FIREFOX_DATA_DIR": str(data_dir),
+            "FIREFOX_PACKAGE": "org.mozilla.firefox",
+            "SELFFONT_DEBUG_APP_BACKUP": str(backup),
+            "SELFFONT_TEST_DEBUG_APP": str(state),
+        }
+
+        state.write_text("com.example.debugger\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.read_text().strip() == "com.example.debugger"
+        assert (data_dir / "org.mozilla.firefox-geckoview-config.yaml").is_file()
+        removed = sh([str(script), "remove"], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "com.example.debugger", "退出时没有恢复原调试应用"
+        assert not backup.exists() and not (data_dir / "org.mozilla.firefox-geckoview-config.yaml").exists()
+
+        state.write_text("null\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert not state.read_text().strip(), "卸载后仍残留 Firefox 调试应用"
+        assert not backup.exists()
+
+        state.write_text("com.example.debugger\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        state.write_text("com.user.changed\n", encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "com.user.changed", "卸载覆盖了用户后来选择的调试应用"
+        assert not backup.exists()
+
+
 # ---------------------------------------------------------------- 端到端构建 + 自由化 + 信任边界
 
 @check
@@ -2662,7 +2734,7 @@ def build_end_to_end():
         with zipfile.ZipFile(output) as archive:
             members = set(archive.namelist())
             for expected in ("module.prop", "LICENSES.md", "customize.sh",
-                             "skia.sh", "firefox.sh", "geckoview-config.yaml",
+                             "skia.sh", "firefox.sh", "uninstall.sh", "geckoview-config.yaml",
                              "font_fallback.xml", "fonts-insert.xml",
                              "system/fonts/NotoMusic-Regular.ttf", "licenses/NotoMusic-OFL.txt",
                              "system/fonts/P-Regular.ttf",
