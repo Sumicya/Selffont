@@ -2223,7 +2223,8 @@ def fix_latin_kern_allows_ignore_marks():
         order, {0x41: "A", 0x42: "B"}, glyphs, 800, 200,
         {"familyName": "Ignore Marks Fixture", "styleName": "Regular",
          "uniqueFontIdentifier": "Ignore Marks Fixture",
-         "fullName": "Ignore Marks Fixture", "psName": "IgnoreMarksFixture"})
+         "fullName": "Ignore Marks Fixture", "psName": "IgnoreMarksFixture"},
+        hmtx={".notdef": (800, 0), "A": (420, 0), "B": (800, 0)})
     font = TTFont(io.BytesIO(data))
     addOpenTypeFeaturesFromString(
         font, "feature kern { lookupflag IgnoreMarks; pos A B -50; } kern;")
