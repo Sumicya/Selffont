@@ -3053,6 +3053,8 @@ def ci_version_numbering():
     _seven = [_row(n, n) for n in (205, 206, 207, 208, 209, 210, 211)]
     for _r in _seven:
         _r["path"] = ".github/workflows/build.yml"
+    _artifact_runs = _seven + [_row(300, 300)]
+    _artifact_runs[-1]["path"] = ".github/workflows/selffont.yml"
     _artifact_rows = [
         {"id": 1, "name": "build-26.10.27.3.500", "created_at": "2026-10-27T04:00:00Z",
          "expired": False, "workflow_run": {"id": 207}},
@@ -3060,16 +3062,21 @@ def ci_version_numbering():
          "expired": False, "workflow_run": {"id": 205}},
         {"id": 3, "name": "build-26.10.27.5.502", "created_at": "2026-10-27T06:00:00Z",
          "expired": True, "workflow_run": {"id": 211}},
+        {"id": 4, "name": "log-584", "created_at": "2026-10-27T07:00:00Z",
+         "expired": False, "workflow_run": {"id": 211}},
+        {"id": 5, "name": "selffont-26.10.27.2.700", "created_at": "2026-10-27T04:30:00Z",
+         "expired": False, "workflow_run": {"id": 300}},
     ]
-    _owners = _cl.latest_artifact_owners(_artifact_rows, _seven)
-    assert _owners[".github/workflows/build.yml"]["run_id"] == 205, _owners
+    _owners = _cl.latest_artifact_owners(_artifact_rows, _artifact_runs)
+    assert _owners[".github/workflows/build.yml"][0]["run_id"] == 205, _owners
+    assert _owners[".github/workflows/selffont.yml"][0]["run_id"] == 300, _owners
     _keep4, _victims4 = _cl.keep_runs(_seven, 5, 206, "211", {205})
     assert len(_keep4) == 5, f"artifact owner 锚点不能使运行总数超过 5：{_keep4}"
     assert set(_keep4) == {205, 206, 209, 210, 211}, _keep4
     assert {r["id"] for r in _victims4} == {207, 208}, _victims4
     try:
         _cl.latest_artifact_owners(
-            [{"id": 4, "name": "orphan", "created_at": "2026-10-27T07:00:00Z",
+            [{"id": 6, "name": "build-26.10.27.6.503", "created_at": "2026-10-27T07:00:00Z",
               "expired": False, "workflow_run": {"id": 999}}],
             _seven)
         raise AssertionError("缺失 artifact owner 应拒绝清理")

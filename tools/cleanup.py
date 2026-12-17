@@ -17,6 +17,7 @@ import os
 import subprocess
 import sys
 import time
+from ci_version import ARTIFACT_PREFIX
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -142,12 +143,17 @@ def pinned_anchor(rows: list[dict], now: datetime) -> int | None:
 
 
 
-def latest_artifact_owners(artifacts: list[dict], runs: list[dict]) -> dict[str, dict]:
-    """每个工作流最新未过期 artifact 的所属 run；删该 run 会连带删掉版本号源。"""
+def latest_artifact_owners(artifacts: list[dict], runs: list[dict]) -> dict[str, list[dict]]:
+    """每条版本号源前缀最新未过期 artifact 的所属 run；删该 run 会连带删掉版本号源。"""
     by_id = {int(row["id"]): row for row in runs}
-    latest: dict[str, tuple[str, int, int, str]] = {}
+    latest: dict[str, tuple[str, int, int, str, str]] = {}
+    prefixes = tuple(ARTIFACT_PREFIX.values())
     for artifact in artifacts:
         if artifact.get("expired") is True:
+            continue
+        name = str(artifact.get("name") or "")
+        prefix = next((value for value in prefixes if name.startswith(value)), None)
+        if prefix is None:
             continue
         workflow_run = artifact.get("workflow_run") or {}
         raw_owner = workflow_run.get("id")
@@ -156,18 +162,22 @@ def latest_artifact_owners(artifacts: list[dict], runs: list[dict]) -> dict[str,
         try:
             owner_id = int(raw_owner)
         except (TypeError, ValueError) as error:
-            raise ValueError(f"artifact {artifact.get('name')!r} 的所属 run id 无效：{raw_owner!r}") from error
+            raise ValueError(f"artifact {name!r} 的所属 run id 无效：{raw_owner!r}") from error
         owner = by_id.get(owner_id)
         if owner is None:
-            raise ValueError(f"artifact {artifact.get('name')!r} 的所属 run {owner_id} 不在运行清单中；拒绝清理")
+            raise ValueError(f"版本产物 {name!r} 的所属 run {owner_id} 不在运行清单中；拒绝清理")
         path = str(owner.get("path") or "")
         candidate = (str(artifact.get("created_at") or ""), int(artifact.get("id") or 0),
-                     owner_id, str(artifact.get("name") or ""))
-        previous = latest.get(path)
-        if previous is None or candidate[:2] > previous[:2]:
-            latest[path] = candidate
-    return {path: {"run_id": value[2], "name": value[3], "created_at": value[0]}
-            for path, value in latest.items()}
+                     owner_id, name, prefix)
+        previous = latest.get(prefix)
+        # 与 ci_version.latest_artifact 同口径：只按 created_at，时间相同保留 API 列表先出现者。
+        if previous is None or candidate[0] > previous[0]:
+            latest[prefix] = candidate
+    owners: dict[str, list[dict]] = defaultdict(list)
+    for _, _, owner_id, name, prefix in latest.values():
+        path = str(by_id[owner_id].get("path") or "")
+        owners[path].append({"run_id": owner_id, "name": name, "prefix": prefix})
+    return dict(owners)
 
 
 def keep_runs(rows: list[dict], keep: int, anchor_id: int | None, run_id: str,
