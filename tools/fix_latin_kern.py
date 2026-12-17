@@ -249,8 +249,32 @@ def _lookup_pair_value(lookup, first: str, second: str):
     return None
 
 
+def _kern_lookup_flag(font: TTFont) -> int:
+    """返回可由单个追加 lookup 保持的统一跳过语义；混用时拒绝近似。"""
+    feature = _kern_feature(font)
+    lookups = font["GPOS"].table.LookupList.Lookup
+    flags = set()
+    for index in feature.LookupListIndex:
+        if index >= len(lookups):
+            raise ValueError(f"kern feature lookup index 越界：{index}")
+        flag = getattr(lookups[index], "LookupFlag", 0) or 0
+        unsupported = flag & ~0x0008  # 0x0008 = IgnoreMarks
+        if unsupported:
+            raise ValueError(
+                f"kern lookup 含不支持的 LookupFlag=0x{flag:04X}；"
+                "仅支持 IgnoreMarks，拒绝近似字形跳过语义")
+        flags.add(flag)
+    if len(flags) > 1:
+        values = ", ".join(f"0x{x:04X}" for x in sorted(flags))
+        raise ValueError(
+            f"kern feature 混用不同 LookupFlag（{values}）；"
+            "单一追加 lookup 无法同时保持有标记与无标记上下文的匹配语义")
+    return next(iter(flags), 0)
+
+
 def read_kern(font: TTFont, pairs: set[tuple[str, str]]) -> dict:
     """只读取 kern feature 实际引用的 lookup；多个 lookup 的调整量累加。"""
+    _kern_lookup_flag(font)
     feature = _kern_feature(font)
     lookups = font["GPOS"].table.LookupList.Lookup
     out = {}
@@ -271,6 +295,7 @@ def read_kern(font: TTFont, pairs: set[tuple[str, str]]) -> dict:
 def write_kern(font: TTFont, targets: dict, old: dict) -> int:
     """保留原 GPOS，只追加一个包含差值的 PairPos lookup。"""
     feature = _kern_feature(font)
+    lookup_flag = _kern_lookup_flag(font)
     increments = {}
     for pair, target in targets.items():
         delta = int(round(target - old.get(pair, 0)))
@@ -282,7 +307,7 @@ def write_kern(font: TTFont, targets: dict, old: dict) -> int:
     gpos = font["GPOS"].table
     lookup = ot.Lookup()
     lookup.LookupType = 2
-    lookup.LookupFlag = 0
+    lookup.LookupFlag = lookup_flag
     lookup.SubTable = [_to_format1(increments, font)]
     lookup.SubTableCount = 1
     lookup_index = len(gpos.LookupList.Lookup)
