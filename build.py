@@ -2195,7 +2195,7 @@ def fix_latin_kern_allows_ignore_marks():
          "fullName": "Ignore Marks Fixture", "psName": "IgnoreMarksFixture"})
     font = TTFont(io.BytesIO(data))
     addOpenTypeFeaturesFromString(
-        font, "feature kern { lookupflag IgnoreMarks; pos A B -50; } kern;")
+        font, "feature kern { lookupflag IgnoreMarks; pos A B -500; } kern;")
 
     with tempfile.TemporaryDirectory(prefix="selffont-kern-ignore-marks-") as tmp:
         source = Path(tmp) / "before.ttf"
@@ -2207,6 +2207,54 @@ def fix_latin_kern_allows_ignore_marks():
             capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert output.is_file(), "IgnoreMarks 被支持但没有输出字体"
+        result_font = TTFont(output)
+        feature = next(
+            row.Feature for row in result_font["GPOS"].table.FeatureList.FeatureRecord
+            if row.FeatureTag == "kern")
+        index = feature.LookupListIndex[-1]
+        appended = result_font["GPOS"].table.LookupList.Lookup[index]
+        assert appended.LookupFlag == 0x0008, (
+            f"增量 lookup 必须继承 IgnoreMarks，实际 0x{appended.LookupFlag:04X}")
+
+
+
+@check
+def fix_latin_kern_rejects_mixed_lookup_flags():
+    """多个 kern lookup 的标记跳过语义不一致时，单个差值 lookup 无法忠实补偿。"""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    order = [".notdef", "A", "B"]
+    glyphs = {name: box(0, 0, 400, 700) for name in order}
+    data = _simple_font(
+        order, {0x41: "A", 0x42: "B"}, glyphs, 800, 200,
+        {"familyName": "Mixed Lookup Flags Fixture", "styleName": "Regular",
+         "uniqueFontIdentifier": "Mixed Lookup Flags Fixture",
+         "fullName": "Mixed Lookup Flags Fixture", "psName": "MixedLookupFlagsFixture"})
+    font = TTFont(io.BytesIO(data))
+    addOpenTypeFeaturesFromString(font, """
+        lookup with_marks {
+            lookupflag IgnoreMarks;
+            pos A B -500;
+        } with_marks;
+        lookup adjacent_only {
+            pos B A -500;
+        } adjacent_only;
+        feature kern {
+            lookup with_marks;
+            lookup adjacent_only;
+        } kern;
+    """)
+
+    with tempfile.TemporaryDirectory(prefix="selffont-kern-mixed-flags-") as tmp:
+        source = Path(tmp) / "before.ttf"
+        output = Path(tmp) / "after.ttf"
+        font.save(source)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "fix_latin_kern.py"),
+             str(source), "-o", str(output), "--min-ink", "40", "--grid", "1"],
+            capture_output=True, text=True)
+        assert result.returncode != 0, "混用 LookupFlag 时必须拒绝处理"
+        assert "混用不同 LookupFlag" in result.stderr, result.stderr
 
 
 # ---------------------------------------------------------------- 投放配置里的 emoji 字件引用
