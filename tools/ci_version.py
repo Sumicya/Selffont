@@ -172,7 +172,8 @@ def restamp_module_prop(zip_path: str | os.PathLike, prop_text: str) -> None:
 def latest_artifact(repo: str, prefix: str) -> dict | None:
     """号源只认产物名：取该前缀最新（created_at 最大）的一个产物，返回 {id, name, created_at}。"""
     rows = gh_json(f"repos/{repo}/actions/artifacts?per_page=100", "artifacts")
-    mine = [row for row in rows if str(row.get("name", "")).startswith(prefix)]
+    mine = [row for row in rows
+            if str(row.get("name", "")).startswith(prefix) and row.get("expired") is not True]
     if not mine:
         return None
     newest = max(mine, key=lambda row: str(row.get("created_at") or ""))

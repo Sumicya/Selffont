@@ -2974,6 +2974,24 @@ def ci_version_numbering():
     assert parse_artifact_version(f"build-{today}.3.500.7", "build-") is None, "六段拒绝"
     assert parse_artifact_version("build-26.13.1.1.1", "build-") is None, "13 月拒绝"
 
+    # 过期 artifact 不再是可用号源；最新未过期产物优先，全部过期时按无产物处理。
+    _saved_gh_json = _ci_version.gh_json
+    try:
+        _ci_version.gh_json = lambda endpoint, key: [
+            {"id": 10, "name": "build-26.10.27.9.509",
+             "created_at": "2026-10-27T09:00:00Z", "expired": True},
+            {"id": 9, "name": "build-26.10.27.8.508",
+             "created_at": "2026-10-27T08:00:00Z", "expired": False},
+        ]
+        assert latest_artifact("probe/probe", "build-")["id"] == 9
+        _ci_version.gh_json = lambda endpoint, key: [
+            {"id": 10, "name": "build-26.10.27.9.509",
+             "created_at": "2026-10-27T09:00:00Z", "expired": True},
+        ]
+        assert latest_artifact("probe/probe", "build-") is None
+    finally:
+        _ci_version.gh_json = _saved_gh_json
+
     # —— decide_version：内容不变重用整号；变了才涨当日号；总序号一律最新总序号＋1。 ——
     prev = (today, "3", "500")
     # 1) 无产物：当日号和总序号都从 1 起——没有任何「当前运行号」参与。
