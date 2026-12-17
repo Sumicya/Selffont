@@ -4406,7 +4406,12 @@ def repo_constants():
     for stale in ("881/−120", "974/−216", "885/−220", "883/−216", "881/−217",
                   "930/−250", "1322/−549"):
         assert stale not in readme, f"README 还写着已撤销的行距旧数 {stale}"
-    assert "母版原生" in readme, "README 没写现行口径：行度量照母版原生"
+    assert all(value in readme for value in ("hhea 1048/−271", "typo 850/−150/200",
+                                                "usWin 1048/271")), \
+        "README 未准确记录当前设备行度量基线"
+    assert "不是通用 Android 默认值" in readme, "README 未说明行度量是设备实测值"
+    assert all(name in readme for name in ("font_fallback*.xml", "fonts_base.xml", "fonts_ule.xml")), \
+        "README 未列全安装器实际探测的配置文件"
     assert "CI 只做校验" not in readme, "README 还写 CI 只做校验：包是 CI 出的"
 
 
@@ -4749,8 +4754,8 @@ def workflow_format():
                 assert str(with_.get("retention-days")) == "5", \
                     f"{path.name}: 母版产物 retention-days 必须是 5（30 天太占，Actions 产物总量上限 5 个）"
 
-        # 直通件出包自 2026-12-11 起不再盖行框；验收一条也不许弱：
-        # 主体字件 hhea/typo/usWin/head/fsSelection 全部照母版原生，改过的只有名字表和空壳 cmap。
+        # 直通件同样盖成设备行度量；字形轮廓、非空映射、可变轴、head 与 fsSelection 保持。
+        # 空白映射按回退链规则清理，拉丁／希腊／西里尔 hmtx 允许侧距重算。
         if stem == "build":
             verify = [step for step in (data.get("jobs") or {}).get("build", {}).get("steps", [])
                       if "验收" in str(step.get("name", ""))]
@@ -5260,14 +5265,15 @@ def font_visibility():
 
 @check
 def passthrough_font():
-    """母版直通：轮廓、cmap、hmtx 一个点都不许动；只允许改了名字表和（空白映射剪除的）cmap。
+    """母版直通件：保留轮廓、非空 cmap 映射、可变轴与 head/fsSelection；按规则剪空白映射。
 
     ★ 2026-11-10 判据改了，写清为什么：
-      原判据是「包里字件 sha256 必须等于源文件」——那等于**禁止**任何改动（含改名）。
-      出包已停汉字平移，2026-12-11 起行距手术整份撤销。
-      直通件只允许改了名字表和（为了回退链健康）空白映射，hhea/typo/usWin/head/fsSelection 照母版原生。
-      判据：glyph_signature + hmtx 逐字相等、行度量五项照母版等值。
-      另外断言配置里**不许**出现 name+lang 混合节点（原厂 192 个 family 里这种写法是 0 个）。
+      原判据是「包里字件 sha256 必须等于源文件」——那等于禁止任何改动（含改名）。
+      当前出包会重算拉丁／希腊／西里尔 advance，并将 hhea/typo/usWin 盖成设备 STOCK_* 基线；
+      CJK advance、轮廓与非空映射保持，head bbox 与 fsSelection 保持母版值。
+      判据：glyph_signature 保留轮廓和非空映射；hmtx 只允许拉丁／希腊／西里尔侧距变化；
+      hhea/typo/usWin 必须等于 STOCK_*；head bbox/fsSelection 必须等于母版。
+      另外断言配置里不许出现 name+lang 混合节点（原厂 192 个 family 里这种写法是 0 个）。
     """
     with tempfile.TemporaryDirectory() as tmp_name:
         tmp = Path(tmp_name)
@@ -5286,7 +5292,7 @@ def passthrough_font():
             member = f"system/fonts/{mother.name}"
             assert member in archive.namelist(), sorted(archive.namelist())
             packed = archive.read(member)
-            # 轮廓 / cmap / 家族名 / 可变轴：逐项相等（这是「一个点都不许动」）
+            # 轮廓 / 非空 cmap 映射 / 可变轴逐项保留；名字表按 OFL 改名，空白映射按规则剪除。
             assert_glyphs_preserved(mother.read_bytes(), packed)
             # 字宽：只有拉丁/希腊/西里尔区允许变（fit_latin_advance），其它区逐字相同
             assert_advance_only_latin(mother.read_bytes(), packed)
