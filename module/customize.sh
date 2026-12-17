@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# KernelSU 安装脚本。自由化：没有平台闸门——任何 Android、任何厂商、任何管理器都放行。
+# Magisk / KernelSU 安装入口；不做平台硬拦截，实际生效取决于设备字体配置与挂载能力。
 # 在未测试设备上安装是你自己的选择；唯一的硬要求是包里得有打包好的字体（见 build.py）。
 command -v ui_print >/dev/null 2>&1 || ui_print() { echo "$1"; }
 command -v abort >/dev/null 2>&1 || abort() { echo "!!! $1" >&2; exit 1; }

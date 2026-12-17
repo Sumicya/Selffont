@@ -36,8 +36,8 @@
     },
     {
       "path": "module",
-      "why": "shell 脚本只做了「只写不读的变量」这一类检查，其他死代码形态（无人调用的函数、不再被引用的分支）没做。",
-      "limit": "脚本里失效的分支会一直留着；本仓的替代手段是 build.py 里针对具体脚本的正面断言（例如 hotswap 只许 status/panic）。"
+      "why": "模块安装入口实现 Magisk / KernelSU 的通用钩子；开机守卫按 boot_id 去重模块脚本与 post-fs-data.d 手工副本，停用标记写入模块目录。shell 夹具与 CI 覆盖关键路径。当前仅 Android 16 / OnePlus / KernelSU 真机验证。",
+      "limit": "Magisk 运行时尚无真机验收；纯 AOSP 字体配置发现与非 KernelSU 挂载路径仍待设备验证。Shell 脚本只做有限静态分析，manager 生命周期和属性服务行为仍需实机复核。"
     },
     {
       "path": "build.py",

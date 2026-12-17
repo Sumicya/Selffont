@@ -236,7 +236,7 @@ if [ "$n" -gt "$MAX" ]; then
     #     MAX=2 → 第 3 次开机停用（真机实测过）
     #   改成 -ge 就变成「第 1 次开机就停用」——**好机器正常开机一次也被关掉**。
     #   我自己改错过一次，夹具当场打回：count=1 且 disable=有。
-    # 停用是 KernelSU 的官方机制（模块目录下一个叫 disable 的空文件），可逆：
+    # 停用标记是模块管理器识别的机制（模块目录下的 disable 空文件），可逆：
     # 主人把那个文件删掉、重启，模块就回来。
     [ -n "$MODDIR" ] && : > "$MODDIR/disable" 2>/dev/null
     if [ -n "$MODDIR" ]; then
