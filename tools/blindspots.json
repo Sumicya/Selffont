@@ -53,8 +53,8 @@
     },
     {
       "path": "tools/fix_latin_kern.py",
-      "why": "CI 合成夹具覆盖 PairPos Format 1/2、class 0、多 lookup 求和、ExtensionPos 包装、原始 lookup 与非 kern feature 保留、追加差值 lookup，以及非零 Value1.XPlacement 等非 XAdvance 分量的 fail-closed 拒绝。",
-      "limit": "几何目标仍由 10-unit 横向 band 采样与顶点距离近似，不是连续曲线的精确最短距离；非默认可变轴实例和复杂 LookupFlag 交互尚未独立验证。当前母版为静态字体。"
+      "why": "唯一 GPOS kern 写入器只读取 kern feature 的 PairPos Format 1/2 与 ExtensionPos，并把多个 lookup 的 XAdvance 累加；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除 dist/mark/mkmk 等其他 feature。非零 LookupFlag 与非 XAdvance ValueRecord 分量均 fail closed。CI 覆盖 Format 1/2、默认 class 0、多 lookup、ExtensionPos、原 lookup/其他 feature 保留、有效墨隙恢复，以及不支持字段拒绝。",
+      "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；非默认可变轴实例尚未独立验证。含非零 LookupFlag 的 kern lookup 当前明确拒绝，而非近似模拟。"
     }
   ]
 }
