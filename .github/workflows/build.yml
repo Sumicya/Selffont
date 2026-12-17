@@ -1,102 +1,381 @@
-name: Build
+# 母版工作流：只出 build-<五段版本>。汉字轮廓不平移；拉丁收侧距；行度量盖成设备原生（hhea 1048/−271、typo 850/−150、usWin 1048/271；2026-12-13 真机根因）。
+# 只上传 Actions artifact（5 天）：不发 Release、不打 tag、不建直链——发版是手工动作。★ 12-12：dispatch 增 decouple_test／inkcenter_test 两个实验开关（push 路径不变；inkcenter＝hhea/typo 1000/−300，不切墨，图标/文字对齐对照）。
+name: build
+
 on:
   push:
-  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'lsp/**'
+      - 'LICENSE'
+      - '.gitignore'
   workflow_dispatch:
-permissions:
-  contents: read
-  actions: read          # 只为读本工作流的运行历史算版本号,不写
+    inputs:
+      decouple_test:
+        description: '出解耦测试包（hhea 880/−120 + USE_TYPO_METRICS + usWin 1322/549，行距手术，仅供真机对照）'
+        type: boolean
+        default: false
+      inkcenter_test:
+        description: '出 ink-centered 测试包（hhea/typo 1000/−300 + USE_TYPO_METRICS，不切墨，仅供图标/文字对齐真机对照）'
+        type: boolean
+        default: false
+      linebox_test:
+        description: '出 linebox 测试包（hhea/typo 974/−216，不开 USE_TYPO；2026-11-27 真机判「过」的档，行距 1.190em）'
+        type: boolean
+        default: false
+      bboxcenter_test:
+        description: '出 bboxcenter 测试包（只改 head −266/1051：框高 1317 不变、框心 392.5；hhea 不动）'
+        type: boolean
+        default: false
+      bboxstock_test:
+        description: '出 bboxstock 测试包（head 照抄原厂 −271/1056：框高 1327、框心 392.5；hhea 不动）'
+        type: boolean
+        default: false
+      hcenter_test:
+        description: '出 hcenter 居中测试包（hhea/typo 1048/−303：框心 372.5 对齐墨心 376.5，行高 1351）'
+        type: boolean
+        default: false
+
+env:
+  SEGMENTS: '5'
+  CLEANUP_APPLY: 'true'
+  MOTHER_SHA256: 'e3709389bce13fa75af28cc2370b6175520d97f74dfbf3894ca24838f47241b7'
+  MOTHER_NAME: 'MarukoGothicCJKsc-Regular.ttf'
+  MOTHER_REF: '97e9dd4'
+
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: selffont-build
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Selfcheck / build / upload artifact
-    runs-on: ubuntu-24.04   # 钉住版本,不用 ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: 准备 Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: '3.14'
-      - name: Install fonttools
+      - name: 恢复 pip 缓存
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: 恢复字体缓存
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: build/cache
+          key: fonts-v1-${{ runner.os }}
+          restore-keys: fonts-v1-
+      - name: 安装字体工具
         run: python -m pip install -r requirements.txt
-      - name: Selfcheck (packager, metric normalization, module scripts)
-        run: python build.py --check
-      # 版本号在这一处算定(build.py --query-github 现场查本工作流的运行历史),产物名跟着版本走。
-      - name: Build (version stamped)
+      - name: 内建自检
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          if ! python build.py --check 2>&1 | tee build/check.log; then
+            tail -n 20 build/check.log | sed 's|^|::error file=build.py::|'
+            exit 1
+          fi
+      - name: 取自母版原始字节
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python build.py --query-github
-      - name: Stage artifact name (Selffont-<版本>)
         run: |
-          zip_file=$(basename "$(find build -maxdepth 1 -name 'Selffont*.zip' -print -quit)")
-          test -n "$zip_file"
-          ls -l "build/$zip_file"
-          echo "ARTIFACT_NAME=${zip_file%.zip}" >> "$GITHUB_ENV"
-      # CI 出包(不是发版):push 与 PR 都照传,名 = <项目名>-<版本>,留 5 天兜底;
-      # 上传用 runner 自带令牌,不需要写权限。Release / tag / 正式 asset 一概不碰。
-      - name: Upload module zip (Actions artifact)
-        uses: actions/upload-artifact@v7
+          set -euo pipefail
+          mkdir -p build work
+          gh api "repos/max32002/maruko-gothic/contents/CJK%20SC/${MOTHER_NAME}?ref=${MOTHER_REF}" \
+            -H "Accept: application/vnd.github.raw" > "work/${MOTHER_NAME}"
+          sum=$(sha256sum "work/${MOTHER_NAME}" | cut -d' ' -f1)
+          echo "尺寸 $(stat -c%s "work/${MOTHER_NAME}") B  sha256 $sum"
+          [ "$sum" = "$MOTHER_SHA256" ] || {
+            echo "母版字节与钉子不符：母版可能已换包，先核对再出包。" >&2
+            exit 1
+          }
+      - name: 拉丁侧距与字偶距（只动拉丁，汉字一个点不动）
+        run: |
+          set -euo pipefail
+          # 母版的拉丁侧距过宽、kern 也坏（39,171 条里有一批是压穿的，`Fu` 的墨距
+          # 实测 112 而包围盒报 501）。侧距：拉丁 0x20–0x024F 加西里尔 0x0400–0x052F
+          # （空轮廓的 U+0020/U+00A0 固定 0.25em=250，不跟 scale 走；U+2002 半身、U+2003/U+3000 满身）；
+          # kern：拉丁 0x41–0x7A 加 А–я / Ёё。р/у 与 p/y 同形，不能只收拉丁。
+          #   slim_mother  --scale 0.60   只改侧距/冗余轮廓点，不写 GPOS
+          #   fix_latin_kern --min-ink 34 唯一的 GPOS 写入器：只向 kern feature 追加 XAdvance 差值，
+          #                       补齐无原始 PairPos 记录但实测过紧的拉丁字对；其他 feature 不动
+          # 汉字（advance 恒 1000 的全角字）在 slim_mother 里被 LATIN_MAX 挡住，
+          # 一个都不碰。汉字定位（hpos/vpos）已停：比字等问题留给 Selfrounds。
+          mkdir -p work/latin work/kern
+          python tools/slim_mother.py "work/${MOTHER_NAME}" \
+            -o "work/latin/${MOTHER_NAME}" --scale 0.60 | tee build/latin.md
+          python tools/fix_latin_kern.py "work/latin/${MOTHER_NAME}" \
+            -o "work/kern/${MOTHER_NAME}" --min-ink 34 | tee -a build/latin.md
+          cp build/latin.md "$GITHUB_STEP_SUMMARY"
+      - name: 去掉挂在字形外的碎块
+        run: |
+          set -euo pipefail
+          # 母版在 5 个字外面各溅了一颗 8–9 点的碎块（日 论 攺 䐴 饦），屏幕上就是
+          # 「日 右上角多一个小点」。判据：8–9 点 + 尺寸 30–80 单位 + 与最近轮廓的
+          # 空隙 0.5–40 单位。全库扫描只有这 5 个命中，其它 33,884 个字形一个点不动。
+          mkdir -p work/stray
+          python tools/drop_stray_ring.py "work/kern/${MOTHER_NAME}" \
+            -o "work/stray/${MOTHER_NAME}" | tee build/stray.md
+          cp build/stray.md "$GITHUB_STEP_SUMMARY"
+      - name: 行度量实验包（仅测试包）
+        # ★ 2026-12-12 主人令「a」：解耦测试包——只在手动触发勾选 decouple_test 时执行。
+        #   hhea 1160/−288 → 880/−120（默认高度解耦）；typo 照母版（本就是 880/−120）；
+        #   usWin 1160/288 → 1322/549（覆盖 head 墨迹 −549/1322）；fsSelection |= USE_TYPO_METRICS。
+        #   轮廓／cmap／head／advance 一律不动；产物仅供 QS WiFi 卡「已连接」和天气组件行真机对照。
+        # ★ 2026-12-12 追加 inkcenter_test：hhea/typo → 1000/−300（行盒中心对齐数字 ink 中心）；
+        #   usWin/head/轮廓不动，不切墨；fsSelection |= USE_TYPO_METRICS；
+        #   产物仅供 Bilibili 推荐行图标 vs 文字墨迹对齐真机对照。
+        # ★ 2026-12-14 追加 linebox_test：hhea/typo → 974/−216，**不开 USE_TYPO**。
+        #   主人点名「974/−216 出包」。这是 2026-11-27 真机判「过」的档（框心 380.5
+        #   ≈ 墨心 377.4），后经 588bc30 整份重写撤销、3465cdc 换成设备原生 1048/−271。
+        #   usWin/head/轮廓／cmap／advance 一律不动；不切墨（墨顶 883 ≤ 974，g 尾 −216 ≥ −216）。
+        # ★ 2026-12-14 追加 bboxcenter_test／bboxstock_test：只改 head.yMin/yMax，hhea／typo 不动。
+        #   bboxcenter → −266/1051（框高 1317 保持，框心 398.5 → 392.5，最小改动）
+        #   bboxstock  → −271/1056（框高 1327、框心 392.5，照抄原厂）
+        #   两个子档合起来是 head 侧唯一能动的字段的最后读数。
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true' || github.event.inputs.bboxcenter_test == 'true' || github.event.inputs.bboxstock_test == 'true' || github.event.inputs.hcenter_test == 'true')
+        run: |
+          set -euo pipefail
+          VARIANT=decouple
+          if [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; then VARIANT=inkcenter; fi
+          if [ "${{ github.event.inputs.linebox_test }}" = "true" ]; then VARIANT=linebox; fi
+          if [ "${{ github.event.inputs.bboxcenter_test }}" = "true" ]; then VARIANT=bboxcenter; fi
+          if [ "${{ github.event.inputs.bboxstock_test }}" = "true" ]; then VARIANT=bboxstock; fi
+          if [ "${{ github.event.inputs.hcenter_test }}" = "true" ]; then VARIANT=hcenter; fi
+          mkdir -p work/decouple build
+          python tools/decouple_metrics.py "work/stray/${MOTHER_NAME}" \
+            --variant "$VARIANT" \
+            -o "work/decouple/${MOTHER_NAME}" | tee build/decouple.md
+          cp build/decouple.md "$GITHUB_STEP_SUMMARY"
+      - name: 出包（母版汉字不平移，拉丁收侧距）
+        env:
+          # 实验变体（*_test 开关之一）已经带着 decouple_metrics.py 写好的行度量，
+          # build.py 读到 true 就不再把 hhea／typo 盖回设备原生。
+          # 2026-12-14 教训：linebox 变体因此被盖回 1048/−271，真机读数「没有变化」。
+          DECOUPLE_TEST: ${{ (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true' || github.event.inputs.bboxcenter_test == 'true' || github.event.inputs.bboxstock_test == 'true' || github.event.inputs.hcenter_test == 'true') && 'true' || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # ★ 2026-12-12：push 构建源件是母版原生直通件；仅 workflow_dispatch 勾选 decouple_test
+          #   或 inkcenter_test 时源件换成对应实验件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
+          #   验收步骤不区分来源，由 DECOUPLE_TEST 标志切换待比对的源件。
+          SRC="work/stray/${MOTHER_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ] || [ "${{ github.event.inputs.linebox_test }}" = "true" ] || [ "${{ github.event.inputs.bboxcenter_test }}" = "true" ] || [ "${{ github.event.inputs.bboxstock_test }}" = "true" ] || [ "${{ github.event.inputs.hcenter_test }}" = "true" ]; }; then
+            SRC="work/decouple/${MOTHER_NAME}"
+          fi
+          echo "SRC=${SRC}"
+          # ★ 2026-11-27 诊断通道：CI 日志域名（results-receiver.actions.githubusercontent.com
+          #   与 blob.core.windows.net）不在本会话沙箱白名单，run view --log 与 artifact
+          #   内容都读不到，唯一能读到的是 check-runs 的 annotations。于是失败时把
+          #   traceback 末 5 行和基包状态写成 ::error:: annotation，下次 failure 时
+          #   `gh api .../check-runs/<id>/annotations` 就能拿到真因。
+          #   背景：run 45698525799 failure 于本步骤，而我「cache 无 base.zip → 下载 EOF」
+          #   的归因被 actions/caches 反证（fonts-v1-Linux 188 MB 含 base.zip），真因未知。
+          # ★ §13 号源＝产物内容（去号 sha256）：取号在 build.py --query-ci 内部完成
+          #   （先出不带号的包 → 内容哈希定号 → 盖戳回写），不读运行历史。
+          if ! python build.py --passthrough-mother "$SRC" --query-ci \
+            --module-id selffont --output build/pkg.zip 2>build/err.log; then
+            tail -n 5 build/err.log | sed 's|^|::error file=.github/workflows/build.yml::|'
+            python - <<'PY' || true
+          import os, zipfile
+          p = "build/cache/base.zip"
+          if os.path.exists(p):
+              z = zipfile.ZipFile(p)
+              names = sorted(z.namelist())
+              print(f"::error file=.github/workflows/build.yml::base.zip 存在 {os.path.getsize(p)} B "
+                    f"{len(names)} 成员 前12={names[:12]}")
+          else:
+              print("::error file=.github/workflows/build.yml::base.zip 不存在（cache 未含）")
+          PY
+            exit 1
+          fi
+          # 版本由包内 module.prop 读出，产物名跟包走（§2：对不上以产物为准）。
+          ver=$(unzip -p build/pkg.zip module.prop | sed -n 's/^version=//p')
+          name="build-${ver}"
+          mv build/pkg.zip "build/${name}.zip"
+          echo "NAME=${name}" >> "$GITHUB_ENV"
+          echo "VERSION=${ver}" >> "$GITHUB_ENV"
+          echo "产物名 ${name}"
+      - name: 解包为可直刷目录
+        run: |
+          set -euo pipefail
+          rm -rf build/root
+          unzip -oq "build/${NAME}.zip" -d build/root
+          test -f build/root/module.prop
+          test -f build/root/customize.sh
+          ver=$(sed -n 's/^version=//p' build/root/module.prop)
+          # 产物名与包内 module.prop 的 version 必须同一串（§2：对不上以产物为准）。
+          test "$ver" = "$VERSION" || { echo "::error::包内 version=${ver} 与文件名段 ${VERSION} 不一致"; exit 1; }
+          echo "产物名 ${NAME}"
+      - name: 验收（汉字不平移、拉丁侧距、行度量）
+        run: |
+          set -euo pipefail
+          DECOUPLE_TEST=false
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ] || [ "${{ github.event.inputs.linebox_test }}" = "true" ] || [ "${{ github.event.inputs.bboxcenter_test }}" = "true" ] || [ "${{ github.event.inputs.bboxstock_test }}" = "true" ] || [ "${{ github.event.inputs.hcenter_test }}" = "true" ]; }; then
+            DECOUPLE_TEST=true
+          fi
+          export DECOUPLE_TEST
+          python - <<'PY' 2>&1 | tee build/verify.md
+          import hashlib, io, os, statistics, sys, traceback, zipfile
+          from fontTools.ttLib import TTFont
+
+          # 失败原因必须能读回来：沙箱拉不到 Actions 原始日志（blob.core.windows.net
+          # 被挡），但 `::error::` 会进 check-runs 的 annotations，那条走 API 能读。
+          # 不改脚本结构，只挂一个 excepthook，异常时把最后三行打成 annotation。
+          def _report(exc_type, exc, tb):
+              lines = traceback.format_exception(exc_type, exc, tb)
+              tail = "".join(lines[-3:]).replace("\n", " | ")
+              print(f"::error::{tail[:900]}", file=sys.stderr)
+          sys.excepthook = _report
+
+          name, mother = os.environ["NAME"], os.environ["MOTHER_NAME"]
+          raw = open(f"build/{name}.zip", "rb").read()
+          with zipfile.ZipFile(f"build/{name}.zip") as z:
+              # 主字体进包时是**改名后的安装副本**（Selffont-…），不沿用母版原名：
+              # 设备 /system/fonts 里可能本来就有同名文件，同名会让「哪份在跑」说不清。
+              # 所以这里按「包里唯一那份带 Maruko 的字件」取，并断言行件名确实是安装名。
+              _hits = [n for n in z.namelist()
+                       if n.startswith("system/fonts/") and "Maruko" in n.rsplit("/", 1)[-1]]
+              assert len(_hits) == 1, f"包里带 Maruko 的字件应该正好一份，实际 {_hits}"
+              assert _hits[0].rsplit("/", 1)[-1].startswith("Selffont-"), \
+                  f"安装副本没改名：{_hits[0]}（与母版原名相同会让设备上的同名文件互相顶掉）"
+              packed = z.read(_hits[0])
+              prop = z.read("module.prop").decode()
+              fonts = [n for n in z.namelist() if n.startswith("system/fonts/")]
+
+          # ★ 2026-12-12：push 构建照 12-13 口径验包（行度量＝设备原生基线）；仅 dispatch 勾选
+          #   decouple_test 时，包内字件应等于解耦形态——待比对源件换成 work/decouple/。
+          #   轮廓／cmap 基准仍是 work/ 下的原版母版（解耦只动行度量表，轮廓一字节不变）。
+          import build
+          _verify_src = os.path.join("work", "decouple", mother) if os.environ.get("DECOUPLE_TEST") == "true" \
+              else os.path.join("work", mother)
+          # ★ 2026-12-14：`keep_line_metrics` 必须跟出包那一步取同一个值。
+          #   漏传时实验包会在「hhea 应等于设备原生 (1048, -271, 0)，实际 (974, -216, 0)」
+          #   上炸——产物对、验收错，等于白出一包。run 49252527869 就是这么失败的。
+          build.verify_packaged_metrics(
+              packed, _verify_src,
+              keep_line_metrics=os.environ.get("DECOUPLE_TEST") == "true")
+
+          before = TTFont(os.path.join("work", mother))
+          after = TTFont(io.BytesIO(packed))
+          cmap = before.getBestCmap()
+          gb, ga = before["glyf"], after["glyf"]
+          hb, ha = before["hmtx"], after["hmtx"]
+
+          def cjk(cp): return 0x4E00 <= cp <= 0x9FFF or 0x3400 <= cp <= 0x4DBF
+
+          # ★ 2026-11-24：这 5 个字的轮廓**故意**变了（删掉母版溅在字形外的碎块，
+          #   见 tools/drop_stray_ring.py）。它们是已知的、逐一核实过的例外，
+          #   必须在这里点名，不能把判据整体放松 —— 否则「不许改形状」就形同虚设。
+          # ★ 2026-11-27 追加 15 个：drop_stray_ring 新增「分支二」判据（整条轮廓落在
+          #   字身框外 + 尺寸 30–80 + 占比 ≤2%）后全库命中。主人指出「谚」左下角那颗；
+          #   同判据扫出同类 14 个。其中 12 个删碎块后整体 bbox 不变（dx=dy=0，本断言
+          #   不触发），㓰/锂/鶌 三个 yMin 会抬 8/31/5 单位而触发，故 15 个全部点名。
+          # ★ 名单用**码位字面量**写，不写汉字字面：扩展 A 生僻字在编辑传输中两次
+          #   丢失成空字符串（19 元素、断言在 U+4434 上炸三次）。码位是 ASCII 不会丢。
+          STRAY_DROPPED = {chr(c) for c in (
+              0x65E5, 0x8BBA, 0x653A, 0x4434, 0x9966,
+              0x34F0, 0x3B35, 0x3BA3, 0x497B, 0x58AB,
+              0x5DFD, 0x6300, 0x698B, 0x7468, 0x7506,
+              0x8B1C, 0x8C1A, 0x94BE, 0x9502, 0x9D8C,
+              # ★ 2026-12-05 分支三 8 个：c7c60c2 验收死在 U+34EA 点数 146→137。
+              0x34EA, 0x4980, 0x74F4, 0x8BA9, 0x8C26,
+              0x949B, 0x949C, 0x949F)}
+          # ★ 2026-11-27 真因闭环（check-runs annotations 读到的 AssertionError）：
+          #   上一版名单在编辑时漏掉 䐴  㮣  甆 五字（写成空字符串），于是
+          #   run 45732170513 / 45733198357 / 45734332009 连续三次死在
+          #   「U+4434 的点数从 230 变成 221，且不在已批准的碎块清理名单里」。
+          #   空字符串进集合不报错、只让断言在真机字上炸 —— 与 DEVICE_PROVIDED_FONTS
+          #   空集合是同一类事故（声明与内容不符）。此后名单改动必须跑下面的本地核对。
+          assert len(STRAY_DROPPED) == 28 and "" not in STRAY_DROPPED, "碎块名单漏字或含空串"
+
+          shifted = bad_adv = 0
+          for cp, gname in cmap.items():
+              if not cjk(cp):
+                  continue
+              b, a = gb[gname], ga[gname]
+              if b.numberOfContours <= 0:
+                  continue
+              if chr(cp) in STRAY_DROPPED:
+                  continue
+              dx = round(a.xMin - b.xMin)
+              dy = round(a.yMin - b.yMin)
+              if dx or dy:
+                  shifted += 1
+              if hb[gname][0] != ha[gname][0]:
+                  bad_adv += 1
+          assert shifted == 0, f"{shifted} 个汉字被平移了（汉字定位已停）"
+          assert bad_adv == 0, f"{bad_adv} 个字的 advance 变了"
+
+          cjk_glyphs = [cmap[cp] for cp in cmap if cjk(cp)]
+          advs = {ha[g][0] for g in cjk_glyphs}
+          assert advs == {1000}, f"汉字 advance 不再全是 1000：{sorted(advs)[:5]}"
+          lsb_bad = sum(1 for g in cjk_glyphs
+                        if ga[g].numberOfContours > 0 and ha[g][1] != ga[g].xMin)
+          assert lsb_bad == 0, f"lsb ≠ xMin 的字 {lsb_bad} 个"
+
+          fields = dict(l.split("=", 1) for l in prop.splitlines() if "=" in l)
+          print("\n".join([
+              "| 项 | 值 |", "| --- | --- |",
+              f"| 包 | `{name}.zip` |",
+              f"| 包 sha256 | `{hashlib.sha256(raw).hexdigest()}` |",
+              f"| 包大小 | {len(raw):,} B |",
+              f"| 版本 | `{fields.get('version')}`（versionCode {fields.get('versionCode')}） |",
+              f"| 汉字字件 | `{_hits[0].rsplit('/', 1)[-1]}` {len(packed):,} B（汉字不平移） |",
+              f"| 行距 | hhea {after['hhea'].ascent}/{after['hhea'].descent}、typo {after['OS/2'].sTypoAscender}/{after['OS/2'].sTypoDescender}（{'实验测试形态（decouple/inkcenter/linebox/bbox* 之一）' if os.environ.get('DECOUPLE_TEST') == 'true' else '设备原生'}）；usWin {after['OS/2'].usWinAscent}/{after['OS/2'].usWinDescent} |",
+              f"| 汉字被平移 | {shifted}（必须 0） |",
+              f"| advance / lsb | 全 1000 / lsb==xMin 0 例外 |",
+              f"| 包内 /system/fonts 字件 | {len(fonts)} 个 |",
+          ]))
+          PY
+          cp build/verify.md "$GITHUB_STEP_SUMMARY"
+      - name: 失败时回传验收输出
+        if: failure()
+        run: |
+          set -euo pipefail
+          # 沙箱里拉不到 Actions 原始日志（被 blob.core.windows.net 挡住），
+          # 所以失败时把验收的输出贴进 step summary，走 API 能读回来。
+          if [ -f build/verify.md ]; then
+            { echo '## 验收失败输出'; echo '```'; tail -c 6000 build/verify.md; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '验收脚本没产出 build/verify.md（死在更早的步骤）' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: 上传母版模块
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: build/Selffont*.zip
+          name: build-${{ env.VERSION }}
+          path: build/root
           retention-days: 5
           if-no-files-found: error
-  cleanup:
-    name: Keep newest 5 artifacts
+          overwrite: true
+
+  cleanup-artifacts:
     needs: build
-    if: github.event_name != 'pull_request'   # 写权限 job 不跑未信任 PR 的代码
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      actions: write        # 只删 Actions artifact;contents 保持只读,不碰 Release / tag
-    concurrency:
-      group: selffont-artifacts
-      cancel-in-progress: false
+      actions: write
+      contents: read
     steps:
-      - name: Delete old Selffont artifacts (full pagination, keep newest 5)
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: 清理超限产物与运行记录
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          KEEP: "5"
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess, sys
-
-          keep_raw = os.environ["KEEP"].strip()
-          if not keep_raw.isdigit() or int(keep_raw) < 1:
-              sys.exit(f"KEEP 必须是正整数,收到 {keep_raw!r}")
-          keep = int(keep_raw)
-          repo = os.environ["REPO"]
-
-          def api(path, jq=None, method=None):
-              command = ["gh", "api"] + (["--jq", jq] if jq else []) + (["-X", method] if method else []) + [path]
-              result = subprocess.run(command, capture_output=True, text=True)
-              if result.returncode != 0:
-                  sys.exit(f"gh api {path} 失败:{result.stderr.strip()}")
-              return result.stdout
-
-          # 完整分页 + 结构化字段;只认本项目标识(项目名 + 短横线,不分大小写),
-          # 旧积压 selffont-module 与新名 Selffont-<版本> 都命中,别的对象不碰。
-          rows, page = [], 1
-          while True:
-              batch = [json.loads(line) for line in
-                       api(f"repos/{repo}/actions/artifacts?per_page=100&page={page}",
-                           jq=".artifacts[]|{id,name,created_at,size_in_bytes}").splitlines() if line.strip()]
-              if not batch:
-                  break
-              rows += [row for row in batch if row["name"].lower().startswith("selffont-")]
-              page += 1
-
-          rows.sort(key=lambda row: row["created_at"], reverse=True)
-          print(f"匹配到 {len(rows)} 个本项目 artifact,保留最近 {keep} 个;完整清单:")
-          for row in rows:
-              print(f"  {row['created_at']} {row['name']} {row['size_in_bytes']} 字节 id={row['id']}")
-          victims = rows[keep:]
-          for row in victims:
-              print(f"DELETE {row['created_at']} {row['name']} {row['size_in_bytes']} 字节 id={row['id']}")
-              api(f"repos/{repo}/actions/artifacts/{row['id']}", method="DELETE")
-          print(f"已删 {len(victims)} 个,保留 {min(len(rows), keep)} 个"
-                f"(Release / tag 不在本 job 范围内:历史 tag 默认保留)")
-          PY
+          RUN_ID: ${{ github.run_id }}
+          CLEANUP_SCOPE: actions
+        run: python3 tools/cleanup.py

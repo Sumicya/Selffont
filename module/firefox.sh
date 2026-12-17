@@ -1,28 +1,118 @@
 #!/system/bin/sh
-# 火狐（Firefox/Gecko）接入，原生路径：Gecko 不按系统的 fonts.xml 挑字体，而是照自己
-# font.name-list.* 名单里的家族名找字体（清单来自 Android 系统字体 API）。GeckoView 官方
-# 支持从 /data/local/tmp/<包名>-geckoview-config.yaml 读启动首选项，前提是该应用是
-# Android「调试应用」——不需要 LSPosed、不改 APK，一个文件加一个系统开关。
+# 火狐（Firefox / GeckoView）接入。
 #
-# 用法：su -c 'sh /data/adb/modules/MFGA/firefox.sh'          # 接入（默认）
-#       su -c 'sh /data/adb/modules/MFGA/firefox.sh remove'   # 退出
+# 为什么火狐要单独一条路（源码依据，不是偏好）：
+#   Gecko **不读系统的 fonts.xml** 来选家族。它按 `font.name-list.<generic>.<lang>`
+#   这些偏好里的**家族名**去系统字体清单里找字体（清单来自 Android 系统字体 API：
+#   `gfx/thebes/gfxAndroidPlatform.cpp` → `AndroidSystemFontIterator`）。
+#   所以在 fonts.xml 里插行、或者换 Magisk 挂载，都影响不到火狐——它只会看到
+#   「系统里有 Seffont Rounded SC VF 这个家族」，但没人告诉它要用。
+#
+#   官方给的通道是 GeckoView 的调试配置：
+#     `mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java`
+#     CONFIG_FILE_PATH_TEMPLATE = "/data/local/tmp/%s-geckoview-config.yaml"
+#   前提是这个应用 `android:debuggable="true"` **或者**它是当前 Android「调试应用」。
+#   火狐正式版不是 debuggable，所以用 `am set-debug-app --persistent`。
+#   文件里 `prefs:` 是一个任意 Gecko 偏好表（`DebugConfig.java` 里 putMapPropertyType），
+#   因此 font.name-list.* 能直接生效。
+#
+# 用法：
+#   su -c 'sh /data/adb/modules/selffont/firefox.sh'             # 接入（默认）
+#   su -c 'sh /data/adb/modules/selffont/firefox.sh remove'      # 退出
+#   su -c 'sh /data/adb/modules/selffont/firefox.sh status'      # 看当前状态
 set -u
 PKG=${FIREFOX_PACKAGE:-org.mozilla.firefox}
-CONFIG=${FIREFOX_DATA_DIR:-/data/local/tmp}/$PKG-geckoview-config.yaml
-MODPATH=${0%/*}; [ "$MODPATH" = "$0" ] && MODPATH=.
+DATA_DIR=${FIREFOX_DATA_DIR:-/data/local/tmp}
+CONFIG="$DATA_DIR/$PKG-geckoview-config.yaml"
+MODDIR=${SELFFONT_MODDIR:-${0%/*}}; [ "$MODDIR" = "$0" ] && MODDIR=.
+TEMPLATE="$MODDIR/geckoview-config.yaml"
+DEBUG_APP_BACKUP=${SELFFONT_DEBUG_APP_BACKUP:-/data/adb/selffont/debug-app.previous}
+# 网页自带字体（站内装饰字体）开关。设成 1 就**不压**网页字体：
+# 站点自己指定的 webfont 照常显示，只有系统 UI 用我们的字。
+KEEP_WEB_FONTS=${SELFFONT_KEEP_WEB_FONTS:-0}
+
+die() { echo "$*" >&2; exit 1; }
+
+[ -r "$TEMPLATE" ] || die "找不到模板 $TEMPLATE（模块没装全？）"
+
+diagnose_config() {
+    # 逐行读 YAML 顶层的 prefs 段：只认「两个空格缩进的 key: value」。
+    # 不引 yaml 解析器——真机上只有 toybox，没有 python。
+    awk '
+        /^prefs:/ { inp = 1; next }
+        inp && /^[^ ]/ { inp = 0 }
+        inp && /^  [A-Za-z0-9_.-]+:/ { print }
+    ' "$1" 2>/dev/null
+}
+
+count_names() { diagnose_config "$1" | grep -c 'font\.name-list\.' 2>/dev/null || echo 0; }
 
 case "${1:-install}" in
     install)
-        # 用 web-fonts.sh refresh 生成副本：它会带上运行时的网页字体开关状态
-        # （没有状态文件就用模板默认），所以接入 / 重放不会覆盖你在管理器里切过的选择。
-        sh "$MODPATH/web-fonts.sh" refresh || { echo "写入 $CONFIG 失败" >&2; exit 1; }
-        am set-debug-app --persistent "$PKG" || echo "am set-debug-app 失败（重启后可能失效）"
-        echo "已接入。重启火狐后验证：logcat -s GeckoRuntime GeckoDebugConfig | grep -i config"
-        echo "应看到 'Adding debug configuration from: $CONFIG'。退出：firefox.sh remove"
+        [ -d "$DATA_DIR" ] || die "没有目录 $DATA_DIR"
+        # 只在首次接入时备份原调试应用；模块升级不得把已被我们设置的 Firefox
+        # 覆盖成「原值」。卸载时仅当当前值仍是 Firefox 才恢复，尊重用户后续手动修改。
+        if [ ! -f "$DEBUG_APP_BACKUP" ] && command -v settings >/dev/null 2>&1; then
+            _previous=$(settings get global debug_app 2>/dev/null) || _previous=''
+            case "$_previous" in
+                ''|null|"$PKG") _previous=__SELFFONT_NONE__ ;;
+            esac
+            mkdir -p "${DEBUG_APP_BACKUP%/*}" 2>/dev/null
+            printf '%s\n' "$_previous" > "$DEBUG_APP_BACKUP" 2>/dev/null
+        fi
+        # 先写临时文件再 mv：写到一半失败时不会留下半份 YAML（Gecko 会因解析失败静默不用）。
+        tmp="$CONFIG.tmp.$$"
+        sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
+            "$TEMPLATE" > "$tmp" || { rm -f "$tmp"; die "写 $tmp 失败"; }
+        mv -f "$tmp" "$CONFIG" || die "改名到 $CONFIG 失败"
+        chmod 644 "$CONFIG" 2>/dev/null
+        _n=$(count_names "$CONFIG")
+        [ "$_n" -gt 0 ] || die "写出来的配置里没有 font.name-list（模板坏了）"
+        am set-debug-app --persistent "$PKG" 2>/dev/null ||
+            echo "!!! am set-debug-app 失败：火狐不是 debuggable 时读不到这份配置"
+        echo "已接入火狐：$CONFIG（$_n 条字体名单）"
+        echo "  网页自带字体：$([ "$KEEP_WEB_FONTS" = 1 ] && echo '保留（站点 webfont 优先）' || echo '压掉（全站用本字体，图标字体可能异常）')"
+        echo "  验证：强行停止火狐再打开，然后"
+        echo "        logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'debug configuration'"
+        echo "        应看到 'Adding debug configuration from: $CONFIG'"
+        echo "  退出：sh $0 remove"
         ;;
     remove)
-        rm -f "$CONFIG" && am clear-debug-app
-        echo "已退出，重启火狐后恢复 Gecko 自带名单。"
+        rm -f "$CONFIG"
+        _current=$(settings get global debug_app 2>/dev/null || echo '')
+        if [ "$_current" = "$PKG" ]; then
+            if [ -f "$DEBUG_APP_BACKUP" ]; then
+                _previous=$(cat "$DEBUG_APP_BACKUP" 2>/dev/null)
+                case "$_previous" in
+                    __SELFFONT_NONE__|'')
+                        am clear-debug-app 2>/dev/null ||
+                            echo "!!! am clear-debug-app 失败（原调试应用未能恢复）"
+                        ;;
+                    *)
+                        am set-debug-app --persistent "$_previous" 2>/dev/null ||
+                            echo "!!! 无法恢复原调试应用 $_previous"
+                        ;;
+                esac
+            else
+                # 旧版安装没有备份文件：只清理由本模块占用的 Firefox 调试应用。
+                am clear-debug-app 2>/dev/null ||
+                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
+            fi
+        else
+            echo "调试应用已由用户改为 ${_current:-未知}，不覆盖用户选择。"
+        fi
+        rm -f "$DEBUG_APP_BACKUP"
+        echo "已退出火狐接入，重启火狐后恢复它自己的名单。"
         ;;
-    *) echo '用法：firefox.sh [install|remove]' >&2; exit 2 ;;
+    status)
+        if [ -f "$CONFIG" ]; then
+            echo "配置：在（$CONFIG，$(count_names "$CONFIG") 条字体名单）"
+            echo "网页自带字体：$(grep -q 'use_document_fonts: 0' "$CONFIG" && echo '被压掉' || echo '保留')"
+        else
+            echo "配置：不在（火狐用 Gecko 自带名单）"
+        fi
+        _dbg=$(settings get global debug_app 2>/dev/null)
+        echo "调试应用：${_dbg:-（读不到，可能需要 root）}"
+        ;;
+    *) echo '用法：firefox.sh [install|remove|status]' >&2; exit 2 ;;
 esac

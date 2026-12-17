@@ -1,0 +1,60 @@
+{
+  "_comment": "§12 盲区清单：扫描器跑完只说明流程走完，不说明每个文件都审过。三类都不许空，每条 path 必须是真实存在的路径（取证目录 .evidence/.review 不列——它们在干净检出里不存在，列了就是假路径；扫描器对不存在的目录跳过本就是空操作，不构成盲区），why/limit 两栏缺一栏就不合格。校验见 build.py 的 blindspots 检查项。",
+  "_scanned_by": "tools/deadcode.py（只扫 .py 的 AST 与 .sh 的只写变量）",
+  "excluded": [
+    {
+      "path": "docs",
+      "why": "渲染取证图与说明，不被任何代码 import。",
+      "limit": "图与正文的一致性无人自动核对，只能靠人看。"
+    },
+    {
+      "path": "requirements.txt",
+      "why": "依赖清单是数据不是代码，扫描器不读；它只被 CI 的 pip install 消费。",
+      "limit": "依赖装了但没被 import 的情况（装多用少）扫不出来，只能靠人工过一遍 import 与清单的差集。"
+    },
+    {
+      "path": "tools/cjk_vf.py",
+      "why": "拉丁侧距与字偶距的共享几何度量库；自研汉字 VF 编译已下线，文件仅保留被现行工具调用的侧距目标、轮廓展开与逐行墨迹度量。",
+      "limit": "文件名仍沿用历史名称，容易误读为 VF 编译器；后续若改名，必须同步 kern_measure.py、side_measure.py、master_box.py 与 build.py 的调用，并验证拉丁度量输出不变。"
+    },
+    {
+      "path": "tools/skia_paths.py",
+      "why": "复刻 Skia 的族选择与 matchStyleCSS3 打分，给 build.py 的 skia_flutter_path 检查项当判据。",
+      "limit": "它是复刻件，不是 Skia 本身。Skia 换源码（五层顺序或打分规则）时本文件不会自动跟着变；两条变异（并列改取最后、插入点挪回族尾）实测会红，但源码演进这一层没有守卫。"
+    }
+  ],
+  "deferred": [
+    {
+      "path": ".github/workflows",
+      "why": "工作流里的脚本内联在 YAML 里，本仓扫描器只读 .py 与 .sh，读不到内联 Python。",
+      "limit": "改名/换路径这类改动的影响面覆盖不到；2026-11-16 就因为验收段仍按旧文件名读字件，CI 红了一次才发现。修法是改名字时手动过一遍全部读取点，不靠扫描器。"
+    },
+    {
+      "path": "fonts.xml",
+      "why": "配置模板是数据，不是代码；扫「标识符只出现一次」对它没有意义（同一个字件名必须重复出现）。",
+      "limit": "配置里指向不存在字件的引用，只有 build.py 的引用计数断言能抓；断言之外的语义错误（例如族顺序写错）扫不出来。"
+    },
+    {
+      "path": "module",
+      "why": "模块安装入口实现 Magisk / KernelSU 通用钩子；开机守卫按 boot_id 去重模块脚本与 post-fs-data.d 手工副本，停用标记写入模块目录。Firefox GeckoView 的 debug_app 有备份/条件恢复，uninstall.sh 在两种管理器移除时调用。Shell 夹具与 CI 覆盖关键路径。当前仅 Android 16 / OnePlus / KernelSU 真机验证。",
+      "limit": "Magisk 运行时尚无真机验收；纯 AOSP 字体配置发现与非 KernelSU 挂载路径仍待设备验证。Shell 脚本只做有限静态分析，manager 生命周期、属性服务行为和卸载钩子实际执行仍需实机复核。"
+    },
+    {
+      "path": "build.py",
+      "why": "退役字体 denylist 已改为显式字面量；验收范围限定在最终包成员、模块描述与许可文件，不再用拆分字符串规避静态审计。打包器继续作为唯一集成入口。",
+      "limit": "build.py 仍整合 CLI、字体变换、模块组装和内建测试；暂不为拆分而拆分。涉及打包语义的修改必须跑完整 --check 与 CI 构建验收。"
+    }
+  ],
+  "open_questions": [
+    {
+      "path": "tools/mark.py",
+      "why": "tools/mark.py 已接入 build.py --check 的 review_marks 自检；42 项自检中的该项覆盖插入、剥离、计数、篇首等级行、末尾标记与内联证据，并验证多种结构造假反例会失败。",
+      "limit": "标记结构和引用文件存在性可自动验证；正文事实是否真实、证据是否足以支持主张仍需人工审阅，程序不应伪称能验证语义真伪。"
+    },
+    {
+      "path": "tools/fix_latin_kern.py",
+      "why": "唯一 GPOS kern 写入器只读取 kern feature 的 PairPos Format 1/2 与 ExtensionPos，并把多个 lookup 的 XAdvance 累加；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除 dist/mark/mkmk 等其他 feature。仅支持 IgnoreMarks；其他非零 LookupFlag 与非 XAdvance ValueRecord 分量均 fail closed。CI 覆盖 Format 1/2、默认 class 0、多 lookup、ExtensionPos、原 lookup/其他 feature 保留、有效墨隙恢复，以及不支持字段拒绝。",
+      "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；非默认可变轴实例尚未独立验证。IgnoreMarks 以外的非零 LookupFlag 明确拒绝，而非近似模拟。"
+    }
+  ]
+}
