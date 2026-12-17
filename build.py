@@ -2056,7 +2056,7 @@ def fix_latin_kern_gpos_mutation():
     addOpenTypeFeaturesFromString(font, """
         @LEFT = [A C];
         @RIGHT = [B D];
-        lookup kern_extra { pos A B -10; } kern_extra;
+        lookup kern_extra useExtension { pos A B -10; } kern_extra;
         feature kern { pos @LEFT @RIGHT -40; lookup kern_extra; } kern;
         feature dist { pos B A -7; } dist;
     """)
@@ -2071,6 +2071,8 @@ def fix_latin_kern_gpos_mutation():
     class_sub_before.Class1Record[class1].Class2Record[0].Value1 = ot.ValueRecord()
     class_sub_before.Class1Record[class1].Class2Record[0].Value1.XAdvance = -30
     assert len(kern_before) == 2, kern_before
+    assert any(font["GPOS"].table.LookupList.Lookup[i].LookupType == 9
+               for i in kern_before), "合成夹具未产生 ExtensionPos lookup"
 
     with tempfile.TemporaryDirectory(prefix="selffont-kern-") as tmp:
         source = Path(tmp) / "before.ttf"
@@ -2119,6 +2121,35 @@ def fix_latin_kern_gpos_mutation():
                     if (first, record.SecondGlyph) == ("B", "A"):
                         dist_value = getattr(record.Value1, "XAdvance", 0) or 0
         assert dist_value == -7, f"非 kern 的 dist lookup 被破坏：{dist_value}"
+
+
+
+@check
+def fix_latin_kern_rejects_unsupported_value_records():
+    """不支持的 ValueRecord 分量必须明确失败，不能静默丢弃位移或缩进。"""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    order = [".notdef", "A", "B"]
+    glyphs = {name: box(0, 0, 400, 700) for name in order}
+    data = _simple_font(
+        order, {0x41: "A", 0x42: "B"}, glyphs, 800, 200,
+        {"familyName": "Unsupported Kern Fixture", "styleName": "Regular",
+         "uniqueFontIdentifier": "Unsupported Kern Fixture",
+         "fullName": "Unsupported Kern Fixture", "psName": "UnsupportedKernFixture"})
+    font = TTFont(io.BytesIO(data))
+    addOpenTypeFeaturesFromString(
+        font, "feature kern { pos A B <10 0 -50 0>; } kern;")
+
+    with tempfile.TemporaryDirectory(prefix="selffont-kern-reject-") as tmp:
+        source = Path(tmp) / "before.ttf"
+        output = Path(tmp) / "after.ttf"
+        font.save(source)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "fix_latin_kern.py"),
+             str(source), "-o", str(output), "--min-ink", "40", "--grid", "1"],
+            capture_output=True, text=True)
+        assert result.returncode != 0, "Value1.XPlacement 非零时必须拒绝处理"
+        assert "Value1.XPlacement=10" in result.stderr, result.stderr
 
 
 # ---------------------------------------------------------------- 投放配置里的 emoji 字件引用
