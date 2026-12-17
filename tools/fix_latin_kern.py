@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""按真实墨距重算拉丁字偶距，写进母版 GPOS。
+"""按拉丁／西里尔字形的水平墨距，为 GPOS kern feature 追加修正量。
 
-为什么要有这一步：`tools/slim_mother.py` 压完侧距后只能改**母版已有**的 kern 条目，
-新产生的近对（`QA`、`qj`、`Qz`…）母版本无记录，于是压得越紧撞得越多。这个脚本
-对拉丁 52 个字母加西里尔 А–я／Ёё（复合字先展开）逐对量真实最小墨距，重建 PairPos。
+只读取 FeatureTag=kern 引用的 PairPos Format 1/2 与 ExtensionPos(PairPos)。
+多个 kern lookup 的 XAdvance 按执行顺序求和；Format 2 的 class 0 按默认类读取。
+不改写、不删除原 lookup，不触碰 dist/mark/mkmk 等其他 feature；只追加一个 Format 1
+lookup，写入「目标绝对 kern − 原 kern」的增量。共享 Class2Record 不会被逐字形覆盖。
 
-量法（与 `tools/slim_mother.py` 的 kern 重写同一把尺）：把两字的轮廓按
-`advance + kern` 摆好，逐段求最小点段距离。不是 bbox 相减——`AV`/`AT` 这种斜边
-相让的组合 bbox 重叠但轮廓不碰，用 bbox 会把它们误判成碰撞。
+当前几何判据是 10-unit 水平带剖面与顶点距离的组合；只接受 Value1.XAdvance。
+遇到其他非零 ValueRecord 分量或不支持的 kern lookup 时拒绝继续，不猜测排版结果。
 
-写法：替换 GPOS 里所有 PairPos lookup，改成一个 Format 1 的 PairPos，只写非零对。
-`--min-ink` 是下限，`--max-ink` 是上限（母版里 `HH`、`oo` 本来就该松，不许被压）。
-
-    .venv/bin/python tools/fix_latin_kern.py 母版.ttf -o 修好.ttf --min-ink 40
+    python tools/fix_latin_kern.py 母版.ttf -o 修好.ttf --min-ink 40
 """
 from __future__ import annotations
 
@@ -169,91 +166,121 @@ def target_for(a: str, b: str, base: float, groups: dict) -> float:
     return base
 
 
-def read_kern(font: TTFont) -> dict:
-    """母版现有 kern 值（只看 PairPos）。"""
-    out = {}
+def _kern_feature(font: TTFont):
     if "GPOS" not in font:
-        return out
-    for lk in font["GPOS"].table.LookupList.Lookup:
-        if lk.LookupType != 2:
+        raise ValueError("字体没有 GPOS，无法安全重算 kern")
+    records = [r for r in font["GPOS"].table.FeatureList.FeatureRecord
+               if r.FeatureTag == "kern"]
+    if len(records) != 1:
+        raise ValueError(f"要求恰有一个 kern feature，实际 {len(records)}")
+    return records[0].Feature
+
+
+def _value1_xadvance(value1, value2) -> int:
+    """只接受 Value1.XAdvance；其他非零分量会改变本算法的几何前提。"""
+    for label, value in (("Value1", value1), ("Value2", value2)):
+        if value is None:
             continue
-        for s in lk.SubTable:
-            sub = s.ExtSubTable if isinstance(s, ot.ExtensionSubst) else s
-            if not isinstance(sub, ot.PairPos):
+        for field in ("XPlacement", "YPlacement", "XAdvance", "YAdvance"):
+            if label == "Value1" and field == "XAdvance":
                 continue
-            if sub.Format == 1:
-                for g1, ps in zip(sub.Coverage.glyphs, sub.PairSet):
-                    for r in ps.PairValueRecord:
-                        out[(g1, r.SecondGlyph)] = getattr(r.Value1, "XAdvance", 0) or 0
-            elif sub.Format == 2:
-                c1, c2 = sub.ClassDef1.classDefs, sub.ClassDef2.classDefs
-                for g1 in sub.Coverage.glyphs:
-                    r1 = sub.Class1Record[c1.get(g1, 0)]
-                    for g2, cls in c2.items():
-                        if cls < len(r1.Class2Record):
-                            out[(g1, g2)] = getattr(r1.Class2Record[cls].Value1, "XAdvance", 0) or 0
+            component = getattr(value, field, None)
+            if component not in (None, 0):
+                raise ValueError(
+                    f"kern 含不支持的 {label}.{field}={component}；拒绝按单一 XAdvance 近似")
+    return (getattr(value1, "XAdvance", 0) or 0) if value1 is not None else 0
+
+
+def _pairpos_value(sub, first: str, second: str):
+    """返回该 PairPos subtable 对字形对的 XAdvance；None 表示不匹配。"""
+    fmt = getattr(sub, "Format", None)
+    if fmt == 1:
+        coverage = sub.Coverage.glyphs
+        try:
+            index = coverage.index(first)
+        except ValueError:
+            return None
+        for record in sub.PairSet[index].PairValueRecord:
+            if record.SecondGlyph == second:
+                return _value1_xadvance(record.Value1, record.Value2)
+        return None
+    if fmt == 2:
+        if first not in sub.Coverage.glyphs:
+            return None
+        class1 = sub.ClassDef1.classDefs.get(first, 0)
+        class2 = sub.ClassDef2.classDefs.get(second, 0)
+        if class1 >= len(sub.Class1Record):
+            raise ValueError(f"PairPos Format 2 的 Class1={class1} 越界")
+        row = sub.Class1Record[class1].Class2Record
+        if class2 >= len(row):
+            raise ValueError(f"PairPos Format 2 的 Class2={class2} 越界")
+        record = row[class2]
+        return _value1_xadvance(record.Value1, record.Value2)
+    raise ValueError(f"不支持的 PairPos Format={fmt}")
+
+
+def _lookup_pair_value(lookup, first: str, second: str):
+    """一个 lookup 的子表按 OpenType 顺序尝试，命中首个匹配项。"""
+    if lookup.LookupType == 2:
+        subtables = lookup.SubTable
+    elif lookup.LookupType == 9:  # ExtensionPos
+        subtables = []
+        for extension in lookup.SubTable:
+            if extension.ExtensionLookupType != 2:
+                raise ValueError(
+                    f"kern ExtensionPos 包含非 PairPos 类型 {extension.ExtensionLookupType}")
+            subtables.append(extension.ExtSubTable)
+    else:
+        raise ValueError(f"kern feature 引用了不支持的 lookup type={lookup.LookupType}")
+    for subtable in subtables:
+        value = _pairpos_value(subtable, first, second)
+        if value is not None:
+            return value
+    return None
+
+
+def read_kern(font: TTFont, pairs: set[tuple[str, str]]) -> dict:
+    """只读取 kern feature 实际引用的 lookup；多个 lookup 的调整量累加。"""
+    feature = _kern_feature(font)
+    lookups = font["GPOS"].table.LookupList.Lookup
+    out = {}
+    for first, second in pairs:
+        total, matched = 0, False
+        for index in feature.LookupListIndex:
+            if index >= len(lookups):
+                raise ValueError(f"kern feature lookup index 越界：{index}")
+            value = _lookup_pair_value(lookups[index], first, second)
+            if value is not None:
+                total += value
+                matched = True
+        if matched:
+            out[(first, second)] = total
     return out
 
 
-def write_kern(font: TTFont, deltas: dict) -> int:
-    """把三个 kern lookup 摊平成**一个**，再逐对写绝对值。
+def write_kern(font: TTFont, targets: dict, old: dict) -> int:
+    """保留原 GPOS，只追加一个包含差值的 PairPos lookup。"""
+    feature = _kern_feature(font)
+    increments = {}
+    for pair, target in targets.items():
+        delta = int(round(target - old.get(pair, 0)))
+        if delta:
+            increments[pair] = delta
+    if not increments:
+        return 0
 
-    母版把 kern 拆成 3 个 PairPos lookup（0 / 4 / 5），都挂在同一个 `kern` feature 上，
-    OpenType 会依次累加。上一版分别给每个 lookup 加差值，等于同一对加了两三遍。
-    摊平之后只剩一个 lookup，`deltas` 里的值就是最终值，不会重复。
-    """
     gpos = font["GPOS"].table
-
-    pairs: dict = {}
-    kern_idx = []
-    for i, lk in enumerate(gpos.LookupList.Lookup):
-        if lk.LookupType != 2:
-            continue
-        kern_idx.append(i)
-        for s in lk.SubTable:
-            sub = s.ExtSubTable if hasattr(s, "ExtSubTable") else s
-            if not isinstance(sub, ot.PairPos):
-                continue
-            if sub.Format == 1:
-                for g1, ps in zip(sub.Coverage.glyphs, sub.PairSet):
-                    for r in ps.PairValueRecord:
-                        pairs[(g1, r.SecondGlyph)] = getattr(r.Value1, "XAdvance", 0) or 0
-            elif sub.Format == 2:
-                c1, c2 = sub.ClassDef1.classDefs, sub.ClassDef2.classDefs
-                for g1 in sub.Coverage.glyphs:
-                    r1 = sub.Class1Record[c1.get(g1, 0)]
-                    for g2, cls in c2.items():
-                        if cls < len(r1.Class2Record):
-                            pairs[(g1, g2)] = getattr(r1.Class2Record[cls].Value1, "XAdvance", 0) or 0
-
-    changed = 0
-    for key, v in deltas.items():
-        if pairs.get(key) != v:
-            changed += 1
-        pairs[key] = v
-
-    # 只留第一个 kern lookup，其余从 LookupList 与 feature 里摘掉
-    keep = kern_idx[0]
-    gpos.LookupList.Lookup[keep].SubTable = [_to_format1(pairs, font)]
-    gpos.LookupList.Lookup[keep].SubTableCount = 1
-    drop = set(kern_idx[1:])
-    # LookupList 重排：删掉多余 lookup，并把 feature 里的索引改到新位置
-    remap, newl = {}, []
-    for i, lk in enumerate(gpos.LookupList.Lookup):
-        if i in drop:
-            continue
-        remap[i] = len(newl)
-        newl.append(lk)
-    gpos.LookupList.Lookup = newl
-    gpos.LookupList.LookupCount = len(newl)
-    for fr in gpos.FeatureList.FeatureRecord:
-        if fr.FeatureTag == "kern":
-            fr.Feature.LookupListIndex = sorted({remap[i] for i in fr.Feature.LookupListIndex if i in remap})
-            fr.Feature.LookupCount = len(fr.Feature.LookupListIndex)
-        else:
-            fr.Feature.LookupListIndex = [remap[i] for i in fr.Feature.LookupListIndex if i in remap]
-            fr.Feature.LookupCount = len(fr.Feature.LookupListIndex)
-    return changed
+    lookup = ot.Lookup()
+    lookup.LookupType = 2
+    lookup.LookupFlag = 0
+    lookup.SubTable = [_to_format1(increments, font)]
+    lookup.SubTableCount = 1
+    lookup_index = len(gpos.LookupList.Lookup)
+    gpos.LookupList.Lookup.append(lookup)
+    gpos.LookupList.LookupCount = len(gpos.LookupList.Lookup)
+    feature.LookupListIndex = list(feature.LookupListIndex) + [lookup_index]
+    feature.LookupCount = len(feature.LookupListIndex)
+    return len(increments)
 
 
 def _to_format1(pairs: dict, font=None):
@@ -329,9 +356,9 @@ def main() -> int:
     floor = args.min_ink * upm / 1000
     gs = font.getGlyphSet()
     cmap, hmtx = font.getBestCmap(), font["hmtx"]
-    old = read_kern(font)
-
     letters = [c for c in LETTERS if ord(c) in cmap]
+    pairs = {(cmap[ord(a)], cmap[ord(b)]) for a in letters for b in letters}
+    old = read_kern(font, pairs)
     flat = {}
     for c in letters:
         g = cmap[ord(c)]
@@ -464,8 +491,8 @@ def main() -> int:
                 v += int(-(-(floor - r) // g)) * g
             deltas[(ga, gb)] = v
         print(f"按 {g} 的倍数吸附 {len(deltas)} 条")
-    changed = write_kern(font, deltas)
-    print(f"改写 {changed} 条 kern（只动已有的对，mark/mkmk 与 GSUB 未碰）")
+    changed = write_kern(font, deltas, old)
+    print(f"追加 {changed} 条 kern 修正（原 lookup 与其他 feature 保留）")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     font.save(args.output)
     print(f"写出 {args.output}（{args.output.stat().st_size:,} B）")

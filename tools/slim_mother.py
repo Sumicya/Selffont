@@ -1,27 +1,16 @@
 #!/usr/bin/env python3
-"""母版精修：删多余点 + 压拉丁间距，产出一份新母版。
+"""母版轮廓与侧距处理器；不读写 GPOS。
 
-两件事各自可关，判据都写死在这里，不靠肉眼：
+职责只有两项：
+1. 删除可证明零长度或共线的冗余轮廓点；不改二次曲线控制点。
+2. 收缩拉丁／西里尔的正侧距，并修正对应 advance/lsb；不缩放轮廓，不碰 CJK。
 
-① **删多余点**（`--dedupe`，默认开）
-   只判两类「加了等于没加」的点：
-   · 相邻重复点：一段的终点与上一段的终点完全同坐标 —— 零长度段，渲染不可见。
-   · 共线中间点：前后两段都是直线，且中间点正好落在首尾连线上 —— 删后形状零变化。
-   二次曲线的控制点一律不判：控制点不在曲线上，共线也不等于可删。
-
-② **压拉丁间距**（`--latin-gap`，upm 千分比，默认 30）
-   只动 advance 与 lsb，字形坐标整体平移，笔画粗细与形状零改动。不缩放——缩放会改笔画粗细。
-   实测基线：母版每侧留白中位 **56**（合计 113/1000 em），且**本身已有 68 对碰撞**
-   （FJ 墨隙 −93、Qj −82、YJ −71，均由 kern 或字形本身造成）。
-   所以「压小」必须同时**重写 kern**，否则越压越撞：
-   · 只压间距：每侧 48 → 118 对碰撞；42 → 162；36 → 199；30 → 257。
-   · 压间距 + kern 推到「墨隙 ≥ --min-gap」（默认 8）：以上四档**碰撞全为 0**，
-     代价是每侧 30 时改 336 对 kern、最紧墨隙恒为 8。
-   选 30 的理由：合计 60/1000 em 比现状 113 紧 47%，而碰撞仍是 0。再小就要改更多 kern 对
-   （每侧 24 需 546 对），收益递减。
+--latin-gap 按 upm 千分比设置侧距上限；--scale 按比例收缩已有正侧距。
+U+0020/U+00A0 词隙固定 0.25 em，U+2002 半身，U+2003/U+3000 满身。
+字偶距由 tools/fix_latin_kern.py 独占处理，避免两个脚本重复改写 GPOS。
 
 用法：
-  python3 tools/slim_mother.py 母版.ttf -o 精修.ttf [--latin-gap 60] [--no-dedupe]
+  python3 tools/slim_mother.py 母版.ttf -o 精修.ttf --scale 0.60
 """
 from __future__ import annotations
 
@@ -91,14 +80,6 @@ def retarget_spaces(font: TTFont, scale: float) -> list[str]:
             hmtx[gname] = (tgt, lsb)
             log.append(f"{gname} U+{source[gname]:04X} {old_aw}→{tgt}")
     return log
-
-
-def is_kern_letter(cp: int) -> bool:
-    if 0x41 <= cp <= 0x7A:
-        return True
-    if 0x0410 <= cp <= 0x044F or cp in (0x0401, 0x0451):
-        return True
-    return False
 
 
 def outline_paths(font: TTFont, gname: str):
@@ -181,9 +162,6 @@ def main() -> int:
     ap.add_argument("--scale", type=float, default=0.0,
                     help="按比例收侧距（0.72 = 每侧留白乘 0.72），保留字形之间的相对差异；"
                          "给了这个就不看 --latin-gap")
-    ap.add_argument("--min-ink", type=int, default=40,
-                    help="kern 重写的目标：任意两字母**真实墨距**不小于这个值（upm 千分比，默认 40）")
-    ap.add_argument("--no-kern", action="store_true", help="只压间距，不动 kern")
     ap.add_argument("--no-dedupe", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="只处理前 N 个字形（调试用）")
     args = ap.parse_args()
@@ -206,12 +184,6 @@ def main() -> int:
     pts_before = pts_after = 0
     n_dedup = n_regap = 0
     gaps_before, gaps_after = [], []
-
-    latin_chars = [chr(cp) for cp in sorted(cmap) if is_kern_letter(cp)]
-    is_latin_any = set()
-    for cp, g in cmap.items():
-        if is_gap_cp(cp):
-            is_latin_any.add(g)
 
     for gname in todo:
         paths = outline_paths(font, gname)
@@ -285,135 +257,6 @@ def main() -> int:
     if gaps_before:
         import statistics
         print(f"拉丁 {n_regap} 个字形：左侧空 中位 {statistics.median(gaps_before):.0f} → {target}")
-    # ---- ③ kern 重写：判据是**真实墨距**，不是包络盒 ----
-    # 这一步的判据换过一次，写清为什么换：
-    #   第一版用包络盒（advance − xMax + xMin）判碰撞，得出「母版已有 68 对碰撞」，
-    #   然后把 ATA/AV/AY 的 kern 从 −100 硬拉到 −52 —— 那是错的。
-    #   A 与 T 都是斜边三角，盒子交叠但墨迹根本不碰：ATA 的真实墨距是 197.6，不是 −41。
-    #   按盒子改 kern 等于毁掉字体原有的视觉节奏（主人当场点破：ATA、Ay 这种你都没量就压）。
-    # 真实墨距 = 两个字形轮廓（含 kern 平移）之间的最近点距。
-    # 目标只有一个：把「真实墨距 < --min-ink」的对推开到该值，其余 kern 一律不动。
-    import math
-    from fontTools.pens.recordingPen import DecomposingRecordingPen as _DRP
-
-    def _contours(font_, gname, shift=0.0):
-        gs = font_.getGlyphSet()
-        pen = _DRP(gs)
-        gs[gname].draw(pen)
-        out, cur = [], []
-        for op, args in pen.value:
-            if op == "moveTo":
-                cur = [(args[0][0] + shift, args[0][1])]
-            elif op == "lineTo":
-                cur.append((args[0][0] + shift, args[0][1]))
-            elif op == "qCurveTo":
-                pts = [p for p in args if p is not None]
-                prev = cur[-1]
-                if len(pts) == 2:
-                    c, e = pts
-                    for i in range(1, 9):
-                        t = i / 8
-                        cur.append(((1 - t) ** 2 * prev[0] + 2 * (1 - t) * t * c[0] + t * t * e[0] + shift,
-                                    (1 - t) ** 2 * prev[1] + 2 * (1 - t) * t * c[1] + t * t * e[1]))
-                else:
-                    cur.append((pts[-1][0] + shift, pts[-1][1]))
-            elif op == "closePath":
-                if cur:
-                    out.append(cur)
-                    cur = []
-        if cur:
-            out.append(cur)
-        return out
-
-    def _pseg(p, a, b):
-        px, py = p
-        ax, ay = a
-        bx, by = b
-        dx, dy = bx - ax, by - ay
-        L = dx * dx + dy * dy
-        if L == 0:
-            return math.hypot(px - ax, py - ay)
-        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L))
-        return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
-
-    def _inkdist(c1, c2):
-        best = 1e18
-        for A_ in c1:
-            n = len(A_)
-            for i in range(n):
-                a, b = A_[i], A_[(i + 1) % n]
-                for B_ in c2:
-                    m = len(B_)
-                    for j in range(m):
-                        c, d = B_[j], B_[(j + 1) % m]
-                        best = min(best, _pseg(c, a, b), _pseg(d, a, b),
-                                   _pseg(a, c, d), _pseg(b, c, d))
-        return best
-
-    rewrote = 0
-    if (target or args.scale) and not args.no_kern:
-        mg = args.min_ink
-        font.save(args.output)
-        font = TTFont(args.output)
-        cmap, hmtx, glyf = font.getBestCmap(), font["hmtx"], font["glyf"]
-        cache = {}
-        for ch in latin_chars:
-            g = cmap[ord(ch)]
-            if glyf[g].numberOfContours > 0:
-                cache[g] = _contours(font, g)
-        current = {}
-        for lookup in font["GPOS"].table.LookupList.Lookup:
-            if lookup.LookupType != 2:
-                continue
-            for sub in lookup.SubTable:
-                fmt = getattr(sub, "Format", 0)
-                if fmt == 1:
-                    for g1, ps in zip(sub.Coverage.glyphs, sub.PairSet):
-                        for pvr in ps.PairValueRecord:
-                            current[(g1, pvr.SecondGlyph)] = getattr(pvr.Value1, "XAdvance", 0) or 0
-                elif fmt == 2:
-                    cd1, cd2 = sub.ClassDef1.classDefs, sub.ClassDef2.classDefs
-                    for g1 in sub.Coverage.glyphs:
-                        r1 = sub.Class1Record[cd1.get(g1, 0)]
-                        for g2, c2 in cd2.items():
-                            if c2 < len(r1.Class2Record):
-                                current[(g1, g2)] = getattr(
-                                    r1.Class2Record[c2].Value1, "XAdvance", 0) or 0
-        want = {}
-        for A in latin_chars:
-            for B in latin_chars:
-                ga, gb = cmap[ord(A)], cmap[ord(B)]
-                if ga not in cache or gb not in cache:
-                    continue
-                shift = hmtx[ga][0] + current.get((ga, gb), 0)
-                moved = [[(x + shift, y) for x, y in c] for c in cache[gb]]
-                d = _inkdist(cache[ga], moved)
-                if d < mg:
-                    want[(ga, gb)] = current.get((ga, gb), 0) + (mg - d)
-        for lookup in font["GPOS"].table.LookupList.Lookup:
-            if lookup.LookupType != 2:
-                continue
-            for sub in lookup.SubTable:
-                fmt = getattr(sub, "Format", 0)
-                if fmt == 1:
-                    for g1, ps in zip(sub.Coverage.glyphs, sub.PairSet):
-                        for pvr in ps.PairValueRecord:
-                            nv = want.get((g1, pvr.SecondGlyph))
-                            if nv is not None:
-                                pvr.Value1.XAdvance = int(round(nv))
-                                rewrote += 1
-                elif fmt == 2:
-                    cd1, cd2 = sub.ClassDef1.classDefs, sub.ClassDef2.classDefs
-                    for g1 in sub.Coverage.glyphs:
-                        r1 = sub.Class1Record[cd1.get(g1, 0)]
-                        for g2, c2 in cd2.items():
-                            nv = want.get((g1, g2))
-                            if nv is None or c2 >= len(r1.Class2Record):
-                                continue
-                            r1.Class2Record[c2].Value1.XAdvance = int(round(nv))
-                            rewrote += 1
-        print(f"kern 重写：{rewrote} 条（真实墨距下限 {mg} 单位）")
-
     args.output.parent.mkdir(parents=True, exist_ok=True)
     font.save(args.output)
     print(f"写出 {args.output}（{args.output.stat().st_size:,} B）")

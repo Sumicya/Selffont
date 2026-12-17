@@ -21,8 +21,15 @@ case "$WAIT" in ''|*[!0-9]*) WAIT=120 ;; esac
 
 now() { date +%Y-%m-%dT%H:%M:%S%z 2>/dev/null || echo 未知时刻; }
 
-# KernelSU 的 resetprop（事件驱动等待，不轮询）；夹具可用 $SELFFONT_RESETPROP 换掉。
-RESETPROP=${SELFFONT_RESETPROP:-/data/adb/ksu/bin/resetprop}
+# KernelSU / Magisk 的 resetprop：优先从 PATH 解析，KSU 路径仅作兜底。
+# 夹具可用 SELFFONT_RESETPROP 指定可执行文件。
+RESETPROP=${SELFFONT_RESETPROP:-}
+if [ -z "$RESETPROP" ]; then
+    RESETPROP=$(command -v resetprop 2>/dev/null)
+fi
+if [ -z "$RESETPROP" ] && [ -x /data/adb/ksu/bin/resetprop ]; then
+    RESETPROP=/data/adb/ksu/bin/resetprop
+fi
 
 # 同 post-fs-data.sh：先留一行「我到了」。没这一行就分不清
 # 「守夜没跑」和「跑了但路径写不进去」。
@@ -36,24 +43,28 @@ printf '%s 守夜进来了 pid=%s\n' "$(date +%H:%M:%S 2>/dev/null)" "$$" >> "$G
 #   正常用一天、重启一次，模块就把自己 disable 掉了。
 #
 # 现在：整段等待**放进后台子进程**，立刻 return，让 init 收尾时本脚本已经退出。
-# 等待本身不用手写循环：KernelSU 自带 resetprop -w（底层 futex 阻塞，属性变 1 立刻醒），
-# 没有 sleep、没有轮询、也不占前台。找不到 resetprop 就明说等不了（不静默）。
+# Magisk 官方 service 模式使用 resetprop -w sys.boot_completed 0：等待属性从 0 变更；
+# KSU 走同一接口。必须由 timeout 封顶，缺少任一工具都保留计数并明示，不启动永久子进程。
 wait_boot_completed() {
     if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
         return 0
     fi
-    if [ -x "$RESETPROP" ]; then
-        # 封顶：等不到就自己退出，别留一个永久挂着的子进程。
-        if command -v timeout >/dev/null 2>&1; then
-            timeout "$WAIT" "$RESETPROP" -w sys.boot_completed 1
-        else
-            "$RESETPROP" -w sys.boot_completed 1
+    if [ -x "$RESETPROP" ] && command -v timeout >/dev/null 2>&1; then
+        timeout "$WAIT" "$RESETPROP" -w sys.boot_completed 0 >/dev/null 2>&1
+        _wait_rc=$?
+        _state=$(getprop sys.boot_completed 2>/dev/null)
+        if [ "$_wait_rc" -eq 0 ] && [ "$_state" = "1" ]; then
+            return 0
         fi
-        [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ] && return 0
+        echo "$(now) resetprop 等待未完成（rc=$_wait_rc，sys.boot_completed=${_state:-unset}），计数保留" >> "$GUARD_LOG" 2>/dev/null
+        return 1
     fi
-    # 没有 resetprop 就明说「等不了」，不用 sleep 轮询糊过去（§8 禁 sleep 与手写循环）。
-    # 本模块只在 KernelSU 下运行，resetprop 必定存在；真缺了要让人看见，不许静默。
-    echo "$(now) 找不到 $RESETPROP，无法事件等待 sys.boot_completed；计数保留" >> "$GUARD_LOG" 2>/dev/null
+    if [ ! -x "$RESETPROP" ]; then
+        _why="找不到可执行 resetprop（PATH 与 KSU 兜底路径均未命中）"
+    else
+        _why="找不到 timeout，拒绝启动无上限的等待进程"
+    fi
+    echo "$(now) $_why；无法事件等待 sys.boot_completed，计数保留" >> "$GUARD_LOG" 2>/dev/null
     return 1
 }
 

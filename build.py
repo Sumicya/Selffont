@@ -1996,32 +1996,33 @@ def whitespace_table():
 
 
 @check
-def slim_mother_kern_mutation():
-    """真实执行 slim_mother.py：侧距压缩制造 10 单位墨隙后，GPOS 必须被推到 40。"""
+def slim_mother_preserves_gpos():
+    """侧距处理器不得再改 GPOS；kern 由唯一的 fix_latin_kern 阶段负责。"""
     from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 
     order = [".notdef", "A", "B"]
     glyphs = {name: box(0, 0, 400, 700) for name in order}
     data = _simple_font(
         order, {0x41: "A", 0x42: "B"}, glyphs, 800, 200,
-        {"familyName": "Kern Fixture", "styleName": "Regular",
-         "uniqueFontIdentifier": "Kern Fixture", "fullName": "Kern Fixture",
-         "psName": "KernFixture"})
+        {"familyName": "Sidebearing Fixture", "styleName": "Regular",
+         "uniqueFontIdentifier": "Sidebearing Fixture", "fullName": "Sidebearing Fixture",
+         "psName": "SidebearingFixture"})
     font = TTFont(io.BytesIO(data))
     addOpenTypeFeaturesFromString(font, "feature kern { pos A B -50; } kern;")
 
-    with tempfile.TemporaryDirectory(prefix="selffont-kern-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="selffont-sidebearing-") as tmp:
         source = Path(tmp) / "before.ttf"
         output = Path(tmp) / "after.ttf"
         font.save(source)
         result = subprocess.run(
             [sys.executable, str(ROOT / "tools" / "slim_mother.py"),
-             str(source), "-o", str(output), "--scale", "0.60", "--min-ink", "40"],
+             str(source), "-o", str(output), "--scale", "0.60", "--no-dedupe"],
             capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
 
         after = TTFont(output)
-        pair_value = None
+        assert after["hmtx"]["A"][0] == 460, after["hmtx"]["A"]
+        values = []
         for lookup in after["GPOS"].table.LookupList.Lookup:
             if lookup.LookupType != 2:
                 continue
@@ -2031,13 +2032,93 @@ def slim_mother_kern_mutation():
                 for first, pair_set in zip(subtable.Coverage.glyphs, subtable.PairSet):
                     for record in pair_set.PairValueRecord:
                         if (first, record.SecondGlyph) == ("A", "B"):
-                            pair_value = getattr(record.Value1, "XAdvance", 0) or 0
-        assert pair_value == -20, f"GPOS kern 未按真实墨隙修正：{pair_value}; {result.stdout}"
-        # A 的 advance 由 500 收到 460；B 的原始左边界为 0。
-        # 460 + (-20) - A.xMax(400) = 40，关闭 kern 重写会只剩 10，测试必红。
-        actual_gap = after["hmtx"]["A"][0] + pair_value - 400
-        assert actual_gap == 40, f"输出墨隙应为 40，实际 {actual_gap}"
-        assert "kern 重写：1 条" in result.stdout, result.stdout
+                            values.append(getattr(record.Value1, "XAdvance", 0) or 0)
+        assert values == [-50], f"slim_mother 不得改 kern：{values}"
+
+
+@check
+def fix_latin_kern_gpos_mutation():
+    """Format 2 原 kern 保留；修正量以新 lookup 追加；dist feature 不受影响。"""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+    from fontTools.ttLib.tables import otTables as ot
+
+    order = [".notdef", "A", "B", "C", "D"]
+    glyphs = {name: box(0, 0, 400, 700) for name in order}
+    hmtx = {".notdef": (500, 0), "A": (460, 0), "B": (500, 0),
+            "C": (460, 0), "D": (500, 0)}
+    data = _simple_font(
+        order, {0x41: "A", 0x42: "B", 0x43: "C", 0x44: "D"},
+        glyphs, 800, 200,
+        {"familyName": "Kern Fixture", "styleName": "Regular",
+         "uniqueFontIdentifier": "Kern Fixture", "fullName": "Kern Fixture",
+         "psName": "KernFixture"}, hmtx=hmtx)
+    font = TTFont(io.BytesIO(data))
+    addOpenTypeFeaturesFromString(font, """
+        @LEFT = [A C];
+        @RIGHT = [B D];
+        lookup kern_extra { pos A B -10; } kern_extra;
+        feature kern { pos @LEFT @RIGHT -40; lookup kern_extra; } kern;
+        feature dist { pos B A -7; } dist;
+    """)
+    features_before = {r.FeatureTag: r.Feature for r in font["GPOS"].table.FeatureList.FeatureRecord}
+    kern_before = list(features_before["kern"].LookupListIndex)
+    dist_before = list(features_before["dist"].LookupListIndex)
+    before_lookup = next(i for i in kern_before
+                         if any(s.Format == 2 for s in font["GPOS"].table.LookupList.Lookup[i].SubTable))
+    class_sub_before = next(s for s in font["GPOS"].table.LookupList.Lookup[before_lookup].SubTable
+                            if s.Format == 2)
+    class1 = class_sub_before.ClassDef1.classDefs.get("A", 0)
+    class_sub_before.Class1Record[class1].Class2Record[0].Value1 = ot.ValueRecord()
+    class_sub_before.Class1Record[class1].Class2Record[0].Value1.XAdvance = -30
+    assert len(kern_before) == 2, kern_before
+
+    with tempfile.TemporaryDirectory(prefix="selffont-kern-") as tmp:
+        source = Path(tmp) / "before.ttf"
+        output = Path(tmp) / "after.ttf"
+        font.save(source)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "fix_latin_kern.py"),
+             str(source), "-o", str(output), "--min-ink", "40", "--grid", "1"],
+            capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+        after = TTFont(output)
+        features = {r.FeatureTag: r.Feature for r in after["GPOS"].table.FeatureList.FeatureRecord}
+        kern_indices = features["kern"].LookupListIndex
+        dist_indices = features["dist"].LookupListIndex
+        assert set(kern_before).issubset(kern_indices), "原 kern lookup 被删除"
+        assert len(kern_indices) == len(kern_before) + 1, kern_indices
+        assert dist_indices == dist_before, f"dist feature 的 lookup 索引被改写：{dist_indices}"
+
+        original = after["GPOS"].table.LookupList.Lookup[before_lookup]
+        class_sub = next(s for s in original.SubTable if s.Format == 2)
+        c1 = class_sub.ClassDef1.classDefs.get("A", 0)
+        c2 = class_sub.ClassDef2.classDefs.get("B", 0)
+        original_value = class_sub.Class1Record[c1].Class2Record[c2].Value1.XAdvance
+        assert original_value == -40, f"原共享 Class2Record 被改写：{original_value}"
+
+        added_index = next(i for i in kern_indices if i not in kern_before)
+        added = after["GPOS"].table.LookupList.Lookup[added_index]
+        assert added.LookupType == 2 and len(added.SubTable) == 1
+        added_pairs = {}
+        for first, pair_set in zip(added.SubTable[0].Coverage.glyphs, added.SubTable[0].PairSet):
+            for record in pair_set.PairValueRecord:
+                added_pairs[(first, record.SecondGlyph)] = record.Value1.XAdvance
+        assert added_pairs.get(("A", "B")) == 30, f"多 lookup kern 未累加：{added_pairs.get(('A','B'))}"
+        assert added_pairs.get(("C", "A")) == 10, f"Format 2 class 0 未按默认类读取：{added_pairs.get(('C','A'))}"
+        assert after["hmtx"]["A"][0] + (-40) + (-10) + added_pairs[("A", "B")] - 400 == 40
+        assert after["hmtx"]["C"][0] + (-30) + added_pairs[("C", "A")] - 400 == 40
+
+        dist_lookup = after["GPOS"].table.LookupList.Lookup[dist_indices[0]]
+        dist_value = None
+        for subtable in dist_lookup.SubTable:
+            if subtable.Format != 1:
+                continue
+            for first, pair_set in zip(subtable.Coverage.glyphs, subtable.PairSet):
+                for record in pair_set.PairValueRecord:
+                    if (first, record.SecondGlyph) == ("B", "A"):
+                        dist_value = getattr(record.Value1, "XAdvance", 0) or 0
+        assert dist_value == -7, f"非 kern 的 dist lookup 被破坏：{dist_value}"
 
 
 # ---------------------------------------------------------------- 投放配置里的 emoji 字件引用
@@ -3436,6 +3517,32 @@ def boot_guard():
         assert stuck.returncode == 0, stuck
         assert (data / "boot-count").read_text().strip() == "1", "卡住时计数被清掉了"
 
+        # resetprop -w 的第二个参数是「当前旧值」：从 0 变更时必须传 0，不是目标值 1。
+        # 用 PATH 中的假 resetprop 模拟 0→1，验证命令参数、事件等待与计数清零闭环。
+        state = tmp / "boot-state"
+        state.write_text("0\n", encoding="utf-8")
+        args_log = tmp / "resetprop-args"
+        (fake_bin / "getprop").write_text(
+            "#!/bin/sh\ncat \"$SELFFONT_TEST_BOOT_STATE\"\n", encoding="utf-8")
+        (fake_bin / "getprop").chmod(0o755)
+        (fake_bin / "resetprop").write_text(
+            "#!/bin/sh\n"
+            "[ \"$1\" = \"-w\" ] && [ \"$2\" = \"sys.boot_completed\" ] && [ \"$3\" = \"0\" ] || exit 9\n"
+            "printf '%s\n' \"$*\" > \"$SELFFONT_TEST_RESETPROP_ARGS\"\n"
+            "printf '1\n' > \"$SELFFONT_TEST_BOOT_STATE\"\n", encoding="utf-8")
+        (fake_bin / "resetprop").chmod(0o755)
+        (data / "boot-count").write_text("2\n")
+        wait_env = {**os.environ, "SELFFONT_DATA": str(data), "SELFFONT_BOOT_WAIT": "3",
+                    "SELFFONT_TEST_BOOT_STATE": str(state),
+                    "SELFFONT_TEST_RESETPROP_ARGS": str(args_log),
+                    "PATH": f"{fake_bin}:{os.environ.get('PATH','')}"}
+        wait_env.pop("SELFFONT_RESETPROP", None)
+        waited = sh([str(night)], wait_env)
+        assert waited.returncode == 0, waited
+        assert args_log.read_text().strip() == "-w sys.boot_completed 0", \
+            args_log.read_text()
+        assert not (data / "boot-count").exists(), "resetprop 已报告 boot-completed 但计数未清零"
+
         #   一行都没有。原因两处：① `-s 白名单` 只抓 8 个 tag，桌面每 5 秒重载字体
         #   把 180 秒窗口填满，ActivityManager/Watchdog 的报错挤不进来；
         gc = [ln for ln in gsrc.splitlines() if not ln.lstrip().startswith("#")]
@@ -3690,13 +3797,16 @@ def boot_guard():
         ncode = [ln for ln in nsrc.splitlines() if not ln.lstrip().startswith("#")]
         assert any(ln.strip() == ") &" for ln in ncode), \
             "守夜没把等待放进后台子进程：被 init 回收后 boot-count 永远清不掉"
-        # 实际调用行是 `timeout "$WAIT" "$RESETPROP" -w sys.boot_completed 1`：
-        # 变量名里没有 resetprop 字样，判据要看 `-w sys.boot_completed`。
-        assert any("-w sys.boot_completed" in ln for ln in ncode), \
-            "守夜没有事件等待（resetprop -w sys.boot_completed）：退回轮询就必然要 sleep"
+        # resetprop 的 -w 第二参数是要等待其变化的旧值；boot 阶段为 0，必须等 0→1。
+        assert any('-w sys.boot_completed 0' in ln for ln in ncode), \
+            "守夜等待旧值写错：必须 resetprop -w sys.boot_completed 0"
+        assert "command -v resetprop" in nsrc, "Magisk/KSU 的 resetprop 未从 PATH 解析"
+        assert not any('-w sys.boot_completed 1' in ln for ln in ncode), \
+            "把目标值 1 当成旧值传入 resetprop -w，会在属性仍为 0 时立即返回"
         assert not any("sleep" in ln for ln in ncode), \
             f"守夜里还有 sleep：{[ln.strip() for ln in ncode if 'sleep' in ln]}"
-        assert "WAIT" in nsrc and "timeout" in nsrc, "resetprop -w 没有超时封顶：等不到会永久挂一个子进程"
+        assert 'timeout "$WAIT" "$RESETPROP" -w sys.boot_completed 0' in nsrc, \
+            "事件等待没有超时封顶：不得在 timeout 缺失时启动无界子进程"
         #   那次 guard.log 停在「logcat 自己结束」，而「谁发起重启」的证据就在 boot.log 里。
         #   所以开机必须**自动扫上一轮日志**：结论进 guard.log，原文留成 boot.log.prev，
         assert "scan_boot_log" in gsrc, "没有把扫描逻辑函数化：自动扫和手动扫会分成两套判据"
