@@ -2977,6 +2977,32 @@ def ci_version_numbering():
     # 本次运行自己永远不能被删
     _keep3, _victims3 = _cl.keep_runs(_six, 5, 206, "211")
     assert 211 not in [r["id"] for r in _victims3], "本次运行自己进了待删集合"
+    # 最新 artifact 的所属 run 必须占名额；删 run 会级联删除 artifact，不能只保留 artifact 清单。
+    _seven = [_row(n, n) for n in (205, 206, 207, 208, 209, 210, 211)]
+    for _r in _seven:
+        _r["path"] = ".github/workflows/build.yml"
+    _artifact_rows = [
+        {"id": 1, "name": "build-26.10.27.3.500", "created_at": "2026-10-27T04:00:00Z",
+         "expired": False, "workflow_run": {"id": 207}},
+        {"id": 2, "name": "build-26.10.27.4.501", "created_at": "2026-10-27T05:00:00Z",
+         "expired": False, "workflow_run": {"id": 205}},
+        {"id": 3, "name": "build-26.10.27.5.502", "created_at": "2026-10-27T06:00:00Z",
+         "expired": True, "workflow_run": {"id": 211}},
+    ]
+    _owners = _cl.latest_artifact_owners(_artifact_rows, _seven)
+    assert _owners[".github/workflows/build.yml"]["run_id"] == 205, _owners
+    _keep4, _victims4 = _cl.keep_runs(_seven, 5, 206, "211", {205})
+    assert len(_keep4) == 5, f"artifact owner 锚点不能使运行总数超过 5：{_keep4}"
+    assert set(_keep4) == {205, 206, 209, 210, 211}, _keep4
+    assert {r["id"] for r in _victims4} == {207, 208}, _victims4
+    try:
+        _cl.latest_artifact_owners(
+            [{"id": 4, "name": "orphan", "created_at": "2026-10-27T07:00:00Z",
+              "expired": False, "workflow_run": {"id": 999}}],
+            _seven)
+        raise AssertionError("缺失 artifact owner 应拒绝清理")
+    except ValueError:
+        pass
     # 往日运行不参与钉住（钉的是「今天」的首条）。
     assert _cl.pinned_anchor([{"id": 1, "run_number": 1, "event": "push",
                               "run_started_at": "2026-10-26T12:00:00+00:00"}], now) is None

@@ -7,7 +7,7 @@ CLEANUP_SCOPE=actions 处理 artifact 与 run；CLEANUP_SCOPE=releases 处理 Re
 artifact 只有一条判据，照规范六·3：每仓总数 ≤5，按 created_at 留最新 5 个，超出当轮删。
 不按名字、段数、前缀、事件来源或号源做任何分类——2026-11-01 之前那五条判据是脚本作者
 自造的，正是它们删掉了母版基准件（Selffont-mother-97e9dd4-5）和五份探针包。
-run 只有数量判据：每个工作流保留最新 5 条，未完成且超限的先取消。
+run 每工作流最多保留 5 条；当日首条锚、最新未过期 artifact 的所属 run 与本次 run 占名额，其余按最近时间填充。删除 run 会连带删除 artifact。
 
 失败分级：403 权限缺口打印对象、端点与返回码的 warning 后继续；403 以外的失败打印 error 并让
 本轮失败，不把权限不足描述成清理成功。
@@ -141,33 +141,79 @@ def pinned_anchor(rows: list[dict], now: datetime) -> int | None:
     return min(today)[2] if today else None
 
 
-def keep_runs(rows: list[dict], keep: int, anchor_id: int | None, run_id: str) -> tuple[list[int], list[dict]]:
-    """决定保留哪些运行、删/取消哪些（纯函数，自检可直接调它，不用读源码字符串）。
 
-    铁律：**保留总数恒 ≤ keep**。当日首条锚点占用其中一个名额，不是加在名额之外 ——
-    上一版把锚点钉在 top[:keep] 之外，总数变成 keep+1，同日跑满 6 次必在 verify() 自爆。
+def latest_artifact_owners(artifacts: list[dict], runs: list[dict]) -> dict[str, dict]:
+    """每个工作流最新未过期 artifact 的所属 run；删该 run 会连带删掉版本号源。"""
+    by_id = {int(row["id"]): row for row in runs}
+    latest: dict[str, tuple[str, int, int, str]] = {}
+    for artifact in artifacts:
+        if artifact.get("expired") is True:
+            continue
+        workflow_run = artifact.get("workflow_run") or {}
+        raw_owner = workflow_run.get("id")
+        if raw_owner is None:
+            continue
+        try:
+            owner_id = int(raw_owner)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"artifact {artifact.get('name')!r} 的所属 run id 无效：{raw_owner!r}") from error
+        owner = by_id.get(owner_id)
+        if owner is None:
+            raise ValueError(f"artifact {artifact.get('name')!r} 的所属 run {owner_id} 不在运行清单中；拒绝清理")
+        path = str(owner.get("path") or "")
+        candidate = (str(artifact.get("created_at") or ""), int(artifact.get("id") or 0),
+                     owner_id, str(artifact.get("name") or ""))
+        previous = latest.get(path)
+        if previous is None or candidate[:2] > previous[:2]:
+            latest[path] = candidate
+    return {path: {"run_id": value[2], "name": value[3], "created_at": value[0]}
+            for path, value in latest.items()}
+
+
+def keep_runs(rows: list[dict], keep: int, anchor_id: int | None, run_id: str,
+              pinned_ids: set[int] | None = None) -> tuple[list[int], list[dict]]:
+    """决定保留哪些运行、删/取消哪些；所有必要锚点都占名额，绝不额外加条数。
+
+    保留优先级：本次运行、当日首条取号锚、每个工作流最新产物的所属运行；
+    剩余名额按最近运行时间填充。删 run 会连带删除其 artifacts，因此版本号源所属 run
+    必须留存；否则仅保留 artifact 名称的清理日志会造成号源实际消失。
     """
     ordered = sorted(rows, key=lambda row: (run_time(row), row["id"]), reverse=True)
-    keep_ids: list[int] = []
-    rest: list[dict] = []
-    for row in ordered:
-        if len(keep_ids) < keep:
-            keep_ids.append(row["id"])
+    by_id = {int(row["id"]): row for row in ordered}
+    current_id = int(run_id) if run_id else None
+
+    if keep <= 0:
+        if current_id is not None and current_id not in by_id:
+            raise ValueError(f"本次运行 {current_id} 不在工作流运行清单中")
+        selected = {current_id} if current_id is not None else set()
+        return ([row["id"] for row in ordered if int(row["id"]) in selected],
+                [row for row in ordered if int(row["id"]) not in selected])
+
+    pins = {int(value) for value in (pinned_ids or set())}
+    if anchor_id is not None:
+        pins.add(int(anchor_id))
+    if current_id is not None:
+        pins.add(current_id)
+
+    missing = pins - by_id.keys()
+    if missing:
+        raise ValueError(f"必须保留的运行不在完整清单中：{sorted(missing)}")
+    if len(pins) > keep:
+        raise ValueError(f"必须保留的锚点有 {len(pins)} 个，超过名额 {keep}：{sorted(pins)}")
+
+    selected = {int(row["id"]) for row in ordered[:keep]}
+    for pin in sorted(pins):
+        if pin in selected:
             continue
-        rest.append(row)
-    if anchor_id is not None and anchor_id not in keep_ids:
-        # 锚点必须占名额：用它换掉保留区里最旧的那条（保留数不变）。
-        # 被换下来的那条要进待删集合；锚点自己**不许**留在 rest 里（否则又被当成待删）。
-        victim = keep_ids.pop()                       # ordered 新的在前，末尾即保留区最旧
-        rest.append(next(row for row in ordered if row["id"] == victim))
-        keep_ids.append(anchor_id)
-        rest = [row for row in rest if row["id"] != anchor_id]
-    victims = []
-    for row in rest:
-        if row["id"] == run_id:
-            keep_ids.append(row["id"])                # 本次运行自己永远留着（会被 verify 排除）
-            continue
-        victims.append(row)
+        replaceable = [int(row["id"]) for row in ordered
+                       if int(row["id"]) in selected and int(row["id"]) not in pins]
+        if not replaceable:
+            raise ValueError(f"没有可替换的非锚点运行来保留 {pin}")
+        selected.remove(replaceable[-1])  # 最近运行序列中最旧的非锚点
+        selected.add(pin)
+
+    keep_ids = [row["id"] for row in ordered if int(row["id"]) in selected]
+    victims = [row for row in ordered if int(row["id"]) not in selected]
     return keep_ids, victims
 
 
@@ -233,35 +279,49 @@ def execute() -> None:
 # ------------------------------------------------------------------ artifact / run
 
 def clean_actions() -> None:
-    """规范六·3 只有一条判据：每仓 artifact 总数 ≤5，按 created_at 留最新 5 个。
+    """每仓 artifact 最多保留 5 个；每工作流 run 最多保留 5 条。
 
-    不按名字、段数、前缀、事件来源、号源做任何分类。分类只会让「最新 5 个」失效。
+    删除 workflow run 会连带删除它的 artifacts。为不丢版本号源，每条工作流最新未过期
+    artifact 的所属 run 必须占一个保留名额；当日首条取号锚和本次 run 也占名额，
+    其余名额才按最近时间填充。artifact 本身仍按全仓 created_at 排序，不按名称分类。
     """
     runs = api_list(f"repos/{REPO}/actions/runs?per_page=100",
                     ".workflow_runs[] | {id,path,event,status,run_number,run_started_at,created_at}")
+    artifacts = api_list(f"repos/{REPO}/actions/artifacts?per_page=100",
+                         ".artifacts[] | {id,name,created_at,expired,workflow_run}")
+    live = [row for row in artifacts if row.get("expired") is not True]
+    owners = latest_artifact_owners(live, runs)
     by_workflow: dict[str, list[dict]] = defaultdict(list)
     for row in runs:
         by_workflow[row.get("path") or ""].append(row)
 
     print(f"=== {PROJECT} 清理：{MODEL}；artifact 全仓最多 {KEEP_ARTIFACTS} 个（只按 created_at）；"
-          f"run 每工作流最多 {KEEP_RUNS} 条；本次运行 {RUN_ID} ===")
+          f"run 每工作流最多 {KEEP_RUNS} 条（最新产物所属 run 与当日锚占名额）；本次运行 {RUN_ID} ===")
 
-    # run：工作流文件还在 → 保留最新 5 条；文件已从默认分支删除 → 一条不留（只剩历史的不能装成活着的）。
+    # run：最新产物所属 run、当日首条锚、本次运行优先；其余名额按最近时间填满。
+    # 文件已从默认分支删除的历史工作流不保留旧 run（本次运行自身仍留到结束）。
     for path, rows in sorted(by_workflow.items()):
         keep = KEEP_RUNS
         if not path:
-            keep = KEEP_RUNS          # 取不到路径时不猜，按常规上限处理
+            keep = KEEP_RUNS
         elif not workflow_file_exists(path):
             keep = 0
-            print(f"工作流文件已删除：{path}（默认分支上取不到）→ 该工作流的运行一条不留")
+            print(f"工作流文件已删除：{path}（默认分支上取不到）→ 清理历史运行")
         anchor_id = pinned_anchor(rows, NOW)
-        if anchor_id is not None:
-            print(f"钉住[run] {path} 当日首条 id={anchor_id}（占保留名额，总数仍 ≤ {keep}）")
-        keep_ids, victims = keep_runs(rows, keep, anchor_id, str(RUN_ID))
+        pins: set[int] = set()
+        owner = owners.get(path)
+        if keep > 0 and owner is not None:
+            pins.add(int(owner["run_id"]))
+            print(f"钉住[run] {path} 最新产物 {owner['name']} 的所属运行 id={owner['run_id']} "
+                  "（防止删 run 连带删除版本号源）")
+        if keep > 0 and anchor_id is not None:
+            print(f"钉住[run] {path} 当日首条 id={anchor_id}（占保留名额）")
+        keep_ids, victims = keep_runs(rows, keep, anchor_id, str(RUN_ID), pins)
+        effective_limit = max(keep, 1 if any(int(row["id"]) == int(RUN_ID) for row in rows) else 0)
         for row in rows:
             if row["id"] in keep_ids:
                 print(f"保留[run] {path} {stamp(row)} run_number={row['run_number']} "
-                      f"id={row['id']}（保留 {len(keep_ids)}/{keep}）")
+                      f"id={row['id']}（保留 {len(keep_ids)}/{effective_limit}）")
         for row in victims:
             label = (f"{path} {stamp(row)} run_number={row['run_number']} id={row['id']} "
                      f"status={row['status']}")
@@ -272,9 +332,6 @@ def clean_actions() -> None:
                 plan("run", f"repos/{REPO}/actions/runs/{row['id']}", label)
 
     # artifact：全仓口径，一条判据。
-    artifacts = api_list(f"repos/{REPO}/actions/artifacts?per_page=100",
-                         ".artifacts[] | {id,name,created_at,expired,workflow_run}")
-    live = [row for row in artifacts if row.get("expired") is not True]
     mine = [row for row in live if (row.get("workflow_run") or {}).get("id") == RUN_ID]
     pool = [row for row in live if (row.get("workflow_run") or {}).get("id") != RUN_ID]
     pool.sort(key=lambda row: (row["created_at"], row["id"]), reverse=True)
