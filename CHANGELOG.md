@@ -4,18 +4,18 @@
 - **职责收敛**：slim_mother.py 只处理轮廓冗余点与侧距，不再读写 GPOS；fix_latin_kern.py 成为唯一 kern 写入器。它只读取 kern feature 引用的 PairPos Format 1/2 与 ExtensionPos，按 lookup 顺序累加 XAdvance，Format 2 默认 class 0 也按规范读取；修正量作为独立 Format 1 lookup 追加，原 lookup 和其他 feature 原样保留。对非零 ValueRecord 非 XAdvance 分量及不支持的 lookup 明确拒绝。
 - **可证伪回归**：新增侧距脚本 GPOS 不变测试；Format 2 类对夹具覆盖 class 0 与多个 kern lookup 累加；通过 `useExtension` 真实生成 ExtensionPos lookup，并断言读取器识别 type 9；另以非零 Value1.XPlacement 反例确认 fail-closed。原 kern −40/−10、侧距压缩后墨隙 10，必须追加 +30；class 0 原值 −30 必须追加 +10；有效墨隙均恢复到 40。另断言原 Class2Record 不变、dist feature 的 −7 未变。
 - **开机守夜**：service.sh 从 PATH 解析 Magisk/KSU 的 resetprop，KSU 固定路径仅兜底；改为 resetprop -w sys.boot_completed 0，并强制经 timeout 封顶。没有 resetprop 或 timeout 时保留计数并记录原因，不再启动无界子进程。CI 夹具模拟属性 0→1，核对调用参数与清零结果。
-- **文档与盲区**：README 改正正式包行度量、CJK 例外和设备配置探测口径；build.py 顶部说明同步现行构建；design-principles 追加行度量历史更正；spec-status 现行读证统一到 selfs 当前生效提交；盲区从 slim_mother.py 转为 fix_latin_kern.py，明确测量精度和不支持字段。
+- **文档与盲区**：README 明确 Magisk 尚未真机验收；module.prop 不再声称轮廓完全未改，改为说明 CJK 不平移、advance 1000 与五个碎块例外；customize.sh/post-fs-data.sh 说明与实际安装入口一致；build.py 顶部度量口径同步正式包。盲区登记 mark.py 的结构自检与语义人工审阅边界、fix_latin_kern 的采样几何边界、模块 Magisk 真机验证缺口。
 - **行数／字节**（改前→改后，UTF-8 字节）：
   - tools/slim_mother.py: 424 行 / 19554 B → 267 行 / 11991 B
   - tools/fix_latin_kern.py: 476 行 / 22579 B → 503 行 / 23405 B
   - module/service.sh: 72 行 / 3775 B → 83 行 / 4050 B
-  - build.py: 5338 行 / 333738 B → 5448 行 / 339982 B
-  - README.md: 44 行 / 6844 B → 44 行 / 6905 B
+  - build.py: 5338 行 / 333738 B → 5502 行 / 343292 B
+  - README.md: 44 行 / 6844 B → 44 行 / 6949 B
   - docs/design-principles.md: 138 行 / 46621 B → 142 行 / 47160 B
   - docs/spec-status.md: 35 行 / 2820 B → 36 行 / 2922 B
-  - tools/blindspots.json: 60 行 / 4431 B → 60 行 / 4529 B
+  - tools/blindspots.json: 60 行 / 4431 B → 60 行 / 4780 B
 - **规范读证**：Sumicya/selfs@2386e8e82c24a3e39f2c4225a5f950a2413c24d2；GLOBAL.md blob e9cb261d964362e61de09e1241b045808295aa1f，18,603 B，采样 2026-12-17T11:53:00+08:00。Ponytail Ultra：DietrichGebert/ponytail/skills/ponytail/SKILL.md（此前已读，本轮按问题边界与证据原则执行）。
-- **验证状态**：最新代码 HEAD `740e2bb608e26553542345d757d0d7a7bad0d534` 的 GitHub Actions run [49976971526](https://github.com/Sumicya/Selffont/actions/runs/49976971526) 已完成：内建自检、母版 SHA 校验、拉丁侧距/kern、碎块清理、打包、解包、验收、产物上传及清理均 success；实验行度量包按默认配置 skipped。产物 `build-26.12.17.3.573`，25,875,433 B，5 天后过期。此结果证明 CI 构建与自动验收通过，不替代 Magisk 真机验收或其他设备兼容性验证。未改版本号、未改 main、未开/合 PR、未发布。
+- **验证状态**：代码 HEAD `740e2bb608e26553542345d757d0d7a7bad0d534` 的 GitHub Actions run [49976971526](https://github.com/Sumicya/Selffont/actions/runs/49976971526) 已完成 42 项内建自检（含 ExtensionPos、非 XAdvance fail-closed、review_marks、dead_code 与重复定义检查）；母版 SHA 校验、拉丁侧距/kern、碎块清理、打包、解包、验收、产物上传及清理均 success；实验行度量包按默认配置 skipped。产物 `build-26.12.17.3.573`，25,875,433 B，5 天后过期。此结果证明 CI 构建与自动验收通过，不替代 Magisk 真机验收或其他设备兼容性验证。未改版本号、未改 main、未开/合 PR、未发布。
 ## 2026-12-17（十七）　补齐拉丁 kern 重写反例；校正文档与盲区口径
 
 - **问题边界**：tools/slim_mother.py 仍是 .github/workflows/build.yml 的真实生产步骤，不是废弃脚本。此前盲区记录指出 kern 重写只有一次历史实测、缺少可重复的反例，无法证明移除重写会使验收失败。

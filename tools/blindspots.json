@@ -48,13 +48,13 @@
   "open_questions": [
     {
       "path": "tools/mark.py",
-      "why": "标记机的判据是「相邻标记间正好 100 汉字」，它证明的是稿件结构一致，不证明内容真实。",
-      "limit": "字数够了但内容是编的，标记机抓不到；这一层目前只能靠人读。"
+      "why": "tools/mark.py 已接入 build.py --check 的 review_marks 自检；42 项自检中的该项覆盖插入、剥离、计数、篇首等级行、末尾标记与内联证据，并验证多种结构造假反例会失败。",
+      "limit": "标记结构和引用文件存在性可自动验证；正文事实是否真实、证据是否足以支持主张仍需人工审阅，程序不应伪称能验证语义真伪。"
     },
     {
       "path": "tools/fix_latin_kern.py",
-      "why": "唯一 GPOS kern 写入器只读取 kern feature 的 PairPos Format 1/2 与 ExtensionPos，并把多个 lookup 的 XAdvance 累加；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除 dist/mark/mkmk 等其他 feature。CI 合成回归覆盖 Format 2 类对、默认 class 0、多 lookup 累加、原 lookup 保留、有效墨隙恢复，以及 dist lookup 不变。",
-      "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；只接受 Value1.XAdvance，其他非零 ValueRecord 分量会拒绝。可变字体非默认轴实例与复杂 lookup flag 尚未建立独立回归。"
+      "why": "CI 合成夹具覆盖 PairPos Format 1/2、class 0、多 lookup 求和、ExtensionPos 包装、原始 lookup 与非 kern feature 保留、追加差值 lookup，以及非零 Value1.XPlacement 等非 XAdvance 分量的 fail-closed 拒绝。",
+      "limit": "几何目标仍由 10-unit 横向 band 采样与顶点距离近似，不是连续曲线的精确最短距离；非默认可变轴实例和复杂 LookupFlag 交互尚未独立验证。当前母版为静态字体。"
     }
   ]
 }
