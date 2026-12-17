@@ -7,7 +7,7 @@
 lookup，写入「目标绝对 kern − 原 kern」的增量。共享 Class2Record 不会被逐字形覆盖。
 
 当前几何判据是 10-unit 水平带剖面与顶点距离的组合；只接受 Value1.XAdvance。
-遇到其他非零 ValueRecord 分量或不支持的 kern lookup 时拒绝继续，不猜测排版结果。
+LookupFlag 仅支持 IgnoreMarks（字母对跨组合标记仍保持同一 base pair）；其他标志及非零 ValueRecord 旁路分量均拒绝。
 
     python tools/fix_latin_kern.py 母版.ttf -o 修好.ttf --min-ink 40
 """
@@ -221,13 +221,16 @@ def _pairpos_value(sub, first: str, second: str):
 
 def _lookup_pair_value(lookup, first: str, second: str):
     """一个 lookup 的子表按 OpenType 顺序尝试，命中首个匹配项。"""
-    # LookupFlag 会改变相邻字形的可匹配集合（IgnoreBase/Ligature/Marks、
-    # RightToLeft、MarkAttachmentType、MarkFilteringSet）。本工具按独立拉丁字对
-    # 计算墨距，不能模拟 shaping run 中的跳过规则；非零标志必须 fail closed。
+    # IgnoreMarks 只允许 lookup 跨过组合标记寻找下一个 base glyph；本工具的样本
+    # 是拉丁 base 字母对，跳过标记后仍是同一字母对，因此可精确读取。
+    # IgnoreBaseGlyphs / IgnoreLigatures / RightToLeft / MarkAttachmentType /
+    # UseMarkFilteringSet 会改变样本是否参与或其匹配方向，独立字对几何无法模拟，拒绝。
     flags = getattr(lookup, "LookupFlag", 0) or 0
-    if flags:
+    unsupported = flags & ~0x0008  # 0x0008 = IgnoreMarks
+    if unsupported:
         raise ValueError(
-            f"kern lookup 含不支持的 LookupFlag=0x{flags:04X}；拒绝近似字形跳过语义")
+            f"kern lookup 含不支持的 LookupFlag=0x{flags:04X}；"
+            "仅支持 IgnoreMarks，拒绝近似字形跳过语义")
     if lookup.LookupType == 2:
         subtables = lookup.SubTable
     elif lookup.LookupType == 9:  # ExtensionPos
