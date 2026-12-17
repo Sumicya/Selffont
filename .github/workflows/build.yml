@@ -106,8 +106,9 @@ jobs:
           # 实测 112 而包围盒报 501）。侧距：拉丁 0x20–0x024F 加西里尔 0x0400–0x052F
           # （空轮廓的 U+0020/U+00A0 固定 0.25em=250，不跟 scale 走；U+2002 半身、U+2003/U+3000 满身）；
           # kern：拉丁 0x41–0x7A 加 А–я / Ёё。р/у 与 p/y 同形，不能只收拉丁。
-          #   slim_mother  --scale 0.60   把侧距收到 0.60 倍（唯一的设计性改动）
-          #   fix_latin_kern --min-ink 34 把碰撞推回 >=34，只动已有的对
+          #   slim_mother  --scale 0.60   只改侧距/冗余轮廓点，不写 GPOS
+          #   fix_latin_kern --min-ink 34 唯一的 GPOS 写入器：只向 kern feature 追加 XAdvance 差值，
+          #                       补齐无原始 PairPos 记录但实测过紧的拉丁字对；其他 feature 不动
           # 汉字（advance 恒 1000 的全角字）在 slim_mother 里被 LATIN_MAX 挡住，
           # 一个都不碰。汉字定位（hpos/vpos）已停：比字等问题留给 Selfrounds。
           mkdir -p work/latin work/kern

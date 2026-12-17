@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Selffont 打包器：主字体 + 补充字库 → KernelSU 模块 zip。`python3 build.py --check` 跑内建自检。
+"""Selffont 打包器：主字体 + 补充字库 → KernelSU 模块 zip；python3 build.py --check 跑内建自检。
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
-版本五段 yy.m.d.当日号.总序号，号源是产物内容（§13：去号 sha256，内容不变复用上一号，
+版本五段 yy.m.d.当日号.总序号，号源是产物内容（去号 sha256；内容不变复用上一号，
 总序号＝最新产物名总序号＋1，不读运行历史）；取不到数就抛，不编数。
-安装副本只动：改名（RENAME，OFL 合规）；剪空白映射。CI 流水线另做拉丁侧距 0.60／kern≥34／去碎块。
-hhea／typo／usWin／head 照母版原生（hhea 1160/−288、typo 880/−120、usWin 1160/288，USE_TYPO_METRICS 不开）。
-汉字轮廓一个点不动，CJK advance 恒 1000。轮廓 / cmap / 轴不动。
-行距手术（LAYOUT／BOX／usWin 解耦）于 2026-12-11 整份重写撤销（主人点名「整份重写」；上游 MFGA 不碰 hhea）。
+打包器负责主字体改名、空白映射清理、指定符号的边界处理与设备行度量盖章；CI 另执行拉丁／西里尔侧距收缩、
+GPOS kern 墨距修正及 5 个已核实游离碎块清理。正式包 hhea/typo/usWin 对齐 ColorOS 17 SysSans 设备基线
+（hhea 1048/−271、typo 850/−150/200、usWin 1048/271），不是母版原生度量。
+CJK 字形不平移，CJK advance 恒 1000；5 个游离碎块清理例外见验收名单。
 """
 import argparse
 import contextlib
@@ -47,13 +47,13 @@ PRIMARY_URL = ("https://github.com/max32002/maruko-gothic/raw/97e9dd4/"
 MOTHER_SHA = "e3709389bce13fa75af28cc2370b6175520d97f74dfbf3894ca24838f47241b7"
 PRIMARY_SHA256 = MOTHER_SHA
 PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
-# 已退役的字体名。验收命令要在 build.py 里搜不到它，所以这里拆开拼：
-# 守卫还要用这个名字，但只要写成字面量，守卫自己就成了「还留着它」的证据。
-RETIRED_FONT = "Wen" + "Yuan"
+# 退役字体名保留为字面量，供打包期 denylist 审计；拒绝检查只针对产物成员与许可文件。
+RETIRED_FONT = "WenYuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
-# 母版原生度量（CI 钉死的 e3709389…，upm 1000，2026-12-11 整份重写撤销行距手术后直接采用）：
-#   hhea 1160/−288（框高 1448，pitch ≈1.448em）｜typo 880/−120｜usWin 1160/288｜head bbox −549/1322（真墨迹）｜USE_TYPO_METRICS=0
-# 2026-12-12 撤销沿革见 CHANGELOG 2026-12-11（八）。所有数值只许写成母版实测值；不许再出现 LAYOUT/BOX 常量。
+# 母版源度量（CI 钉死的 e3709389…，upm 1000）：仅用于来源校验、差异分析与历史对照，不是正式包输出值。
+#   hhea 1160/−288｜typo 880/−120｜usWin 1160/288｜head bbox −549/1322（真墨迹）｜USE_TYPO_METRICS=0
+# 正式包使用下方 STOCK_* 常量盖章，来源为 ColorOS 17 SysSans 设备实测；不再沿用母版原生行框。
+# 2026-12-12 撤销沿革见 CHANGELOG 2026-12-11（八）；禁止恢复 LAYOUT/BOX 行距实验常量。
 MOTHER_HHEA = (1160, -288)
 MOTHER_TYPO = (880, -120)
 MOTHER_WIN = (1160, 288)
@@ -4399,6 +4399,12 @@ def repo_constants():
     assert all(not name.startswith("/") and ".." not in name
                for name in {node.text.strip() for node in root.iter("font")})
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    source = (ROOT / "build.py").read_text(encoding="utf-8")
+    assert re.search(r'^RETIRED_FONT = "WenYuan"$', source, re.M), \
+        "退役字体名必须显式字面量，禁止拆分拼接规避审计"
+    assert all(value in (__doc__ or "") for value in
+               ("hhea 1048/−271", "typo 850/−150/200", "usWin 1048/271")), \
+        "build.py 模块说明必须记录正式包设备行度量，而非母版源度量"
     assert "模块 id 只许 `selffont`" in readme, "README 没钉死现行模块 id"
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
