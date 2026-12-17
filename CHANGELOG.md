@@ -3,7 +3,8 @@
 - **问题边界**：生产母版的 kern lookup 使用 IgnoreMarks。读取器此前允许该标志，但新增的差值 lookup 固定使用 LookupFlag=0；普通字母对测试可通过，组合标记夹在两个 base 字母之间时，原 lookup 会跨过标记，而新增 lookup 不会，导致修正值在这类文本上下文中丢失。
 - **实现**：新增统一 LookupFlag 判定。kern feature 的所有 lookup 必须使用相同且受支持的标志（0 或 IgnoreMarks）；追加 lookup 继承该标志。若混用两种标志，单一差值 lookup 无法同时复现两种匹配语义，明确 fail closed，不生成近似结果。
 - **回归**：IgnoreMarks 夹具检查原 lookup 与追加 lookup 都保留 0x0008；混合 IgnoreMarks/普通 lookup 的夹具要求处理失败并报告原因；原有非支持标志拒绝测试继续保留。
-- **验证状态**：代码提交 `175207dfff6319a0b4dc2cdb37c3ec52c3a7936d` 已推送到 `main`。对应完整 CI run [49980893158](https://github.com/Sumicya/Selffont/actions/runs/49980893158) 当前 pending；在该 run 结束前不宣称本轮回归或完整构建通过。此前 run [49976971526](https://github.com/Sumicya/Selffont/actions/runs/49976971526) 验证的是旧代码，不替代本轮验证。
+- **回归修正**：首次 CI 暴露 IgnoreMarks 夹具的字距过宽、未实际产生差值 lookup；夹具将 A 的 advance 收到 420，确保必须写入 +70 的差值并能检查新增标志。另发现 `coverage_ledger` 自检匿名读取 GitHub blob 时遇 403 rate limit；`fetch()` 现在仅在目标主机为 `api.github.com` 时附带只读 `GH_TOKEN`，`build.yml` 的自检步骤提供该 token，避免并发构建耗尽匿名额度。
+- **验证状态**：最新代码提交 `ccaa55c50cfb5d4cf52abf3bc1f043b58d7c2d7b` 已推送到 `main`。完整 CI run [49981722831](https://github.com/Sumicya/Selffont/actions/runs/49981722831) 正在执行；本轮内建自检、母版 SHA 校验、拉丁侧距/kern、碎块清理均已 success，完整打包、解包、最终验收与产物上传尚未结束，暂不宣称整轮通过。此前 run [49981113006](https://github.com/Sumicya/Selffont/actions/runs/49981113006) 失败已定位并修正，不以它作为最终结果。
 - **边界**：本修复不扩大支持的 LookupFlag 集合；仍只接受 0 与统一 IgnoreMarks。其他非零标志及混合标志保持拒绝。未更改字体版本号、未发布新包。
 ## 2026-12-17（十七）　分离 GPOS 职责；修复跨管理器开机守夜
 
