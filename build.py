@@ -307,6 +307,11 @@ def fetch(url: str, destination: Path, expected: str | None = None,
         destination.parent.mkdir(parents=True, exist_ok=True)
         print(f"[下载] {url}")
         headers = {"User-Agent": "Selffont-builder"}
+        # CI 自检也会读取固定版本的 GitHub blob；使用只读 workflow token，避免匿名 API
+        # 限额被并发构建耗尽。只向 api.github.com 发送凭据，绝不向任意来源转发。
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if token and urlparse(url).hostname == "api.github.com":
+            headers["Authorization"] = f"Bearer {token}"
         if accept:
             headers["Accept"] = accept
         request = urllib.request.Request(url, headers=headers)
