@@ -4,6 +4,7 @@
 - **职责收敛**：slim_mother.py 只处理轮廓冗余点与侧距，不再读写 GPOS；fix_latin_kern.py 成为唯一 kern 写入器。它只读取 kern feature 引用的 PairPos Format 1/2 与 ExtensionPos，按 lookup 顺序累加 XAdvance，Format 2 默认 class 0 也按规范读取；修正量作为独立 Format 1 lookup 追加，原 lookup 和其他 feature 原样保留。对非零 ValueRecord 非 XAdvance 分量及不支持的 lookup 明确拒绝。
 - **可证伪回归**：新增侧距脚本 GPOS 不变测试；Format 2 类对夹具覆盖 class 0 与多个 kern lookup 累加；通过 `useExtension` 真实生成 ExtensionPos lookup，并断言读取器识别 type 9；另以非零 Value1.XPlacement 反例确认 fail-closed。原 kern −40/−10、侧距压缩后墨隙 10，必须追加 +30；class 0 原值 −30 必须追加 +10；有效墨隙均恢复到 40。另断言原 Class2Record 不变、dist feature 的 −7 未变。
 - **开机守夜**：service.sh 从 PATH 解析 Magisk/KSU 的 resetprop，KSU 固定路径仅兜底；改为 resetprop -w sys.boot_completed 0，并强制经 timeout 封顶。没有 resetprop 或 timeout 时保留计数并记录原因，不再启动无界子进程。CI 夹具模拟属性 0→1，核对调用参数与清零结果。
+- **Firefox 卸载闭环**：firefox.sh 接入时备份原 global debug_app；退出时仅当当前调试应用仍是 Firefox 才恢复原值，若用户期间手动改过则不覆盖。新增 module/uninstall.sh，Magisk / KernelSU 移除模块时调用同一恢复路径；CI 夹具覆盖原有调试应用、原本为空、用户中途改选三种场景。
 - **文档与盲区**：README 明确 Magisk 尚未真机验收；module.prop 不再声称轮廓完全未改，改为说明 CJK 不平移、advance 1000 与五个碎块例外；customize.sh/post-fs-data.sh 说明与实际安装入口一致；build.py 顶部度量口径同步正式包。盲区登记 mark.py 的结构自检与语义人工审阅边界、fix_latin_kern 的采样几何边界、模块 Magisk 真机验证缺口。
 - **行数／字节**（改前→改后，UTF-8 字节）：
   - tools/slim_mother.py: 424 行 / 19554 B → 267 行 / 11991 B
