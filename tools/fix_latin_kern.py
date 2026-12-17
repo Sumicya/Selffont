@@ -221,6 +221,13 @@ def _pairpos_value(sub, first: str, second: str):
 
 def _lookup_pair_value(lookup, first: str, second: str):
     """一个 lookup 的子表按 OpenType 顺序尝试，命中首个匹配项。"""
+    # LookupFlag 会改变相邻字形的可匹配集合（IgnoreBase/Ligature/Marks、
+    # RightToLeft、MarkAttachmentType、MarkFilteringSet）。本工具按独立拉丁字对
+    # 计算墨距，不能模拟 shaping run 中的跳过规则；非零标志必须 fail closed。
+    flags = getattr(lookup, "LookupFlag", 0) or 0
+    if flags:
+        raise ValueError(
+            f"kern lookup 含不支持的 LookupFlag=0x{flags:04X}；拒绝近似字形跳过语义")
     if lookup.LookupType == 2:
         subtables = lookup.SubTable
     elif lookup.LookupType == 9:  # ExtensionPos
