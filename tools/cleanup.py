@@ -319,11 +319,11 @@ def clean_actions() -> None:
             print(f"工作流文件已删除：{path}（默认分支上取不到）→ 清理历史运行")
         anchor_id = pinned_anchor(rows, NOW)
         pins: set[int] = set()
-        owner = owners.get(path)
-        if keep > 0 and owner is not None:
-            pins.add(int(owner["run_id"]))
-            print(f"钉住[run] {path} 最新产物 {owner['name']} 的所属运行 id={owner['run_id']} "
-                  "（防止删 run 连带删除版本号源）")
+        for owner in owners.get(path, []):
+            if keep > 0:
+                pins.add(int(owner["run_id"]))
+                print(f"钉住[run] {path} 最新版本产物 {owner['name']} 的所属运行 id={owner['run_id']} "
+                      "（防止删 run 连带删除版本号源）")
         if keep > 0 and anchor_id is not None:
             print(f"钉住[run] {path} 当日首条 id={anchor_id}（占保留名额）")
         keep_ids, victims = keep_runs(rows, keep, anchor_id, str(RUN_ID), pins)
