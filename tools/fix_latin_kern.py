@@ -221,16 +221,7 @@ def _pairpos_value(sub, first: str, second: str):
 
 def _lookup_pair_value(lookup, first: str, second: str):
     """一个 lookup 的子表按 OpenType 顺序尝试，命中首个匹配项。"""
-    # IgnoreMarks 只允许 lookup 跨过组合标记寻找下一个 base glyph；本工具的样本
-    # 是拉丁 base 字母对，跳过标记后仍是同一字母对，因此可精确读取。
-    # IgnoreBaseGlyphs / IgnoreLigatures / RightToLeft / MarkAttachmentType /
-    # UseMarkFilteringSet 会改变样本是否参与或其匹配方向，独立字对几何无法模拟，拒绝。
-    flags = getattr(lookup, "LookupFlag", 0) or 0
-    unsupported = flags & ~0x0008  # 0x0008 = IgnoreMarks
-    if unsupported:
-        raise ValueError(
-            f"kern lookup 含不支持的 LookupFlag=0x{flags:04X}；"
-            "仅支持 IgnoreMarks，拒绝近似字形跳过语义")
+    # 所有 lookup 的标志已由 read_kern 一次性校验；避免在每个字对上重复扫描。
     if lookup.LookupType == 2:
         subtables = lookup.SubTable
     elif lookup.LookupType == 9:  # ExtensionPos
@@ -250,7 +241,11 @@ def _lookup_pair_value(lookup, first: str, second: str):
 
 
 def _kern_lookup_flag(font: TTFont) -> int:
-    """返回可由单个追加 lookup 保持的统一跳过语义；混用时拒绝近似。"""
+    """返回可由单个追加 lookup 保持的统一跳过语义；混用时拒绝近似。
+
+    标志校验集中在这里，只遍历 feature lookup 一次；不能放进逐字对读取路径，
+    否则每个 glyph pair 都会重复检查同一组 lookup。
+    """
     feature = _kern_feature(font)
     lookups = font["GPOS"].table.LookupList.Lookup
     flags = set()
