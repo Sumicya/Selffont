@@ -2771,6 +2771,29 @@ def firefox_debug_app_lifecycle():
         assert state.read_text().strip() == "com.user.changed", "卸载覆盖了用户后来选择的调试应用"
         assert not backup.exists()
 
+        # 用户原本就把 Firefox 设为调试应用，且没有 Selffont 配置：必须原样恢复。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert backup.read_text().strip() == "org.mozilla.firefox"
+        removed = sh([str(script), "remove"], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "卸载清除了用户原本的 Firefox 调试应用"
+
+        # 模块装着但用户从未启用 Firefox 桥接：uninstall.sh 不得碰用户的调试应用。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "未启用桥接却清除了用户调试应用"
+
+        # 旧版桥接没有备份文件时，现存 GeckoView 配置是唯一的所有权证据。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
+            "legacy\n", encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert not state.read_text().strip(), "旧版桥接卸载后残留 Firefox 调试应用"
+
 
 # ---------------------------------------------------------------- 端到端构建 + 自由化 + 信任边界
 
