@@ -1685,8 +1685,8 @@ def make_music_font(glyph_count=200):
 def make_carrier(visible=False, space_width=200):
     """度量空壳：只有 .notdef/space（可选 A），无可见字形。
 
-    sans-serif 用这张表排行。空壳行度量钉母版原生（hhea 1160/−288），与主字体同一刻度；
-    不填轮廓，只把行度量钉成同一套。
+    sans-serif 用这张表排行。空壳行度量钉设备原生（hhea 1048/−271、typo 850/−150、usWin 1048/271），
+    与当前安装目标同一刻度；不填轮廓，只把行度量钉成同一套。
     """
     order = [".notdef", "space"] + (["A"] if visible else [])
     hmtx = {**dict.fromkeys(order, (500, 0)), "space": (int(space_width), 0)}
@@ -1993,6 +1993,51 @@ def whitespace_table():
     cmap = TTFont(io.BytesIO(pruned)).getBestCmap()
     assert 0x20 in cmap and 0xA0 in cmap and 0x2002 in cmap and 0x3000 in cmap
     assert 0x0457 not in cmap and count >= 1, cmap
+
+
+@check
+def slim_mother_kern_mutation():
+    """真实执行 slim_mother.py：侧距压缩制造 10 单位墨隙后，GPOS 必须被推到 40。"""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    order = [".notdef", "A", "B"]
+    glyphs = {name: box(0, 0, 400, 700) for name in order}
+    data = _simple_font(
+        order, {0x41: "A", 0x42: "B"}, glyphs, 800, 200,
+        {"familyName": "Kern Fixture", "styleName": "Regular",
+         "uniqueFontIdentifier": "Kern Fixture", "fullName": "Kern Fixture",
+         "psName": "KernFixture"})
+    font = TTFont(io.BytesIO(data))
+    addOpenTypeFeaturesFromString(font, "feature kern { pos A B -50; } kern;")
+
+    with tempfile.TemporaryDirectory(prefix="selffont-kern-") as tmp:
+        source = Path(tmp) / "before.ttf"
+        output = Path(tmp) / "after.ttf"
+        font.save(source)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "slim_mother.py"),
+             str(source), "-o", str(output), "--scale", "0.60", "--min-ink", "40"],
+            capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+        after = TTFont(output)
+        pair_value = None
+        for lookup in after["GPOS"].table.LookupList.Lookup:
+            if lookup.LookupType != 2:
+                continue
+            for subtable in lookup.SubTable:
+                if subtable.Format != 1:
+                    continue
+                for first, pair_set in zip(subtable.Coverage.glyphs, subtable.PairSet):
+                    for record in pair_set.PairValueRecord:
+                        if (first, record.SecondGlyph) == ("A", "B"):
+                            pair_value = getattr(record.Value1, "XAdvance", 0) or 0
+        assert pair_value == -20, f"GPOS kern 未按真实墨隙修正：{pair_value}; {result.stdout}"
+        # A 的 advance 由 500 收到 460；B 的原始左边界为 0。
+        # 460 + (-20) - A.xMax(400) = 40，关闭 kern 重写会只剩 10，测试必红。
+        actual_gap = after["hmtx"]["A"][0] + pair_value - 400
+        assert actual_gap == 40, f"输出墨隙应为 40，实际 {actual_gap}"
+        assert "kern 重写：1 条" in result.stdout, result.stdout
 
 
 # ---------------------------------------------------------------- 投放配置里的 emoji 字件引用

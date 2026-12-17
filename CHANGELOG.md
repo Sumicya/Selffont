@@ -1,3 +1,13 @@
+## 2026-12-17（十七）　补齐拉丁 kern 重写反例；校正文档与盲区口径
+
+- **问题边界**：tools/slim_mother.py 仍是 .github/workflows/build.yml 的真实生产步骤，不是废弃脚本。此前盲区记录指出 kern 重写只有一次历史实测、缺少可重复的反例，无法证明移除重写会使验收失败。
+- **可证伪回归**：build.py --check 新增合成字体测试，实际子进程执行 tools/slim_mother.py。夹具中 A/B 原始 GPOS kern 为 −50；侧距缩放后几何墨隙变为 10；期望脚本将 kern 改为 −20，使输出墨隙恰为 40。测试同时断言 GPOS 值、计算后的墨隙和重写日志；关闭 kern 重写会因墨隙仍为 10 而失败。原有检查保留，未减少测试。
+- **盲区收窄**：tools/blindspots.json 保留 tools/slim_mother.py 为待答项，但边界改为未覆盖的 GPOS PairPos Format 2。其 Class2Record 是共享值，当前实现逐字形对回写，存在后写覆盖前写的风险；当前交付字体观测到的是 Format 1，不把未测的 Format 2 说成已验证。
+- **文档纠错**：.github/workflows/build.yml 注释改为 U+0020/U+00A0 固定 250（0.25 em），不随侧距 scale 缩放；U+2002 为半身、U+2003/U+3000 为满身。build.py 的度量空壳注释改为当前设备原生度量 1048/−271、850/−150、1048/271，不再误写为母版 1160/−288。
+- **验证**：本轮提交后由 push 工作流执行 python build.py --check 与完整构建；CI 结果以对应 run 为准。测试覆盖 Format 1，不覆盖 Format 2；Format 2 仍列为明确盲区。
+- **版本与权限**：改动只增加自检并校正文档，不改变字体处理算法或模块行为；未手工改版本号、未改 main、未开/合 PR、未发布。若去号产物哈希不变，CI 应复用原版本号，最终以构建输出核对。
+- **规范读证**：Sumicya/selfs@2386e8e82c24a3e39f2c4225a5f950a2413c24d2；GLOBAL.md blob e9cb261d964362e61de09e1241b045808295aa1f，18,603 B，采样 2026-12-17 11:53 +08:00。Ponytail Ultra 按此前已读取的 DietrichGebert/ponytail/skills/ponytail/SKILL.md 执行。
+
 ## 2026-12-16（十六）　自版工作流固定 Action；清除重复验收夹具
 
 - **需求边界**：按 Ponytail Ultra 先质疑扩大重写的必要性。现有构建与字体处理链已有完整实现；本轮证据只支持清除重复代码和补齐工作流供应链固定，不支持重写字体算法或改变产品行为。
