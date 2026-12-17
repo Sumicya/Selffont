@@ -2056,7 +2056,7 @@ def fix_latin_kern_gpos_mutation():
     addOpenTypeFeaturesFromString(font, """
         @LEFT = [A C];
         @RIGHT = [B D];
-        lookup kern_extra { pos A B -10; } kern_extra;
+        lookup kern_extra useExtension { pos A B -10; } kern_extra;
         feature kern { pos @LEFT @RIGHT -40; lookup kern_extra; } kern;
         feature dist { pos B A -7; } dist;
     """)
@@ -2071,6 +2071,8 @@ def fix_latin_kern_gpos_mutation():
     class_sub_before.Class1Record[class1].Class2Record[0].Value1 = ot.ValueRecord()
     class_sub_before.Class1Record[class1].Class2Record[0].Value1.XAdvance = -30
     assert len(kern_before) == 2, kern_before
+    assert any(font["GPOS"].table.LookupList.Lookup[i].LookupType == 9
+               for i in kern_before), "合成夹具未产生 ExtensionPos lookup"
 
     with tempfile.TemporaryDirectory(prefix="selffont-kern-") as tmp:
         source = Path(tmp) / "before.ttf"
