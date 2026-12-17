@@ -249,8 +249,31 @@ def _lookup_pair_value(lookup, first: str, second: str):
     return None
 
 
+def kern_lookup_flag(font: TTFont) -> int:
+    """取 kern feature 的共同 LookupFlag；不同标志无法用单个增量 lookup 等价表达。"""
+    feature = _kern_feature(font)
+    lookups = font["GPOS"].table.LookupList.Lookup
+    flags = set()
+    for index in feature.LookupListIndex:
+        if index >= len(lookups):
+            raise ValueError(f"kern feature lookup index 越界：{index}")
+        flag = int(getattr(lookups[index], "LookupFlag", 0) or 0)
+        unsupported = flag & ~0x0008  # 仅支持 IgnoreMarks
+        if unsupported:
+            raise ValueError(
+                f"kern lookup 含不支持的 LookupFlag=0x{flag:04X}；仅支持 IgnoreMarks")
+        flags.add(flag)
+    if len(flags) > 1:
+        rendered = ", ".join(f"0x{x:04X}" for x in sorted(flags))
+        raise ValueError(
+            f"kern feature 混用不同 LookupFlag（{rendered}）；"
+            "单一增量 lookup 无法保持各 lookup 的 mark 跳过语义")
+    return next(iter(flags), 0)
+
+
 def read_kern(font: TTFont, pairs: set[tuple[str, str]]) -> dict:
     """只读取 kern feature 实际引用的 lookup；多个 lookup 的调整量累加。"""
+    kern_lookup_flag(font)
     feature = _kern_feature(font)
     lookups = font["GPOS"].table.LookupList.Lookup
     out = {}
@@ -268,7 +291,7 @@ def read_kern(font: TTFont, pairs: set[tuple[str, str]]) -> dict:
     return out
 
 
-def write_kern(font: TTFont, targets: dict, old: dict) -> int:
+def write_kern(font: TTFont, targets: dict, old: dict, lookup_flag: int = 0) -> int:
     """保留原 GPOS，只追加一个包含差值的 PairPos lookup。"""
     feature = _kern_feature(font)
     increments = {}
@@ -282,7 +305,7 @@ def write_kern(font: TTFont, targets: dict, old: dict) -> int:
     gpos = font["GPOS"].table
     lookup = ot.Lookup()
     lookup.LookupType = 2
-    lookup.LookupFlag = 0
+    lookup.LookupFlag = lookup_flag
     lookup.SubTable = [_to_format1(increments, font)]
     lookup.SubTableCount = 1
     lookup_index = len(gpos.LookupList.Lookup)
@@ -368,6 +391,7 @@ def main() -> int:
     cmap, hmtx = font.getBestCmap(), font["hmtx"]
     letters = [c for c in LETTERS if ord(c) in cmap]
     pairs = {(cmap[ord(a)], cmap[ord(b)]) for a in letters for b in letters}
+    lookup_flag = kern_lookup_flag(font)
     old = read_kern(font, pairs)
     flat = {}
     for c in letters:
@@ -501,7 +525,7 @@ def main() -> int:
                 v += int(-(-(floor - r) // g)) * g
             deltas[(ga, gb)] = v
         print(f"按 {g} 的倍数吸附 {len(deltas)} 条")
-    changed = write_kern(font, deltas, old)
+    changed = write_kern(font, deltas, old, lookup_flag)
     print(f"追加 {changed} 条 kern 修正（原 lookup 与其他 feature 保留）")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     font.save(args.output)
