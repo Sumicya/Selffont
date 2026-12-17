@@ -26,6 +26,7 @@ DATA_DIR=${FIREFOX_DATA_DIR:-/data/local/tmp}
 CONFIG="$DATA_DIR/$PKG-geckoview-config.yaml"
 MODDIR=${SELFFONT_MODDIR:-${0%/*}}; [ "$MODDIR" = "$0" ] && MODDIR=.
 TEMPLATE="$MODDIR/geckoview-config.yaml"
+DEBUG_APP_BACKUP=${SELFFONT_DEBUG_APP_BACKUP:-/data/adb/selffont/debug-app.previous}
 # 网页自带字体（站内装饰字体）开关。设成 1 就**不压**网页字体：
 # 站点自己指定的 webfont 照常显示，只有系统 UI 用我们的字。
 KEEP_WEB_FONTS=${SELFFONT_KEEP_WEB_FONTS:-0}
@@ -49,6 +50,16 @@ count_names() { diagnose_config "$1" | grep -c 'font\.name-list\.' 2>/dev/null |
 case "${1:-install}" in
     install)
         [ -d "$DATA_DIR" ] || die "没有目录 $DATA_DIR"
+        # 只在首次接入时备份原调试应用；模块升级不得把已被我们设置的 Firefox
+        # 覆盖成「原值」。卸载时仅当当前值仍是 Firefox 才恢复，尊重用户后续手动修改。
+        if [ ! -f "$DEBUG_APP_BACKUP" ] && command -v settings >/dev/null 2>&1; then
+            _previous=$(settings get global debug_app 2>/dev/null) || _previous=''
+            case "$_previous" in
+                ''|null|"$PKG") _previous=__SELFFONT_NONE__ ;;
+            esac
+            mkdir -p "${DEBUG_APP_BACKUP%/*}" 2>/dev/null
+            printf '%s\n' "$_previous" > "$DEBUG_APP_BACKUP" 2>/dev/null
+        fi
         # 先写临时文件再 mv：写到一半失败时不会留下半份 YAML（Gecko 会因解析失败静默不用）。
         tmp="$CONFIG.tmp.$$"
         sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
@@ -68,7 +79,29 @@ case "${1:-install}" in
         ;;
     remove)
         rm -f "$CONFIG"
-        am clear-debug-app 2>/dev/null || echo "!!! am clear-debug-app 失败（重启后可能还在）"
+        _current=$(settings get global debug_app 2>/dev/null || echo '')
+        if [ "$_current" = "$PKG" ]; then
+            if [ -f "$DEBUG_APP_BACKUP" ]; then
+                _previous=$(cat "$DEBUG_APP_BACKUP" 2>/dev/null)
+                case "$_previous" in
+                    __SELFFONT_NONE__|'')
+                        am clear-debug-app 2>/dev/null ||
+                            echo "!!! am clear-debug-app 失败（原调试应用未能恢复）"
+                        ;;
+                    *)
+                        am set-debug-app --persistent "$_previous" 2>/dev/null ||
+                            echo "!!! 无法恢复原调试应用 $_previous"
+                        ;;
+                esac
+            else
+                # 旧版安装没有备份文件：只清理由本模块占用的 Firefox 调试应用。
+                am clear-debug-app 2>/dev/null ||
+                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
+            fi
+        else
+            echo "调试应用已由用户改为 ${_current:-未知}，不覆盖用户选择。"
+        fi
+        rm -f "$DEBUG_APP_BACKUP"
         echo "已退出火狐接入，重启火狐后恢复它自己的名单。"
         ;;
     status)
