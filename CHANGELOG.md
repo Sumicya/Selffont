@@ -1,3 +1,21 @@
+## 2026-12-17（十七）　分离 GPOS 职责；修复跨管理器开机守夜
+
+- **问题边界**：复核发现 slim_mother.py 与 fix_latin_kern.py 连续改写同一组 GPOS PairPos；前者逐字形回写 Format 2 共享 Class2Record，后者又把所有 PairPos lookup 摊平并删除，可能覆盖同类字形值、误删非 kern feature。开机守夜还把 resetprop -w 的旧值参数写成 1，且只认 KSU 私有路径；Magisk / KSU 都可能无法清零计数。
+- **职责收敛**：slim_mother.py 只处理轮廓冗余点与侧距，不再读写 GPOS；fix_latin_kern.py 成为唯一 kern 写入器。它只读取 kern feature 引用的 PairPos Format 1/2 与 ExtensionPos，按 lookup 顺序累加 XAdvance，Format 2 默认 class 0 也按规范读取；修正量作为独立 Format 1 lookup 追加，原 lookup 和其他 feature 原样保留。对非零 ValueRecord 非 XAdvance 分量及不支持的 lookup 明确拒绝。
+- **可证伪回归**：新增侧距脚本 GPOS 不变测试；新增 Format 2 类对夹具，覆盖 class 0 与两个 kern lookup 累加。原 kern −40/−10、侧距压缩后墨隙 10，必须追加 +30；class 0 原值 −30 必须追加 +10；有效墨隙均恢复到 40。另断言原 Class2Record 不变、dist feature 的 −7 未变。
+- **开机守夜**：service.sh 从 PATH 解析 Magisk/KSU 的 resetprop，KSU 固定路径仅兜底；改为 resetprop -w sys.boot_completed 0，并强制经 timeout 封顶。没有 resetprop 或 timeout 时保留计数并记录原因，不再启动无界子进程。CI 夹具模拟属性 0→1，核对调用参数与清零结果。
+- **文档与盲区**：README 改正正式包行度量、CJK 例外和设备配置探测口径；build.py 顶部说明同步现行构建；design-principles 追加行度量历史更正；spec-status 现行读证统一到 selfs 当前生效提交；盲区从 slim_mother.py 转为 fix_latin_kern.py，明确测量精度和不支持字段。
+- **行数／字节**（改前→改后，UTF-8 字节）：
+  - tools/slim_mother.py: 424 行 / 19554 B → 267 行 / 11991 B
+  - tools/fix_latin_kern.py: 476 行 / 22579 B → 503 行 / 23405 B
+  - module/service.sh: 72 行 / 3775 B → 83 行 / 4050 B
+  - build.py: 5338 行 / 333738 B → 5448 行 / 339982 B
+  - README.md: 44 行 / 6844 B → 44 行 / 6905 B
+  - docs/design-principles.md: 138 行 / 46621 B → 142 行 / 47160 B
+  - docs/spec-status.md: 35 行 / 2820 B → 36 行 / 2922 B
+  - tools/blindspots.json: 60 行 / 4431 B → 60 行 / 4529 B
+- **规范读证**：Sumicya/selfs@2386e8e82c24a3e39f2c4225a5f950a2413c24d2；GLOBAL.md blob e9cb261d964362e61de09e1241b045808295aa1f，18,603 B，采样 2026-12-17T11:53:00+08:00。Ponytail Ultra：DietrichGebert/ponytail/skills/ponytail/SKILL.md（此前已读，本轮按问题边界与证据原则执行）。
+- **验证状态**：基线 HEAD aa945856e3bbc319fec371b69b50896217e5e7be 的完整构建 run 49972069462 已 success；新提交 c71d9f419de8d0273b963cfa6d9e141419f89533 的 CI 须验证本轮新增回归与完整构建后，才能确认通过。未改版本号、未改 main、未开/合 PR、未发布。
 ## 2026-12-17（十七）　补齐拉丁 kern 重写反例；校正文档与盲区口径
 
 - **问题边界**：tools/slim_mother.py 仍是 .github/workflows/build.yml 的真实生产步骤，不是废弃脚本。此前盲区记录指出 kern 重写只有一次历史实测、缺少可重复的反例，无法证明移除重写会使验收失败。

@@ -52,9 +52,9 @@
       "limit": "字数够了但内容是编的，标记机抓不到；这一层目前只能靠人读。"
     },
     {
-      "path": "tools/slim_mother.py",
-      "why": "CI 已加入真实执行 slim_mother.py 的合成字体回归：GPOS PairPos Format 1 中 A/B 原始 kern −50，侧距缩放后墨隙降至 10，脚本必须把 kern 改为 −20、恢复到 40；关闭重写会使断言失败。交付字体的 PairPos 为 Format 1。",
-      "limit": "回归夹具尚未覆盖 PairPos Format 2。该分支按字形对计算修正值，却写回共享 Class2Record；若同一类中的字形需要不同修正，后写值可能覆盖先写值。当前母版产物走 Format 1；上游若切换为 Format 2，须先补类拆分/例外对照测试。"
+      "path": "tools/fix_latin_kern.py",
+      "why": "唯一 GPOS kern 写入器只读取 kern feature 的 PairPos Format 1/2 与 ExtensionPos，并把多个 lookup 的 XAdvance 累加；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除 dist/mark/mkmk 等其他 feature。CI 合成回归覆盖 Format 2 类对、默认 class 0、多 lookup 累加、原 lookup 保留、有效墨隙恢复，以及 dist lookup 不变。",
+      "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；只接受 Value1.XAdvance，其他非零 ValueRecord 分量会拒绝。可变字体非默认轴实例与复杂 lookup flag 尚未建立独立回归。"
     }
   ]
 }

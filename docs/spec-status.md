@@ -31,5 +31,6 @@
 
 ## 现行处置
 
-1. 生效提交＝有 open 规范 PR 取其 head（多个取 `updated_at` 最近，同刻取编号大的）；无则取所有 `heads` 里提交时刻最新的那一个，不退回 `main`（本轮 `a51b94b`）。
-2. 本文件读数：`gh api repos/Sumicya/selfs/branches --jq '.[] | .name + " " + .commit.sha'`（对照各 head 提交时刻定生效提交）；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=<生效提交>' -H 'Accept: application/vnd.github.raw' | wc -c`。
+1. 本轮已查 Sumicya/selfs 的全部 heads 与 open PR：仅有 main，open PR 为 0；按 GLOBAL.md §1，当前生效提交为 2386e8e82c24a3e39f2c4225a5f950a2413c24d2，不再沿用历史 a51b94b。
+2. 当前读证：GLOBAL.md blob e9cb261d964362e61de09e1241b045808295aa1f，18,603 B；采样时刻 2026-12-17T11:53:00+08:00。
+3. 复核命令：gh api repos/Sumicya/selfs/branches；gh api 'repos/Sumicya/selfs/pulls?state=open'；gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=2386e8e82c24a3e39f2c4225a5f950a2413c24d2' -H 'Accept: application/vnd.github.raw' | wc -c。
