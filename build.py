@@ -2166,7 +2166,7 @@ def fix_latin_kern_rejects_lookup_flags():
          "fullName": "Lookup Flag Fixture", "psName": "LookupFlagFixture"})
     font = TTFont(io.BytesIO(data))
     addOpenTypeFeaturesFromString(
-        font, "feature kern { lookupflag IgnoreMarks; pos A B -50; } kern;")
+        font, "feature kern { lookupflag IgnoreBaseGlyphs; pos A B -50; } kern;")
 
     with tempfile.TemporaryDirectory(prefix="selffont-kern-flag-") as tmp:
         source = Path(tmp) / "before.ttf"
@@ -2177,7 +2177,36 @@ def fix_latin_kern_rejects_lookup_flags():
              str(source), "-o", str(output), "--min-ink", "40", "--grid", "1"],
             capture_output=True, text=True)
         assert result.returncode != 0, "LookupFlag 非零时必须拒绝处理"
-        assert "LookupFlag=0x0008" in result.stderr, result.stderr
+        assert "LookupFlag=0x0002" in result.stderr, result.stderr
+
+
+
+@check
+def fix_latin_kern_allows_ignore_marks():
+    """母版实际使用 IgnoreMarks；跨过组合标记后 base 字母对仍是同一对。"""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+
+    order = [".notdef", "A", "B"]
+    glyphs = {name: box(0, 0, 400, 700) for name in order}
+    data = _simple_font(
+        order, {0x41: "A", 0x42: "B"}, glyphs, 800, 200,
+        {"familyName": "Ignore Marks Fixture", "styleName": "Regular",
+         "uniqueFontIdentifier": "Ignore Marks Fixture",
+         "fullName": "Ignore Marks Fixture", "psName": "IgnoreMarksFixture"})
+    font = TTFont(io.BytesIO(data))
+    addOpenTypeFeaturesFromString(
+        font, "feature kern { lookupflag IgnoreMarks; pos A B -50; } kern;")
+
+    with tempfile.TemporaryDirectory(prefix="selffont-kern-ignore-marks-") as tmp:
+        source = Path(tmp) / "before.ttf"
+        output = Path(tmp) / "after.ttf"
+        font.save(source)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "fix_latin_kern.py"),
+             str(source), "-o", str(output), "--min-ink", "40", "--grid", "1"],
+            capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert output.is_file(), "IgnoreMarks 被支持但没有输出字体"
 
 
 # ---------------------------------------------------------------- 投放配置里的 emoji 字件引用
