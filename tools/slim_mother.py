@@ -213,7 +213,7 @@ def main() -> int:
         #   这样任意字形的 advance 恒 <= 原值，可用断言硬保证。
         offset = 0
         new_aw = None
-        if gname in is_latin_any and (target or args.scale):
+        if gname in latin_glyphs and (target or args.scale):
             xs = [p[0] for c in paths for seg in c for p in
                   ([seg[1]] if seg[0] in ("move", "line") else list(seg[1]) + [seg[2]])]
             if xs:
