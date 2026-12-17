@@ -1,3 +1,10 @@
+## 2026-12-17（十七）　保持 GPOS kern 追加 lookup 的 IgnoreMarks 语义
+
+- **问题边界**：生产母版的 kern lookup 使用 IgnoreMarks。读取器此前允许该标志，但新增的差值 lookup 固定使用 LookupFlag=0；普通字母对测试可通过，组合标记夹在两个 base 字母之间时，原 lookup 会跨过标记，而新增 lookup 不会，导致修正值在这类文本上下文中丢失。
+- **实现**：新增统一 LookupFlag 判定。kern feature 的所有 lookup 必须使用相同且受支持的标志（0 或 IgnoreMarks）；追加 lookup 继承该标志。若混用两种标志，单一差值 lookup 无法同时复现两种匹配语义，明确 fail closed，不生成近似结果。
+- **回归**：IgnoreMarks 夹具检查原 lookup 与追加 lookup 都保留 0x0008；混合 IgnoreMarks/普通 lookup 的夹具要求处理失败并报告原因；原有非支持标志拒绝测试继续保留。
+- **验证状态**：代码提交 `175207dfff6319a0b4dc2cdb37c3ec52c3a7936d` 已推送到 `main`。对应完整 CI run [49980893158](https://github.com/Sumicya/Selffont/actions/runs/49980893158) 当前 pending；在该 run 结束前不宣称本轮回归或完整构建通过。此前 run [49976971526](https://github.com/Sumicya/Selffont/actions/runs/49976971526) 验证的是旧代码，不替代本轮验证。
+- **边界**：本修复不扩大支持的 LookupFlag 集合；仍只接受 0 与统一 IgnoreMarks。其他非零标志及混合标志保持拒绝。未更改字体版本号、未发布新包。
 ## 2026-12-17（十七）　分离 GPOS 职责；修复跨管理器开机守夜
 
 - **问题边界**：复核发现 slim_mother.py 与 fix_latin_kern.py 连续改写同一组 GPOS PairPos；前者逐字形回写 Format 2 共享 Class2Record，后者又把所有 PairPos lookup 摊平并删除，可能覆盖同类字形值、误删非 kern feature。开机守夜还把 resetprop -w 的旧值参数写成 1，且只认 KSU 私有路径；Magisk / KSU 都可能无法清零计数。
