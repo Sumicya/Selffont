@@ -1,10 +1,18 @@
+## 2026-12-17（十八）　保留 GPOS IgnoreMarks 语义；收紧 Firefox 卸载恢复
+
+- **GPOS 语义**：母版 `kern` lookup 使用 `IgnoreMarks`。读取时仅放行该标志，要求所有 `kern` feature lookup 使用同一标志；新增差值 PairPos lookup 继承该标志，使组合标记夹在字母之间时仍按原 lookup 的跳过规则应用。若 lookup 混用标志，或含其他非零 LookupFlag，则 fail closed，不猜测 shaping 结果。
+- **Firefox 所有权**：备份写入失败时不接管；用户原本已将 Firefox 设为调试应用时保留该值；模块未启用 Firefox 桥接时，卸载脚本不会清除用户的 Firefox debug_app；旧版桥接只有在 GeckoView 配置文件存在时才执行无备份清理。用户中途改选其他调试应用时不覆盖；settings 不可读或恢复失败时保留备份。
+- **回归**：新增 IgnoreMarks 增量 lookup flag 继承、混合 flags 拒绝；Firefox 安装/退出与卸载覆盖既有应用、空值、用户改选、预先设为 Firefox、从未启用桥接和旧版残留六种状态。最新 CI 的 46 项自检全部通过。
+- **完整验收**：GitHub Actions run [49981475021](https://github.com/Sumicya/Selffont/actions/runs/49981475021) 全部 build / package / unpack / acceptance / artifact cleanup jobs success；默认实验行度量包 skipped。产物 `build-26.12.17.7.577`（25,876,774 B）。该验证不等同于 Magisk 真机或多 ROM 设备验收。
+- **分支**：基于已合入的 main `cf6e8cfdc75f3550dc97fffff13171e5632cdc43`，follow-up 分支 `refactor/2026-12-17-followup`；未直接改 main、未发布。
+
 ## 2026-12-17（十七）　分离 GPOS 职责；修复跨管理器开机守夜
 
 - **问题边界**：复核发现 slim_mother.py 与 fix_latin_kern.py 连续改写同一组 GPOS PairPos；前者逐字形回写 Format 2 共享 Class2Record，后者又把所有 PairPos lookup 摊平并删除，可能覆盖同类字形值、误删非 kern feature。开机守夜还把 resetprop -w 的旧值参数写成 1，且只认 KSU 私有路径；Magisk / KSU 都可能无法清零计数。
 - **职责收敛**：slim_mother.py 只处理轮廓冗余点与侧距，不再读写 GPOS；fix_latin_kern.py 成为唯一 kern 写入器。它只读取 kern feature 引用的 PairPos Format 1/2 与 ExtensionPos，按 lookup 顺序累加 XAdvance，Format 2 默认 class 0 也按规范读取；修正量作为独立 Format 1 lookup 追加，原 lookup 和其他 feature 原样保留。对非零 ValueRecord 非 XAdvance 分量及不支持的 lookup 明确拒绝。
 - **可证伪回归**：新增侧距脚本 GPOS 不变测试；Format 2 类对夹具覆盖 class 0 与多个 kern lookup 累加；通过 `useExtension` 真实生成 ExtensionPos lookup，并断言读取器识别 type 9；非零 Value1.XPlacement 与不支持的 LookupFlag fail-closed；母版实际使用的 IgnoreMarks 由独立夹具证明可安全读取。原 kern −40/−10、侧距压缩后墨隙 10，必须追加 +30；class 0 原值 −30 必须追加 +10；有效墨隙均恢复到 40。另断言原 Class2Record 不变、dist feature 的 −7 未变。
 - **开机守夜**：service.sh 从 PATH 解析 Magisk/KSU 的 resetprop，KSU 固定路径仅兜底；改为 resetprop -w sys.boot_completed 0，并强制经 timeout 封顶。没有 resetprop 或 timeout 时保留计数并记录原因，不再启动无界子进程。CI 夹具模拟属性 0→1，核对调用参数与清零结果。
-- **Firefox 卸载闭环**：firefox.sh 接入时备份原 global debug_app；退出时仅当当前调试应用仍是 Firefox 才恢复原值，若用户期间手动改过则不覆盖。新增 module/uninstall.sh，Magisk / KernelSU 移除模块时调用同一恢复路径；CI 夹具覆盖原有调试应用、原本为空、用户中途改选三种场景。
+- **Firefox 卸载闭环**：firefox.sh 接入时备份原 global debug_app；退出时仅当当前调试应用仍是 Firefox 才恢复原值。用户原本就选了 Firefox、未启用桥接、或安装期间改选其他调试应用时，卸载均保留用户状态；旧版无备份时只在 GeckoView 配置存在的情况下清理。备份无法读取/写入时拒绝接管或保留备份，不留下不可逆更改。新增 module/uninstall.sh，Magisk / KernelSU 移除模块时调用同一恢复路径；CI 覆盖恢复、清空、用户改选、既有 Firefox 和未启用桥接五类路径。
 - **文档与盲区**：README 明确 Magisk 尚未真机验收；module.prop 不再声称轮廓完全未改，改为说明 CJK 不平移、advance 1000 与五个碎块例外；customize.sh/post-fs-data.sh 说明与实际安装入口一致；build.py 顶部度量口径同步正式包。盲区登记 mark.py 的结构自检与语义人工审阅边界、fix_latin_kern 的采样几何边界、模块 Magisk 真机验证缺口。
 - **行数／字节**（改前→改后，UTF-8 字节）：
   - tools/slim_mother.py: 424 行 / 19554 B → 267 行 / 11991 B
@@ -16,7 +24,7 @@
   - docs/spec-status.md: 35 行 / 2820 B → 36 行 / 2922 B
   - tools/blindspots.json: 60 行 / 4431 B → 60 行 / 4780 B
 - **规范读证**：Sumicya/selfs@2386e8e82c24a3e39f2c4225a5f950a2413c24d2；GLOBAL.md blob e9cb261d964362e61de09e1241b045808295aa1f，18,603 B，采样 2026-12-17T11:53:00+08:00。Ponytail Ultra：DietrichGebert/ponytail/skills/ponytail/SKILL.md（此前已读，本轮按问题边界与证据原则执行）。
-- **验证状态**：代码 HEAD `740e2bb608e26553542345d757d0d7a7bad0d534` 的 run [49976971526](https://github.com/Sumicya/Selffont/actions/runs/49976971526) 完整构建成功，产物 `build-26.12.17.3.573`（25,875,433 B）。随后加入 LookupFlag 防误算时，run [49979706062](https://github.com/Sumicya/Selffont/actions/runs/49979706062) 的 44 项内建自检通过，但真实母版 kern lookup 使用 `IgnoreMarks`，生产处理步骤按 fail-closed 退出。现已仅放行 `IgnoreMarks`（其余非零 LookupFlag 仍拒绝），并新增允许/拒绝两侧回归；同时补齐 Firefox 调试应用卸载恢复。包含这些改动的最新完整 CI 尚待复验，不将旧 run 的成功冒充为最新 HEAD 验收。未改 main、未开/合 PR、未发布。
+- **验证状态**：本节所述 GPOS/模块改动的最新完整 CI 为 follow-up HEAD `b8bc1d60a5d68f9c99ed07d5cc5c5388d0c9ce51` 的 run [49981475021](https://github.com/Sumicya/Selffont/actions/runs/49981475021)：46 项内建自检全部通过；母版 SHA、拉丁侧距/kern、碎块清理、打包、解包、字体验收、产物上传及清理均 success；实验行度量包按默认配置 skipped。产物 `build-26.12.17.7.577`，25,876,774 B。Magisk 真机验收仍未完成。基线 PR #9 已合入 main（merge commit `cf6e8cfdc75f3550dc97fffff13171e5632cdc43`）；本 follow-up 尚未合入、未发布。
 ## 2026-12-17（十七）　补齐拉丁 kern 重写反例；校正文档与盲区口径
 
 - **问题边界**：tools/slim_mother.py 仍是 .github/workflows/build.yml 的真实生产步骤，不是废弃脚本。此前盲区记录指出 kern 重写只有一次历史实测、缺少可重复的反例，无法证明移除重写会使验收失败。

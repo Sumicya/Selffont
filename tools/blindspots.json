@@ -53,8 +53,8 @@
     },
     {
       "path": "tools/fix_latin_kern.py",
-      "why": "唯一 GPOS kern 写入器只读取 kern feature 的 PairPos Format 1/2 与 ExtensionPos，并把多个 lookup 的 XAdvance 累加；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除 dist/mark/mkmk 等其他 feature。仅支持 IgnoreMarks；其他非零 LookupFlag 与非 XAdvance ValueRecord 分量均 fail closed。CI 覆盖 Format 1/2、默认 class 0、多 lookup、ExtensionPos、原 lookup/其他 feature 保留、有效墨隙恢复，以及不支持字段拒绝。",
-      "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；非默认可变轴实例尚未独立验证。IgnoreMarks 以外的非零 LookupFlag 明确拒绝，而非近似模拟。"
+      "why": "唯一 GPOS kern 写入器只读取 kern feature 的 PairPos Format 1/2 与 ExtensionPos，并把多个 lookup 的 XAdvance 累加；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除 dist/mark/mkmk 等其他 feature。仅支持共同的 IgnoreMarks 标志，新增差值 lookup 继承该标志；混用不同 LookupFlag、其他非零标志与非 XAdvance ValueRecord 分量均 fail closed。CI 覆盖 Format 1/2、默认 class 0、多 lookup、ExtensionPos、flag 继承与拒绝、原 lookup/其他 feature 保留及有效墨隙恢复。",
+      "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；非默认可变轴实例尚未独立验证。kern feature 混用 LookupFlag 或出现 IgnoreMarks 以外的非零标志时明确拒绝。"
     }
   ]
 }
