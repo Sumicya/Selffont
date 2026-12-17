@@ -3012,12 +3012,12 @@ def ci_version_numbering():
             {"id": 9, "name": "build-26.10.27.8.508",
              "created_at": "2026-10-27T08:00:00Z", "expired": False},
         ]
-        assert latest_artifact("probe/probe", "build-")["id"] == 9
+        assert _ci_version.latest_artifact("probe/probe", "build-")["id"] == 9
         _ci_version.gh_json = lambda endpoint, key: [
             {"id": 10, "name": "build-26.10.27.9.509",
              "created_at": "2026-10-27T09:00:00Z", "expired": True},
         ]
-        assert latest_artifact("probe/probe", "build-") is None
+        assert _ci_version.latest_artifact("probe/probe", "build-") is None
     finally:
         _ci_version.gh_json = _saved_gh_json
 
