@@ -2795,10 +2795,22 @@ def firefox_debug_app_lifecycle():
         # 旧版桥接没有备份文件时，现存 GeckoView 配置是唯一的所有权证据。
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
         (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
-            "legacy\n", encoding="utf-8")
+            (ROOT / "module/geckoview-config.yaml").read_text(encoding="utf-8"),
+            encoding="utf-8")
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert not state.read_text().strip(), "旧版桥接卸载后残留 Firefox 调试应用"
+
+        # 旧版无所有权记录且配置不是 Selffont 模板：不得仅凭文件存在清除用户调试应用。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        legacy_user_config = "prefs:\n  user.private.preference: true\n"
+        (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
+            legacy_user_config, encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "旧版卸载把用户调试应用误判为 Selffont 所有"
+        assert (data_dir / "org.mozilla.firefox-geckoview-config.yaml").read_text(
+            encoding="utf-8") == legacy_user_config, "旧版卸载覆盖未知的用户 GeckoView 配置"
 
         # 原有 GeckoView 配置属于用户；安装/卸载必须逐字节保存与恢复。
         config = data_dir / "org.mozilla.firefox-geckoview-config.yaml"
