@@ -87,6 +87,9 @@ jobs:
             tail -n 20 build/check.log | sed 's|^|::error file=build.py::|'
             exit 1
           fi
+          sh -n tools/sf-app-fonts.sh
+          sh -n tools/test_sf_app_fonts.sh
+          sh tools/test_sf_app_fonts.sh
       - name: 取自母版原始字节
         env:
           GH_TOKEN: ${{ github.token }}
