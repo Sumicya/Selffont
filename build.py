@@ -2730,7 +2730,7 @@ def firefox_debug_app_lifecycle():
             "case \"$1\" in\n"
             "  set-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
             "for arg in \"$@\"; do last=$arg; done; "
-            "printf '%s\\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "printf '%s\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  clear-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
             ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  *) exit 2 ;;\n"
@@ -2802,9 +2802,9 @@ def firefox_debug_app_lifecycle():
 
         # 原有 GeckoView 配置属于用户；安装/卸载必须逐字节保存与恢复。
         config = data_dir / "org.mozilla.firefox-geckoview-config.yaml"
-        original_config = "prefs:\\n  user.custom.preference: true\\n"
+        original_config = "prefs:\n  user.custom.preference: true\n"
         config.write_text(original_config, encoding="utf-8")
-        state.write_text("com.example.debugger\\n", encoding="utf-8")
+        state.write_text("com.example.debugger\n", encoding="utf-8")
         installed = sh([str(script), "install"], env)
         assert installed.returncode == 0, installed.stdout + installed.stderr
         assert config.read_text(encoding="utf-8") != original_config
@@ -2814,10 +2814,10 @@ def firefox_debug_app_lifecycle():
 
         # 安装后用户改写配置：卸载不能覆盖，原始备份必须保留。
         config.unlink()
-        state.write_text("null\\n", encoding="utf-8")
+        state.write_text("null\n", encoding="utf-8")
         installed = sh([str(script), "install"], env)
         assert installed.returncode == 0, installed.stdout + installed.stderr
-        user_config = "prefs:\\n  user.changed.after.install: true\\n"
+        user_config = "prefs:\n  user.changed.after.install: true\n"
         config.write_text(user_config, encoding="utf-8")
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
@@ -2825,7 +2825,7 @@ def firefox_debug_app_lifecycle():
         assert (tmp / "state" / "geckoview" / "state").is_file(), "用户配置冲突时丢弃了恢复备份"
 
         # 调试应用备份损坏为空时，卸载不得把 Firefox 从用户调试应用中清除。
-        state.write_text("org.mozilla.firefox\\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
         backup.write_text("", encoding="utf-8")
         removed = sh([str(script), "remove"], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
@@ -2833,8 +2833,8 @@ def firefox_debug_app_lifecycle():
         assert backup.exists(), "空备份损坏时没有保留恢复证据"
 
         # Android am 恢复失败时保留备份，重试可完成恢复。
-        backup.write_text("com.example.debugger\\n", encoding="utf-8")
-        state.write_text("org.mozilla.firefox\\n", encoding="utf-8")
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
         env["SELFFONT_TEST_AM_FAIL"] = "1"
         failed_restore = sh([str(script), "remove"], env)
         assert failed_restore.returncode == 0
@@ -3981,7 +3981,7 @@ def boot_guard():
         fake_lc = capd / "fakelogcat"
         fake_lc.write_text(
             "#!/bin/sh\ni=0\nwhile [ $i -lt 200000 ]; do i=$((i+1)); \n"
-            "printf '11-09 17:30:35.123  1074  1099 I ActivityManager: 第 %06d 行，这是一条长度接近真机平均的测试日志内容用于占位填充字符\\n' $i\n"
+            "printf '11-09 17:30:35.123  1074  1099 I ActivityManager: 第 %06d 行，这是一条长度接近真机平均的测试日志内容用于占位填充字符\n' $i\n"
             "done\n", encoding="utf-8")
         fake_lc.chmod(0o755)
         ec = {h: v for h, v in os.environ.items() if h != "MODDIR"}
@@ -4020,11 +4020,11 @@ def boot_guard():
         # 夹具：假 logcat 自己 exit 0 / 撞体积上限，两种停止原因必须分辨得出来。
         for tag, body, want, nbytes, bid in (
             ("rc0", 'i=0\nwhile [ $i -lt 400 ]; do i=$((i+1)); '
-                    'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %04d 行\\n\' $i; done\n'
+                    'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %04d 行\n\' $i; done\n'
                     'echo "logcat: failed to connect to logd" >&2\nexit 0\n',
              "logcat 自己结束", "25165824", "491"),
             ("rc141", 'i=0\nwhile [ $i -lt 300000 ]; do i=$((i+1)); '
-                      'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %06d 行，长度接近真机平均值的填充内容\\n\' $i; done\n',
+                      'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %06d 行，长度接近真机平均值的填充内容\n\' $i; done\n',
              # 文案已从「撞体积上限（awk 先退出）」改成「撞体积/行数上限（awk exit 3）」——
              # 因为现在优先用 awk 自己的退出码，不再赌管道左端异步写的 .lc-rc。
              "撞体积/行数上限", "2097152", "492"),
@@ -4094,7 +4094,7 @@ def boot_guard():
         hbl = hbd / "fakelogcat"
         hbl.write_text(
             "#!/bin/sh\ni=0\nwhile [ $i -lt 200000 ]; do i=$((i+1)); "
-            "printf '11-09 18:01:30.123  1074  1099 I Typeface: 第 %06d 行，长度接近真机平均值的填充内容用于占位\\n' $i; done\n",
+            "printf '11-09 18:01:30.123  1074  1099 I Typeface: 第 %06d 行，长度接近真机平均值的填充内容用于占位\n' $i; done\n",
             encoding="utf-8")
         hbl.chmod(0o755)
         (hbd / "d/logcat.err").write_text("上一轮的旧错误\n", encoding="utf-8")
