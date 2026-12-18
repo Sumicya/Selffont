@@ -135,6 +135,7 @@ case "${1:-install}" in
         ;;
     remove)
         _keep_config_backup=0
+        _legacy_bridge=0
         if [ -f "$CONFIG_STATE" ]; then
             _config_state=$(cat "$CONFIG_STATE" 2>/dev/null) || _config_state=invalid
             if [ -f "$CONFIG" ] && [ -f "$CONFIG_INSTALLED" ] &&
@@ -175,6 +176,7 @@ case "${1:-install}" in
             if sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
                 "$TEMPLATE" > "$_expected" && cmp -s "$CONFIG" "$_expected"; then
                 rm -f "$CONFIG"
+                _legacy_bridge=1
             else
                 echo "旧版 GeckoView 配置与模板不一致；保留，避免删除用户配置。"
             fi
@@ -226,8 +228,8 @@ case "${1:-install}" in
                             ;;
                     esac
                 fi
-            elif [ -f "$CONFIG" ] || [ -f "$CONFIG_STATE" ]; then
-                # 旧版安装没有备份文件，但 GeckoView 配置证明该桥接曾被启用。
+            elif [ "$_legacy_bridge" = 1 ]; then
+                # 旧版安装没有备份文件；只有配置与旧版模板完全一致才证明桥接所有权。
                 am clear-debug-app 2>/dev/null ||
                     echo "!!! am clear-debug-app 失败（重启后可能还在）"
             else
