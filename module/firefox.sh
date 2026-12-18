@@ -36,6 +36,7 @@ CONFIG_INSTALLED="$CONFIG_STATE_DIR/installed.yaml"
 KEEP_WEB_FONTS=${SELFFONT_KEEP_WEB_FONTS:-0}
 
 die() { echo "$*" >&2; exit 1; }
+temp_file() { mktemp "$1.tmp.XXXXXX"; }
 
 [ -r "$TEMPLATE" ] || die "找不到模板 $TEMPLATE（模块没装全？）"
 
@@ -71,7 +72,7 @@ case "${1:-install}" in
             esac
             mkdir -p "${DEBUG_APP_BACKUP%/*}" ||
                 die "无法创建调试应用备份目录"
-            _backup_tmp="$DEBUG_APP_BACKUP.tmp.$"
+            _backup_tmp=$(temp_file "$DEBUG_APP_BACKUP") || die "无法创建调试应用备份临时文件"
             (umask 077; printf '%s\n' "$_previous" > "$_backup_tmp") ||
                 { rm -f "$_backup_tmp"; die "无法写入调试应用备份；拒绝接管"; }
             mv -f "$_backup_tmp" "$DEBUG_APP_BACKUP" ||
@@ -86,9 +87,10 @@ case "${1:-install}" in
             fi
             mkdir -p "$CONFIG_STATE_DIR" || die "无法创建 GeckoView 备份目录"
             if [ -f "$CONFIG" ]; then
-                cp -p "$CONFIG" "$CONFIG_ORIGINAL.tmp.$" ||
+                _original_tmp=$(temp_file "$CONFIG_ORIGINAL") || die "无法创建原 GeckoView 配置临时备份"
+                cp -p "$CONFIG" "$_original_tmp" ||
                     die "无法备份原 GeckoView 配置；拒绝覆盖"
-                mv -f "$CONFIG_ORIGINAL.tmp.$" "$CONFIG_ORIGINAL" ||
+                mv -f "$_original_tmp" "$CONFIG_ORIGINAL" ||
                     die "无法提交原 GeckoView 配置备份；拒绝覆盖"
                 _config_state=present
             elif [ -e "$CONFIG" ]; then
@@ -96,9 +98,10 @@ case "${1:-install}" in
             else
                 _config_state=absent
             fi
-            printf '%s\n' "$_config_state" > "$CONFIG_STATE.tmp.$" ||
+            _state_tmp=$(temp_file "$CONFIG_STATE") || die "无法创建 GeckoView 状态临时文件"
+            printf '%s\n' "$_config_state" > "$_state_tmp" ||
                 die "无法写入 GeckoView 备份状态"
-            mv -f "$CONFIG_STATE.tmp.$" "$CONFIG_STATE" ||
+            mv -f "$_state_tmp" "$CONFIG_STATE" ||
                 die "无法提交 GeckoView 备份状态"
         else
             _config_state=$(cat "$CONFIG_STATE" 2>/dev/null) ||
@@ -113,13 +116,14 @@ case "${1:-install}" in
                 die "GeckoView 配置已被外部修改或删除；拒绝覆盖用户状态"
         fi
         # 先生成并记录本次内容，再原子替换；中断时不会留下半份 YAML。
-        tmp="$CONFIG.tmp.$"
+        tmp=$(temp_file "$CONFIG") || die "无法创建 GeckoView 配置临时文件"
         sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
             "$TEMPLATE" > "$tmp" || { rm -f "$tmp"; die "写 $tmp 失败"; }
-        cp "$tmp" "$CONFIG_INSTALLED.tmp.$" ||
-            { rm -f "$tmp" "$CONFIG_INSTALLED.tmp.$"; die "无法记录 GeckoView 接入配置"; }
-        mv -f "$CONFIG_INSTALLED.tmp.$" "$CONFIG_INSTALLED" ||
-            { rm -f "$tmp" "$CONFIG_INSTALLED.tmp.$"; die "无法提交 GeckoView 接入记录"; }
+        _installed_tmp=$(temp_file "$CONFIG_INSTALLED") || { rm -f "$tmp"; die "无法创建 GeckoView 接入记录临时文件"; }
+        cp "$tmp" "$_installed_tmp" ||
+            { rm -f "$tmp" "$_installed_tmp"; die "无法记录 GeckoView 接入配置"; }
+        mv -f "$_installed_tmp" "$CONFIG_INSTALLED" ||
+            { rm -f "$tmp" "$_installed_tmp"; die "无法提交 GeckoView 接入记录"; }
         mv -f "$tmp" "$CONFIG" || die "改名到 $CONFIG 失败"
         chmod 644 "$CONFIG" 2>/dev/null
         _n=$(count_names "$CONFIG")
@@ -142,13 +146,14 @@ case "${1:-install}" in
                 cmp -s "$CONFIG" "$CONFIG_INSTALLED"; then
                 case "$_config_state" in
                     present)
-                        if cp -p "$CONFIG_ORIGINAL" "$CONFIG.tmp.$" &&
-                            mv -f "$CONFIG.tmp.$" "$CONFIG"; then
+                        _restore_tmp=$(temp_file "$CONFIG") || _restore_tmp=""
+                        if [ -n "$_restore_tmp" ] && cp -p "$CONFIG_ORIGINAL" "$_restore_tmp" &&
+                            mv -f "$_restore_tmp" "$CONFIG"; then
                             rm -f "$CONFIG_STATE" "$CONFIG_ORIGINAL" "$CONFIG_INSTALLED"
                             rmdir "$CONFIG_STATE_DIR" 2>/dev/null
                         else
                             echo "!!! 无法恢复原 GeckoView 配置；保留备份供手动恢复。"
-                            rm -f "$CONFIG.tmp.$"
+                            [ -n "$_restore_tmp" ] && rm -f "$_restore_tmp"
                             _keep_config_backup=1
                         fi
                         ;;
@@ -172,7 +177,7 @@ case "${1:-install}" in
             fi
         elif [ -f "$CONFIG" ]; then
             # 旧版安装没有所有权记录：仅删除与当前模板完全一致的配置。
-            _expected="$CONFIG.tmp.$"
+            _expected=$(temp_file "$CONFIG") || _expected=""
             if sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
                 "$TEMPLATE" > "$_expected" && cmp -s "$CONFIG" "$_expected"; then
                 rm -f "$CONFIG"
