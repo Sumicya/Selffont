@@ -93,7 +93,7 @@ found=0
 for p in $CONFIGS; do
     if grep -qiE 'name="zdigit(-for-medium)?"' "$p"; then
         found=1
-        grep -inE 'name="zdigit(-for-medium)?"|<font' "$p" | head -n 40 | sed "s|^|  $p:|"
+        grep -oiE 'name="zdigit(-for-medium)?"' "$p" | sort -fu | sed "s|^|  $p: |"
     fi
 done
 [ "$found" = 1 ] || say "  当前可读配置中未找到这两个精确族名。"
