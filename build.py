@@ -2720,6 +2720,7 @@ def firefox_debug_app_lifecycle():
         settings.write_text(
             "#!/bin/sh\n"
             "[ \"$1\" = get ] && [ \"$2\" = global ] && [ \"$3\" = debug_app ] || exit 2\n"
+            "[ \"$SELFFONT_TEST_SETTINGS_FAIL\" = 1 ] && exit 1\n"
             "if [ -s \"$SELFFONT_TEST_DEBUG_APP\" ]; then cat \"$SELFFONT_TEST_DEBUG_APP\"; "
             "else echo null; fi\n", encoding="utf-8")
         settings.chmod(0o755)
@@ -2727,9 +2728,13 @@ def firefox_debug_app_lifecycle():
         am.write_text(
             "#!/bin/sh\n"
             "case \"$1\" in\n"
-            "  set-debug-app) for arg in \"$@\"; do last=$arg; done; "
-            "printf '%s\\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
-            "  clear-debug-app) : > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "  set-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
+            "[ \"$SELFFONT_TEST_AM_NOOP\" != 1 ] || exit 0; "
+            "for arg in \"$@\"; do last=$arg; done; "
+            "printf '%s\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "  clear-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
+            "[ \"$SELFFONT_TEST_AM_NOOP\" != 1 ] || exit 0; "
+            ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  *) exit 2 ;;\n"
             "esac\n", encoding="utf-8")
         am.chmod(0o755)
@@ -2740,10 +2745,21 @@ def firefox_debug_app_lifecycle():
             "FIREFOX_DATA_DIR": str(data_dir),
             "FIREFOX_PACKAGE": "org.mozilla.firefox",
             "SELFFONT_DEBUG_APP_BACKUP": str(backup),
+            "SELFFONT_CONFIG_STATE_DIR": str(tmp / "state" / "geckoview"),
             "SELFFONT_TEST_DEBUG_APP": str(state),
+            "SELFFONT_TEST_SETTINGS_FAIL": "0",
+            "SELFFONT_TEST_AM_FAIL": "0",
+            "SELFFONT_TEST_AM_NOOP": "0",
         }
 
         state.write_text("com.example.debugger\n", encoding="utf-8")
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "1"
+        failed_backup = sh([str(script), "install"], env)
+        assert failed_backup.returncode != 0, "settings 读取失败时仍接管 Firefox"
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists(), "settings 读取失败仍留下伪备份"
+        assert not (data_dir / "org.mozilla.firefox-geckoview-config.yaml").exists()
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "0"
         installed = sh([str(script), "install"], env)
         assert installed.returncode == 0, installed.stdout + installed.stderr
         assert state.read_text().strip() == "org.mozilla.firefox"
@@ -2769,6 +2785,126 @@ def firefox_debug_app_lifecycle():
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert state.read_text().strip() == "com.user.changed", "卸载覆盖了用户后来选择的调试应用"
+        assert not backup.exists()
+
+        # 用户原本就把 Firefox 设为调试应用，且没有 Selffont 配置：必须原样恢复。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert backup.read_text().strip() == "org.mozilla.firefox"
+        removed = sh([str(script), "remove"], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "卸载清除了用户原本的 Firefox 调试应用"
+
+        # 模块装着但用户从未启用 Firefox 桥接：uninstall.sh 不得碰用户的调试应用。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "未启用桥接却清除了用户调试应用"
+
+        # 旧版桥接没有备份文件时，现存 GeckoView 配置是唯一的所有权证据。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
+            (ROOT / "module/geckoview-config.yaml").read_text(encoding="utf-8"),
+            encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert not state.read_text().strip(), "旧版桥接卸载后残留 Firefox 调试应用"
+
+        # 旧版无所有权记录且配置不是 Selffont 模板：不得仅凭文件存在清除用户调试应用。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        legacy_user_config = "prefs:\n  user.private.preference: true\n"
+        (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
+            legacy_user_config, encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "旧版卸载把用户调试应用误判为 Selffont 所有"
+        assert (data_dir / "org.mozilla.firefox-geckoview-config.yaml").read_text(
+            encoding="utf-8") == legacy_user_config, "旧版卸载覆盖未知的用户 GeckoView 配置"
+
+        # 原有 GeckoView 配置属于用户；安装/卸载必须逐字节保存与恢复。
+        config = data_dir / "org.mozilla.firefox-geckoview-config.yaml"
+        original_config = "prefs:\n  user.custom.preference: true\n"
+        config.write_text(original_config, encoding="utf-8")
+        state.write_text("com.example.debugger\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert config.read_text(encoding="utf-8") != original_config
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert config.read_text(encoding="utf-8") == original_config, "卸载未逐字节恢复用户原 GeckoView 配置"
+
+        # 安装后用户改写配置：卸载不能覆盖，原始备份必须保留。
+        config.unlink()
+        state.write_text("null\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        user_config = "prefs:\n  user.changed.after.install: true\n"
+        config.write_text(user_config, encoding="utf-8")
+        upgrade = sh([str(script), "install"], env)
+        assert upgrade.returncode != 0, "升级覆盖了用户后来修改的 GeckoView 配置"
+        assert config.read_text(encoding="utf-8") == user_config
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert config.read_text(encoding="utf-8") == user_config, "卸载覆盖了用户后来修改的 GeckoView 配置"
+        assert (tmp / "state" / "geckoview" / "state").is_file(), "用户配置冲突时丢弃了恢复备份"
+
+        # 调试应用备份损坏为空时，卸载不得把 Firefox 从用户调试应用中清除。
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        backup.write_text("", encoding="utf-8")
+        removed = sh([str(script), "remove"], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "空备份被误当成无原调试应用并清空"
+        assert backup.exists(), "空备份损坏时没有保留恢复证据"
+
+        # 多行/非法备份不得被当作有效包名传给 Android。
+        backup.write_text("com.example.debugger\nbad package\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        malformed = sh([str(script), "remove"], env)
+        assert malformed.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "非法备份被当作有效调试应用恢复"
+
+        # Android am 恢复失败时保留备份，重试可完成恢复。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        env["SELFFONT_TEST_AM_FAIL"] = "1"
+        failed_restore = sh([str(script), "remove"], env)
+        assert failed_restore.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "am 恢复失败后丢弃了备份"
+        env["SELFFONT_TEST_AM_FAIL"] = "0"
+        restored = sh([str(script), "remove"], env)
+        assert restored.returncode == 0, restored.stdout + restored.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
+
+        # 恢复命令返回成功但系统状态没有变化：必须保留备份。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        env["SELFFONT_TEST_AM_NOOP"] = "1"
+        noop_restore = sh([str(script), "remove"], env)
+        assert noop_restore.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "恢复命令假成功时丢弃了备份"
+        env["SELFFONT_TEST_AM_NOOP"] = "0"
+        verified_restore = sh([str(script), "remove"], env)
+        assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
+
+        # 卸载时 settings 不可读：不猜测当前所有权，也不丢弃恢复备份。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "1"
+        unreadable = sh([str(script), "remove"], env)
+        assert unreadable.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "settings 读取失败时丢弃了调试应用备份"
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "0"
+        verified_restore = sh([str(script), "remove"], env)
+        assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
+        assert state.read_text().strip() == "com.example.debugger"
         assert not backup.exists()
 
 
@@ -3906,7 +4042,7 @@ def boot_guard():
         fake_lc = capd / "fakelogcat"
         fake_lc.write_text(
             "#!/bin/sh\ni=0\nwhile [ $i -lt 200000 ]; do i=$((i+1)); \n"
-            "printf '11-09 17:30:35.123  1074  1099 I ActivityManager: 第 %06d 行，这是一条长度接近真机平均的测试日志内容用于占位填充字符\\n' $i\n"
+            "printf '11-09 17:30:35.123  1074  1099 I ActivityManager: 第 %06d 行，这是一条长度接近真机平均的测试日志内容用于占位填充字符\n' $i\n"
             "done\n", encoding="utf-8")
         fake_lc.chmod(0o755)
         ec = {h: v for h, v in os.environ.items() if h != "MODDIR"}
@@ -3945,11 +4081,11 @@ def boot_guard():
         # 夹具：假 logcat 自己 exit 0 / 撞体积上限，两种停止原因必须分辨得出来。
         for tag, body, want, nbytes, bid in (
             ("rc0", 'i=0\nwhile [ $i -lt 400 ]; do i=$((i+1)); '
-                    'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %04d 行\\n\' $i; done\n'
+                    'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %04d 行\n\' $i; done\n'
                     'echo "logcat: failed to connect to logd" >&2\nexit 0\n',
              "logcat 自己结束", "25165824", "491"),
             ("rc141", 'i=0\nwhile [ $i -lt 300000 ]; do i=$((i+1)); '
-                      'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %06d 行，长度接近真机平均值的填充内容\\n\' $i; done\n',
+                      'printf \'11-09 18:01:30.123  1074  1099 I ActivityManager: 第 %06d 行，长度接近真机平均值的填充内容\n\' $i; done\n',
              # 文案已从「撞体积上限（awk 先退出）」改成「撞体积/行数上限（awk exit 3）」——
              # 因为现在优先用 awk 自己的退出码，不再赌管道左端异步写的 .lc-rc。
              "撞体积/行数上限", "2097152", "492"),
@@ -4019,7 +4155,7 @@ def boot_guard():
         hbl = hbd / "fakelogcat"
         hbl.write_text(
             "#!/bin/sh\ni=0\nwhile [ $i -lt 200000 ]; do i=$((i+1)); "
-            "printf '11-09 18:01:30.123  1074  1099 I Typeface: 第 %06d 行，长度接近真机平均值的填充内容用于占位\\n' $i; done\n",
+            "printf '11-09 18:01:30.123  1074  1099 I Typeface: 第 %06d 行，长度接近真机平均值的填充内容用于占位\n' $i; done\n",
             encoding="utf-8")
         hbl.chmod(0o755)
         (hbd / "d/logcat.err").write_text("上一轮的旧错误\n", encoding="utf-8")
