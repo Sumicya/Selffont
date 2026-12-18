@@ -281,7 +281,22 @@ case "${1:-install}" in
                 echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
             fi
         else
-            echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
+            case "$_current" in
+                null)
+                    echo "当前没有调试应用；保留用户当前选择。"
+                    ;;
+                *[!A-Za-z0-9_.]*|.*|*.|*..*)
+                    echo "!!! 当前 debug_app 值无法验证；保留备份供手动恢复。"
+                    _keep_backup=1
+                    ;;
+                *.*)
+                    echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
+                    ;;
+                *)
+                    echo "!!! 当前 debug_app 不是完整包名；保留备份供手动恢复。"
+                    _keep_backup=1
+                    ;;
+            esac
         fi
         [ "$_keep_backup" = 0 ] && rm -f "$DEBUG_APP_BACKUP"
         [ "$_keep_config_backup" = 0 ] || echo "GeckoView 原配置备份保留在 $CONFIG_STATE_DIR"

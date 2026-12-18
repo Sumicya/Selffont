@@ -2891,6 +2891,18 @@ def firefox_debug_app_lifecycle():
         assert state.read_text().strip() == "com.example.debugger"
         assert not backup.exists()
 
+        # settings 返回无法解析的值时，不能把它误判成用户改选并丢弃备份。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("not a package\n", encoding="utf-8")
+        invalid_current = sh([str(script), "remove"], env)
+        assert invalid_current.returncode == 0
+        assert backup.exists(), "无法解析的当前调试应用导致恢复备份丢失"
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        verified_restore = sh([str(script), "remove"], env)
+        assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
+
         # 恢复命令返回成功但系统状态没有变化：必须保留备份。
         backup.write_text("com.example.debugger\n", encoding="utf-8")
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
