@@ -3,7 +3,7 @@ set -eu
 ROOT=$(mktemp -d)
 trap 'rm -rf "$ROOT"' EXIT HUP INT TERM
 mkdir -p "$ROOT/system/etc" "$ROOT/data/adb/modules/selffont/system/fonts" \
-         "$ROOT/proc/123/cmdline" "$ROOT/proc/123/root/system/fonts"
+         "$ROOT/proc/123/root/system/fonts"
 cat > "$ROOT/system/etc/fonts.xml" <<'XML'
 <familyset>
   <family name="sans-serif"><font>Roboto-Regular.ttf</font></family>
