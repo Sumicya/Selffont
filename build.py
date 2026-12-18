@@ -2720,6 +2720,7 @@ def firefox_debug_app_lifecycle():
         settings.write_text(
             "#!/bin/sh\n"
             "[ \"$1\" = get ] && [ \"$2\" = global ] && [ \"$3\" = debug_app ] || exit 2\n"
+            "[ \"$SELFFONT_TEST_SETTINGS_FAIL\" = 1 ] && exit 1\n"
             "if [ -s \"$SELFFONT_TEST_DEBUG_APP\" ]; then cat \"$SELFFONT_TEST_DEBUG_APP\"; "
             "else echo null; fi\n", encoding="utf-8")
         settings.chmod(0o755)
@@ -2727,9 +2728,11 @@ def firefox_debug_app_lifecycle():
         am.write_text(
             "#!/bin/sh\n"
             "case \"$1\" in\n"
-            "  set-debug-app) for arg in \"$@\"; do last=$arg; done; "
+            "  set-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
+            "for arg in \"$@\"; do last=$arg; done; "
             "printf '%s\\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
-            "  clear-debug-app) : > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "  clear-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
+            ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  *) exit 2 ;;\n"
             "esac\n", encoding="utf-8")
         am.chmod(0o755)
@@ -2740,7 +2743,10 @@ def firefox_debug_app_lifecycle():
             "FIREFOX_DATA_DIR": str(data_dir),
             "FIREFOX_PACKAGE": "org.mozilla.firefox",
             "SELFFONT_DEBUG_APP_BACKUP": str(backup),
+            "SELFFONT_CONFIG_STATE_DIR": str(tmp / "state" / "geckoview"),
             "SELFFONT_TEST_DEBUG_APP": str(state),
+            "SELFFONT_TEST_SETTINGS_FAIL": "0",
+            "SELFFONT_TEST_AM_FAIL": "0",
         }
 
         state.write_text("com.example.debugger\n", encoding="utf-8")
@@ -2793,6 +2799,52 @@ def firefox_debug_app_lifecycle():
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert not state.read_text().strip(), "旧版桥接卸载后残留 Firefox 调试应用"
+
+        # 原有 GeckoView 配置属于用户；安装/卸载必须逐字节保存与恢复。
+        config = data_dir / "org.mozilla.firefox-geckoview-config.yaml"
+        original_config = "prefs:\\n  user.custom.preference: true\\n"
+        config.write_text(original_config, encoding="utf-8")
+        state.write_text("com.example.debugger\\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert config.read_text(encoding="utf-8") != original_config
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert config.read_text(encoding="utf-8") == original_config, "卸载未逐字节恢复用户原 GeckoView 配置"
+
+        # 安装后用户改写配置：卸载不能覆盖，原始备份必须保留。
+        config.unlink()
+        state.write_text("null\\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        user_config = "prefs:\\n  user.changed.after.install: true\\n"
+        config.write_text(user_config, encoding="utf-8")
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert config.read_text(encoding="utf-8") == user_config, "卸载覆盖了用户后来修改的 GeckoView 配置"
+        assert (tmp / "state" / "geckoview" / "state").is_file(), "用户配置冲突时丢弃了恢复备份"
+
+        # 调试应用备份损坏为空时，卸载不得把 Firefox 从用户调试应用中清除。
+        state.write_text("org.mozilla.firefox\\n", encoding="utf-8")
+        backup.write_text("", encoding="utf-8")
+        removed = sh([str(script), "remove"], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "空备份被误当成无原调试应用并清空"
+        assert backup.exists(), "空备份损坏时没有保留恢复证据"
+
+        # Android am 恢复失败时保留备份，重试可完成恢复。
+        backup.write_text("com.example.debugger\\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\\n", encoding="utf-8")
+        env["SELFFONT_TEST_AM_FAIL"] = "1"
+        failed_restore = sh([str(script), "remove"], env)
+        assert failed_restore.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "am 恢复失败后丢弃了备份"
+        env["SELFFONT_TEST_AM_FAIL"] = "0"
+        restored = sh([str(script), "remove"], env)
+        assert restored.returncode == 0, restored.stdout + restored.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
 
 
 # ---------------------------------------------------------------- 端到端构建 + 自由化 + 信任边界
