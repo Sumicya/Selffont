@@ -2750,6 +2750,13 @@ def firefox_debug_app_lifecycle():
         }
 
         state.write_text("com.example.debugger\n", encoding="utf-8")
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "1"
+        failed_backup = sh([str(script), "install"], env)
+        assert failed_backup.returncode != 0, "settings 读取失败时仍接管 Firefox"
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists(), "settings 读取失败仍留下伪备份"
+        assert not (data_dir / "org.mozilla.firefox-geckoview-config.yaml").exists()
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "0"
         installed = sh([str(script), "install"], env)
         assert installed.returncode == 0, installed.stdout + installed.stderr
         assert state.read_text().strip() == "org.mozilla.firefox"
@@ -2831,6 +2838,9 @@ def firefox_debug_app_lifecycle():
         assert installed.returncode == 0, installed.stdout + installed.stderr
         user_config = "prefs:\n  user.changed.after.install: true\n"
         config.write_text(user_config, encoding="utf-8")
+        upgrade = sh([str(script), "install"], env)
+        assert upgrade.returncode != 0, "升级覆盖了用户后来修改的 GeckoView 配置"
+        assert config.read_text(encoding="utf-8") == user_config
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert config.read_text(encoding="utf-8") == user_config, "卸载覆盖了用户后来修改的 GeckoView 配置"
