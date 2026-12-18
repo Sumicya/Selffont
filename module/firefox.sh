@@ -38,17 +38,6 @@ KEEP_WEB_FONTS=${SELFFONT_KEEP_WEB_FONTS:-0}
 die() { echo "$*" >&2; exit 1; }
 temp_file() { mktemp "$1.tmp.XXXXXX"; }
 
-is_selffont_config() {
-    _probe=$(temp_file "$CONFIG") || return 1
-    if sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
-        "$TEMPLATE" > "$_probe" && cmp -s "$CONFIG" "$_probe"; then
-        rm -f "$_probe"
-        return 0
-    fi
-    rm -f "$_probe"
-    return 1
-}
-
 [ -r "$TEMPLATE" ] || die "找不到模板 $TEMPLATE（模块没装全？）"
 
 diagnose_config() {
@@ -76,9 +65,7 @@ case "${1:-install}" in
             case "$_previous" in
                 ''|null) _previous=__SELFFONT_NONE__ ;;
                 "$PKG")
-                    # 只有配置与 Selffont 生成模板逐字节相同，才作为旧版接管证据。
-                    # 任意用户配置不能证明 debug_app 归模块所有。
-                    [ -f "$CONFIG" ] && is_selffont_config && _previous=__SELFFONT_NONE__
+                    # 无历史备份时无法区分用户原选项与旧版接管；保留 Firefox 原值。
                     ;;
             esac
             mkdir -p "${DEBUG_APP_BACKUP%/*}" ||
@@ -274,9 +261,8 @@ case "${1:-install}" in
                     esac
                 fi
             elif [ "$_legacy_bridge" = 1 ]; then
-                # 旧版安装没有备份文件；只有配置与旧版模板完全一致才证明桥接所有权。
-                am clear-debug-app 2>/dev/null ||
-                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
+                # 模板可证明配置归模块，但旧版未备份原调试应用；不得猜测并清除用户选择。
+                echo "旧版桥接没有调试应用备份；保留当前 Firefox 调试应用。"
             else
                 echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
             fi

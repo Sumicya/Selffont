@@ -2802,14 +2802,16 @@ def firefox_debug_app_lifecycle():
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert state.read_text().strip() == "org.mozilla.firefox", "未启用桥接却清除了用户调试应用"
 
-        # 旧版桥接没有备份文件时，现存 GeckoView 配置是唯一的所有权证据。
+        # 旧版模板能证明配置归模块，但没有调试应用备份就不能推断原 debug_app。
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
-        (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
+        legacy_config = data_dir / "org.mozilla.firefox-geckoview-config.yaml"
+        legacy_config.write_text(
             (ROOT / "module/geckoview-config.yaml").read_text(encoding="utf-8"),
             encoding="utf-8")
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
-        assert not state.read_text().strip(), "旧版桥接卸载后残留 Firefox 调试应用"
+        assert state.read_text().strip() == "org.mozilla.firefox", "旧版无备份时误清除了未知调试应用"
+        assert not legacy_config.exists(), "旧版 Selffont 配置未清理"
 
         # 旧版无所有权记录且配置不是 Selffont 模板：不得仅凭文件存在清除用户调试应用。
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
