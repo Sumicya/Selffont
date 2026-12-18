@@ -2834,6 +2834,18 @@ def firefox_debug_app_lifecycle():
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert config.read_text(encoding="utf-8") == original_config, "卸载未逐字节恢复用户原 GeckoView 配置"
 
+        # 用户原本已选择 Firefox 且有自定义配置：配置存在不等于 Selffont 拥有 debug_app。
+        user_config = "prefs:\\n  user.existing.preference: true\\n"
+        config.write_text(user_config, encoding="utf-8")
+        state.write_text("org.mozilla.firefox\\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert backup.read_text().strip() == "org.mozilla.firefox"
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "用户原本的 Firefox 调试应用被清除"
+        assert config.read_text(encoding="utf-8") == user_config, "用户原有 GeckoView 配置未恢复"
+
         # 安装后用户改写配置：卸载不能覆盖，原始备份必须保留。
         config.unlink()
         state.write_text("null\n", encoding="utf-8")

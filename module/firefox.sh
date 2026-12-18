@@ -38,6 +38,17 @@ KEEP_WEB_FONTS=${SELFFONT_KEEP_WEB_FONTS:-0}
 die() { echo "$*" >&2; exit 1; }
 temp_file() { mktemp "$1.tmp.XXXXXX"; }
 
+is_selffont_config() {
+    _probe=$(temp_file "$CONFIG") || return 1
+    if sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
+        "$TEMPLATE" > "$_probe" && cmp -s "$CONFIG" "$_probe"; then
+        rm -f "$_probe"
+        return 0
+    fi
+    rm -f "$_probe"
+    return 1
+}
+
 [ -r "$TEMPLATE" ] || die "找不到模板 $TEMPLATE（模块没装全？）"
 
 diagnose_config() {
@@ -65,9 +76,9 @@ case "${1:-install}" in
             case "$_previous" in
                 ''|null) _previous=__SELFFONT_NONE__ ;;
                 "$PKG")
-                    # 若 GeckoView 配置已存在，这是旧版 Selffont 接管的残留；
-                    # 若配置不存在，则 Firefox 可能是用户原本的调试应用，必须保留。
-                    [ -f "$CONFIG" ] && _previous=__SELFFONT_NONE__
+                    # 只有配置与 Selffont 生成模板逐字节相同，才作为旧版接管证据。
+                    # 任意用户配置不能证明 debug_app 归模块所有。
+                    [ -f "$CONFIG" ] && is_selffont_config && _previous=__SELFFONT_NONE__
                     ;;
             esac
             mkdir -p "${DEBUG_APP_BACKUP%/*}" ||
