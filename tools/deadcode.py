@@ -296,7 +296,7 @@ class _FunctionLocalUses(ast.NodeVisitor):
         previous = set(self.shadowed)
         try:
             generators = node.generators
-            for index, generator in enumerate(generators):
+            for generator in generators:
                 self.visit(generator.iter)
                 self.shadowed.update(name.id for name in _local_target_names(generator.target))
                 for condition in generator.ifs:
