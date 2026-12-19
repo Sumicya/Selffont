@@ -581,6 +581,11 @@ def _shell_reads(name: str, body: str) -> bool:
         return True
     if re.search(r"\b(?:declare|typeset)\s+(?:-[^\s]+\s+)*" + name + r"\b", source):
         return True
+    if re.search(r"\btest\s+-v\s+['\"]?" + name + r"['\"]?(?:\s|$)", source):
+        return True
+    for expression in re.findall(r"\blet\s+([^;\n]*)", source):
+        if re.search(r"(?<![A-Z0-9_])" + name + r"(?![A-Z0-9_])", expression):
+            return True
     if re.search(r"\bexport\s+(?:-[^\s]+\s+)*" + name + r"\b", source):
         return True
     return False
@@ -622,6 +627,8 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
         return []                            # here-doc 内容的展开/注释语义需完整 shell 解析器
     if re.search(r"(?m)^\s*(?:source|\.)\s|[;&|]\s*(?:source|\.)\s", body):
         return []                            # source 会跨文件读取当前脚本的变量
+    if re.search(r"\b(?:declare|typeset|local)\s+-[A-Za-z]*n[A-Za-z]*(?:\s|$)", body):
+        return []                            # nameref 可通过别名间接读取任意变量
     bad = []
     for lineno, stmt in _logical_statements(code):
         words = _shell_mask(stmt).split()
