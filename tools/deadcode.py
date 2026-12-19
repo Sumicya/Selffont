@@ -562,7 +562,7 @@ def _shell_strip_comments(text: str) -> str:
             comment = True
         else:
             out.append(char)
-    return "".join(out)
+    return text if quote is not None or escaped else "".join(out)
 
 
 def _shell_reads(name: str, body: str) -> bool:
@@ -614,6 +614,8 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
     #   保守判据：只要文件里出现 `eval`，就不判「只写不读」（宁可漏报）。
     if re.search(r"^\s*eval\s", body, re.M):
         return []
+    if re.search(r"<<-?(?!<)", body):
+        return []                            # here-doc 内容的展开/注释语义需完整 shell 解析器
     bad = []
     for lineno, stmt in _logical_statements(code):
         words = _shell_mask(stmt).split()
