@@ -5391,6 +5391,8 @@ def no_auto_publish():
 def run_checks(only: str | None = None) -> None:
     failed = 0
     selected = [fn for fn in CHECKS if only is None or fn.__name__ == only]
+    if only is None:
+        selected.sort(key=lambda fn: fn.__name__ == "dead_code")
     if only is not None and not selected:
         print(f"没有叫 {only} 的检查项；现有：{', '.join(fn.__name__ for fn in CHECKS)}")
         sys.exit(2)
