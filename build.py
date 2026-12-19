@@ -4877,12 +4877,14 @@ def repo_constants():
     assert len(PRIMARY_SHA256) == len(BASE_SHA256) == 64
     assert PRIMARY_NAME.endswith(".ttf") and RENAME == "Selffont Rounded SC VF"
     prop = (ROOT / "module/module.prop").read_text()
-    assert all(f"{key}=" in prop for key in MODULE_KEYS), prop
+    module_keys = ("id", "name", "version", "versionCode", "author", "description")
+    assert all(f"{key}=" in prop for key in module_keys), prop
     # 仓库里的 module.prop 是非发行默认（dev/0）：正式序号一律由盖戳写进去，不写死现值。
+    dev_version = "dev"
     version, code = (re.search(rf"^{key}=(.+)$", prop, re.M) for key in ("version", "versionCode"))
     assert version and code, prop
-    assert version.group(1) == DEV_VERSION and code.group(1) == "0", \
-        f"仓库默认应为非发行版本 {DEV_VERSION}/0，实际 {version.group(1)}/{code.group(1)}"
+    assert version.group(1) == dev_version and code.group(1) == "0", \
+        f"仓库默认应为非发行版本 {dev_version}/0，实际 {version.group(1)}/{code.group(1)}"
     # 盖戳结果必须符合规范五段格式，且 versionCode 与总序号一致。
     stamped = stamp_version(prop, "7", day="2", date="26.10.5")
     assert "version=26.10.5.2.7" in stamped and "\nversionCode=7\n" in stamped, stamped
@@ -5363,7 +5365,7 @@ def workflow_format():
                 assert len(products) <= 1, \
                     f"{path.name}/{job_name}: 一个 job 出了 {sorted(products)} 多类产物，一类都不许多"
         # 工作流名必须等于自己的产物名（`build`↔`build-` 正是这一条）。
-        if stem in {p.rstrip("-") for p in ARTIFACT_OWNER}:
+        if stem in {p.rstrip("-") for p in artifact_owner}:
             assert path.name in ARTIFACT_OWNER[f"{stem}-"], \
                 f"{path.name}: 前缀 {stem}- 归 {sorted(ARTIFACT_OWNER[f'{stem}-'])}，不含本文件"
         else:
