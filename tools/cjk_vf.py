@@ -182,7 +182,7 @@ def rings_from_pen(value) -> list:
                 while i < len(seq) - 1:
                     (on_a, a), (on_b, b) = seq[i], seq[i + 1]
                     if on_a and not on_b:
-                        on_c, c = seq[i + 2]
+                        _, c = seq[i + 2]
                         for j in range(1, 11):
                             t = j / 10.0
                             u = 1 - t
@@ -272,7 +272,6 @@ def _side_class(edges, side):
     edge = [v for v in (edges[0] if side == "left" else edges[1]) if v is not None]
     if len(edge) < 3:
         return "round"
-    lo, hi = (min(edge), max(edge)) if side == "left" else (max(edge), min(edge))
     span = abs(edge[int(len(edge) * 0.9) - 1] - edge[int(len(edge) * 0.1)]) if len(edge) > 5 else 0.0
     overhang = float(sum(abs(v - (min(edge) if side == "left" else max(edge))) for v in edge)) / len(edge)
     # 两个阈值是**在母版自己的 52 个拉丁字母上拟合**出来的（最小化逐侧侧距误差）：
