@@ -5927,7 +5927,7 @@ def review_marks():
     assert mk.strip_marks(mk.split_head(marked)[1]) == mk.split_head(body)[1], "插标记吃掉了正文"
     assert [int(x) for x in mk.MARK.findall(marked)] == list(range(100, 10201, 100)), \
         "标记位置不是每满 100 汉字一枚"
-    ok, problems, line = mk.check(marked)
+    ok, _, line = mk.check(marked)
     assert ok, f"合规稿被判不合格：{problems}"
 
     # 六种造假各造一次，必须全部变红（宁可这个自检自己挂，也不许造假蒙过去）
