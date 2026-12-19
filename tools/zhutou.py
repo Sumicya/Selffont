@@ -124,7 +124,7 @@ def region_jumps(rings, region) -> dict:
     """只算同一条轮廓内、接点落在 region 里的切向夹角（> 60° 当角点排除）。"""
     x0, y0, x1, y1 = region
     ok, corner = [], 0
-    for pts, tans, starts in rings:
+    for _, tans, starts in rings:
         for i in range(len(tans) - 1):
             (_, a), (b, _) = tans[i], tans[i + 1]
             if a == (0.0, 0.0) or b == (0.0, 0.0):
