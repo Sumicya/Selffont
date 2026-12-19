@@ -81,7 +81,7 @@ def metrics(path: Path, chars: str, boxes: dict | None = None,
             if got is None:
                 out[ch] = None
                 continue
-            glyph, name, box = got
+            _, name, box = got
             box = list(box)
             mb = boxes.get(ord(ch))
             if mb is not None:
@@ -210,7 +210,7 @@ def draw_dist(before: Path, after: Path, out: Path, centre: float | None = None,
     d.text((x0 + w - 60, y0 + 30), "|dcy|", font=f_x, fill=(90, 90, 90))
     for yy, val in ((y0 - h, peak), (y0 - h / 2, peak // 2), (y0, 0)):
         d.text((x0 - 60, yy - 8), f"{val:,}", font=f_x, fill=(90, 90, 90))
-    for row, (label, vals, colour, raw) in enumerate((("只修横向", ha, (150, 150, 150), a),
+    for row, (label, _, colour, raw) in enumerate((("只修横向", ha, (150, 150, 150), a),
                                                      ("横竖都修", hb, (36, 104, 210), b))):
         over = sum(1 for v in raw if v > 20)
         d.rectangle([1010, 130 + row * 60, 1034, 154 + row * 60], fill=colour)
