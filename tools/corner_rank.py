@@ -41,7 +41,7 @@ def char_score(font_path: Path, ch: str, px_per_em: int = 1024):
         h = cs.heading(Q)
         turn = np.array([math.degrees((h[(i + k) % len(Q)] - h[(i - k) % len(Q)] + math.pi)
                                       % (2 * math.pi) - math.pi) for i in range(len(Q))])
-        for i, t in cs.sharp_spots(Q, 3.0, MIN_TURN):
+        for i, _ in cs.sharp_spots(Q, 3.0, MIN_TURN):
             if not cs.is_concave(Q, mask, origin, to_u, i, float(turn[i])):
                 continue
             pts = [R[np.linalg.norm(R - Q[i], axis=1) < FIT_RADIUS] for R in rings]
