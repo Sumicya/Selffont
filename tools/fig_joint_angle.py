@@ -151,7 +151,7 @@ def main() -> None:
     # 第二行：同基线差图。红=本版多出来的墨，蓝=母版有、本版没有的墨。
     for i, char in enumerate(("永", "心")):
         px = 760 + i * 300
-        diff, iou, shift = diff_rgb(args.master, args.ours, char, 260)
+        diff, iou, _ = diff_rgb(args.master, args.ours, char, 260)
         d.rectangle([px - 3, 470, px + 203, 676], outline=LINE)
         diff.thumbnail((200, 200), Image.LANCZOS)
         img.paste(diff, (px + (200 - diff.width) // 2, 473 + (200 - diff.height) // 2))
