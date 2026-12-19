@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Selffont 打包器：主字体 + 补充字库 → Magisk / KernelSU 模块 zip；python3 build.py --check 跑内建自检。
 
-用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
+用法：python3 build.py --check [--only NAME]；正式出包只允许 python3 build.py --query-ci
 版本五段 yy.m.d.当日号.总序号，号源是产物内容（去号 sha256；内容不变不出包，内容变化才涨第四段，
 第五段总序号＝本次 GitHub Actions 的 GITHUB_RUN_NUMBER）；取不到数就抛，不编数。
 打包器负责主字体改名、空白映射清理、指定符号的边界处理与设备行度量盖章；CI 另执行拉丁／西里尔侧距收缩、
@@ -1203,6 +1203,8 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
 
     supplementals=None 使用仓库固定的 OFL 来源；显式空 tuple 仅供离线自检夹具使用。
     """
+    if not query and not fixture:
+        raise ValueError("正式产物必须通过 --query-ci 取号；禁止手工传入或补写版本序号")
     cache = ROOT / "build/cache"
     build_num = build_num or os.environ.get("SELFFONT_BUILD") or None
     day = day or os.environ.get("SELFFONT_DAY") or None
@@ -3285,6 +3287,13 @@ def ci_version_numbering():
                 _os_version.environ.pop(_key, None)
             else:
                 _os_version.environ[_key] = _value
+
+    # 非夹具正式构建不得绕过 query-ci 手工补写第五段。
+    try:
+        build()
+        raise AssertionError("正式构建允许脱离 GITHUB_RUN_NUMBER 手工出包")
+    except ValueError as error:
+        assert "--query-ci" in str(error), error
 
     # CLI 将内容未变化的专用状态映射为退出码 3，供两个工作流跳过后续产物步骤。
     _saved_build, _saved_argv = globals()["build"], sys.argv
@@ -5978,9 +5987,6 @@ def main() -> int:
     parser.add_argument("--font", metavar="PATH|URL", help="主字体：本地文件或 URL（默认用内置来源）")
     parser.add_argument("--output", type=Path,
                         help="产物路径（默认跟版本走：build/selffont-<五段版本>.zip）")
-    parser.add_argument("--build", help="总序号：版本号倒数第一段，同时写进 versionCode（默认读 $SELFFONT_BUILD）")
-    parser.add_argument("--day", help="当日序号：手动出包时必填（默认读 $SELFFONT_DAY）")
-    parser.add_argument("--date", help="版本日期 YY.M.D（默认读 $SELFFONT_DATE）")
     parser.add_argument("--query-ci", action="store_true",
                         help="用 gh api 比较最新有效产物的去号内容：未变化则跳过出包；变化时第四段递增、第五段取本次 GITHUB_RUN_NUMBER。"
                              "取不到号或哈希就报错停止，不编数；"
@@ -5990,8 +5996,7 @@ def main() -> int:
         run_checks(args.only)
         return 0
     try:
-        build(base=args.base, font=args.font, output=args.output, build_num=args.build,
-              day=args.day, date=args.date, query=args.query_ci,
+        build(base=args.base, font=args.font, output=args.output, query=args.query_ci,
               passthrough_mother=args.passthrough_mother, module_id=args.module_id)
     except NoContentChange as error:
         print(f"NO_CHANGE: {error}")

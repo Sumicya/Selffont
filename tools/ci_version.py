@@ -77,7 +77,8 @@ def parse_artifact_version(name: str, prefix: str) -> tuple[str, str | None, str
     """产物名 `<前缀><yy.m.d.当日号.总序号>`（五段）或 `<前缀><yy.m.d.总序号>`（旧四段）→
     (日期, 当日号|None, 总序号)；口径不合（段数、数字、日/总序号 <1）返回 None。
 
-    四段是旧口径的退化形（查不到当日号时不编数），只剩总序号还当号源用：总序号必须接得上。
+    四段仅作为历史锚点读取；其当日号未知，内容变化后新版本的第四段从 1 起。
+    历史总序号不参与推算，新版本第五段固定取当前 workflow run_number。
     """
     if not name.startswith(prefix):
         return None
@@ -233,7 +234,7 @@ def query_ci_version(content_sha: str) -> tuple[str, str | None, str, bool]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """打印一个版本串到 stdout；`--workflow` 决定读哪条工作流的产物序列。"""
+    """输出本次版本串；内容未变化时打印 NO_CHANGE 并返回 3。"""
     args = list(sys.argv[1:] if argv is None else argv)
     workflow = content = ""
     while args:
