@@ -35,6 +35,18 @@ from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 
+CHECKS = []
+
+
+def check(fn=None, *, register=True):
+    def decorate(target):
+        if register:
+            CHECKS.append(target)
+        return target
+    return decorate(fn) if fn is not None else decorate
+
+
+
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tools"))
 import skia_paths  # noqa: E402  （复算器：按 Skia 源码的五层顺序判每个码位落到哪个字件）
@@ -47,7 +59,7 @@ PRIMARY_URL = ("https://github.com/max32002/maruko-gothic/raw/97e9dd4/"
 MOTHER_SHA = "e3709389bce13fa75af28cc2370b6175520d97f74dfbf3894ca24838f47241b7"
 PRIMARY_SHA256 = MOTHER_SHA
 PRIMARY_NAME = "Selffont-MarukoGothicCJKsc.ttf"   # 默认源的安装名
-# 退役字体名保留为字面量，供打包期 denylist 审计；拒绝检查只针对产物成员与许可文件。
+# 退役字体名是产物成员名 denylist，打包收尾必须拒绝同名字件。
 RETIRED_FONT = "WenYuan"
 RENAME = "Selffont Rounded SC VF"                 # 安装副本内部家族名（与母版本名区分）
 # 母版源度量（CI 钉死的 e3709389…，upm 1000）：仅用于来源校验、差异分析与历史对照，不是正式包输出值。
@@ -277,11 +289,9 @@ BLANK_CATEGORIES = {"Cc", "Cf", "Zs", "Zl", "Zp", "Mn"}  # 合法空白：空格
 # 韩文填空符：U+115F 初声填空／U+1160 中声填空。这两码位的正确字形就是空白
 # （占 jamo 槽位用），但 Unicode 类别是 Lo、不在 BLANK_CATEGORIES 里，于是
 FILLER_CODEPOINTS = {0x115F, 0x1160, 0xFFA0}  # 2026-11-27 加半宽韩文填空（434 部分空白候选）
-MODULE_KEYS = ("id", "name", "version", "versionCode", "author", "description")
 CLOCK = timezone(timedelta(hours=8))  # 版本号里的日期按 UTC+8（否则 CI 在 UTC 下会差一天）
 FONT_SUFFIXES = (".ttf", ".otf", ".ttc")
 PROJECT = "selffont"  # 产物名与 artifact 名的项目段：<项目名>-<版本>；自版模块就叫这个前缀
-DEV_VERSION = "dev"     # 仓库里的非发行默认：没盖戳就不假装有正式序号
 # 规范 2026-10-31 定的版本串：yy.m.d 两位年、月/日/序号一律不补零、序号 ≥1。
 DATE_RE = r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])"
 VERSION_RE = re.compile(rf"^{DATE_RE}\.([1-9]\d*)\.([1-9]\d*)$")       # 五段：日期.当日序号.总序号
@@ -546,6 +556,7 @@ def verify_packaged_metrics(packed: bytes, src_path, keep_line_metrics: bool = F
         "USE_TYPO_METRICS 不许被打包器开关"
 
 
+@check(register=False)
 def assert_metrics_did_not_touch_outlines(before: bytes, after: bytes) -> None:
     """盖行度量只许动那两张表：轮廓、hmtx、cmap、家族名必须逐项相同。
 
@@ -560,6 +571,7 @@ def assert_metrics_did_not_touch_outlines(before: bytes, after: bytes) -> None:
     assert _fa.getBestCmap() == _fb.getBestCmap(), "盖行度量动了 cmap"
 
 
+@check(register=False)
 def assert_advance_only_latin(before: bytes, after: bytes) -> None:
     """字宽只许在拉丁／希腊／西里尔区变；汉字、假名、CJK 标点、全角区必须逐字相同。
 
@@ -583,6 +595,7 @@ def assert_advance_only_latin(before: bytes, after: bytes) -> None:
             f"U+{cp:04X}（{chr(cp)!r}）不在拉丁/希腊/西里尔区，字宽却从 {_adv_a} 变成 {_adv_b}"
 
 
+@check(register=False)
 def assert_glyphs_preserved(original: bytes, packaged: bytes) -> None:
     before, after = glyph_signature(original), glyph_signature(packaged)
     changed = [key for key in before if before[key] != after[key]]
@@ -1604,6 +1617,9 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
         # X 被写两遍（19,976,088 与 19,976,172 字节，差 84 —— 一份过了 prune 一份没过），
         # 真机解包要人确认覆盖。这道闸放在**出包收尾**，所有路径都过它。
         _names = final.namelist()
+        _retired = sorted(n for n in _names if RETIRED_FONT.casefold() in n.casefold())
+        if _retired:
+            raise ValueError(f"退役字体仍在产物成员中：{_retired[:3]}")
         _dup = sorted({n for n in _names if _names.count(n) > 1})
         if _dup:
             raise ValueError(f"包里有重名成员（解包会冲突）：{_dup[:3]}")
@@ -1611,17 +1627,6 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
 
 # ================================================================ 内建自检（--check）
 # 无测试框架、无夹具模块，assert 直跑；python3 build.py --check 一把跑完。
-
-CHECKS = []
-
-
-def check(fn=None, *, register=True):
-    def decorate(target):
-        if register:
-            CHECKS.append(target)
-        return target
-    return decorate(fn) if fn is not None else decorate
-
 
 @check(register=False)
 def box(x0, y0, x1, y1):
@@ -4963,6 +4968,13 @@ def dead_code():
     assert _dc.ast_name_counts(probe).get("only_test_reference") == 1, \
         "AST 计数仍把 @check 测试正文计入主代码"
 
+    # 工作流中的显式 build.<symbol> 调用也计入跨文件引用，不能误报外部验收入口。
+    (probe / "workflow_api.py").write_text("def workflow_api(): return 1\n", encoding="utf-8")
+    (probe / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (probe / ".github" / "workflows" / "build.yml").write_text(
+        "run: |\n  import build\n  build.workflow_api()\n", encoding="utf-8")
+    assert _dc.repo_mention_counts(probe).get("workflow_api") == 2, \
+        "工作流显式调用未计入跨文件引用"
     (probe / "w.sh").write_text(
         "#!/bin/sh\n"
         "DEAD_VAR=1\n"
@@ -5233,15 +5245,6 @@ def supplemental_font_reference():
     assert NOTO_MUSIC_SOURCE["minimum_outline_mappings"] >= 200
 
 
-# 三条产物三条工作流：build 出母版 Magisk（id=selffont）、selffont 出 Selfrounds Magisk（同 id，冻着）、
-# Selfrounds 字件本身不单开 CI：字体未合格，预览四字不是交付物。
-ARTIFACT_OWNER = {
-    "build-": {"build.yml"},
-    "selffont-": {"selffont.yml"},
-    "log-": {"build.yml", "selffont.yml"},
-}
-
-
 @check
 def workflow_format():
     """§12 工作流格式：每个 workflow 同一套，几个、几种由仓里定。
@@ -5249,6 +5252,11 @@ def workflow_format():
     这条检查故意不看文件内容做了什么，只看七样格式——name、注释行数、顶层 env、
     并发组、清理 job、步骤名、artifact 三样。任何一样不齐就红，红了不许推送。
     """
+    artifact_owner = {
+        "build-": {"build.yml"},
+        "selffont-": {"selffont.yml"},
+        "log-": {"build.yml", "selffont.yml"},
+    }
     import re
     import yaml
 
@@ -5344,8 +5352,8 @@ def workflow_format():
                     continue
                 label = str((step.get("with") or {}).get("name", ""))
                 prefix = label.split("${{")[0]
-                owner = ARTIFACT_OWNER.get(prefix)
-                assert owner, f"{path.name}/{job_name}: 产物前缀 {prefix!r} 不在四类里（{sorted(ARTIFACT_OWNER)}）"
+                owner = artifact_owner.get(prefix)
+                assert owner, f"{path.name}/{job_name}: 产物前缀 {prefix!r} 不在三类里（{sorted(artifact_owner)}）"
                 assert path.name in owner, \
                     f"{path.name}/{job_name}: 产物 {label!r} 只属于 {sorted(owner)}，不该在这里出"
                 prefixes.add(prefix)

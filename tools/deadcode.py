@@ -231,6 +231,20 @@ def repo_mention_counts_raw(root: Path) -> dict[str, int]:
             #   因此长期没被本扫描器发现（外部工具 shrink-anything 一扫描就点出来了）。
             for tok in _tokens(_strip_strings(_strip_comment(stripped))):
                 counts[tok] = counts.get(tok, 0) + 1
+    workflow_dir = root / ".github" / "workflows"
+    if workflow_dir.is_dir():
+        workflow_paths = sorted([*workflow_dir.glob("*.yml"), *workflow_dir.glob("*.yaml")])
+        for path in workflow_paths:
+            try:
+                workflow_text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for line in workflow_text.splitlines():
+                code = _strip_comment(line.strip())
+                if not code or ("build." not in code and not re.search(r"\\bfrom\\s+build\\s+import\\b", code)):
+                    continue
+                for token in _tokens(_strip_strings(code)):
+                    counts[token] = counts.get(token, 0) + 1
     return counts
 
 
