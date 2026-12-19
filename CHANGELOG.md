@@ -1,9 +1,16 @@
+## 2026-12-20（版本取号与 GLOBAL.md 对齐）
+
+- 复核发现旧实现仍按最新 artifact 总序号加一取第五段，并在去号哈希相同时复用旧版本继续上传；当前有效 GLOBAL.md 明确第五段必须等于本次 GITHUB_RUN_NUMBER，内容哈希相同时不出包，生成版本必须保持五段格式。
+- tools/ci_version.py 改为第五段直接使用当前工作流 GITHUB_RUN_NUMBER；第四段仅在去号内容变化时按当日有效产物递增，跨日或历史四段锚点后从 1 起。去号哈希相同返回跳过状态，不生成新包。
+- build.py 对内容未变化返回专用状态码 3 并删除中间 neutral 包；两个工作流识别该状态，跳过解包、验收和上传，清理 job 仍执行。手动版本盖戳缺少当日号时拒绝生成四段版本；历史四段 artifact 仅作为旧锚点读取。
+- README、CLI 帮助、取号实现注释与反例自检同步更新；没有修改 GLOBAL.md。
+
 ## 2026-12-20（死码扫描器：补齐 Python 局部赋值形态）
 
 - `tools/deadcode.py` 的局部只写检测不再只认 `Assign`：覆盖带值 `AnnAssign`、解包赋值、`AugAssign`、`NamedExpr`、`for/async for`、`with/async with`、异常绑定与 `match` 捕获名。
 - 函数体分析按作用域处理嵌套函数闭包、形参遮蔽、类与 lambda；推导式目标单独遮蔽，不会把推导式内部同名变量误算成外层读取。复合赋值目标中的属性/下标表达式仍计入读取。
 - 清理扫描确认的无用绑定（构建器、边界/字形分析、字偶距和诊断脚本）；保留通过闭包实际读取的 `boot_seq`、`latin_cache` 等变量，不以改名下划线掩盖误报。
-- `build.py --check` 增加 Python 赋值语法、闭包、形参遮蔽、推导式与 `global/nonlocal` 的反例夹具。Shell 扫描补齐行尾注释、单引号字面量、算术引用、`${!NAME}`、`[[ -v NAME ]]`、`declare/typeset -p` 与 `export` 读取判据；含 `eval`、`source`、here-doc 或未闭合引号时整份脚本保守跳过，并将限制写入 `tools/blindspots.json`。回归夹具覆盖误报和保守跳过路径。
+- `build.py --check` 增加 Python 赋值语法、闭包、形参遮蔽、推导式与 `global/nonlocal` 的反例夹具。Shell 扫描补齐行尾注释、单引号字面量、算术引用、let、test -v、`${!NAME}`、`[[ -v NAME ]]`、`declare/typeset -p` 与 export 读取判据；含 eval、source、here-doc、nameref 或未闭合引号时整份脚本保守跳过，并将限制写入 tools/blindspots.json。回归夹具覆盖误报和保守跳过路径。
 - 最新 `main` 提交 `ca40b6bf` 的 CI run [50522437980](https://github.com/Sumicya/Selffont/actions/runs/50522437980) 已完整通过：内建自检、母版读取、拉丁侧距/字偶距处理、轮廓碎块清理、出包、解包、产物验收及母版模块上传均 success。行度量实验包按工作流配置跳过。
 
 ## 2026-12-19（二十一）　补齐局部赋值 AST 死码判据；刷新 selfs 生效规范指针

@@ -3,7 +3,7 @@
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
 版本五段 yy.m.d.当日号.总序号，号源是产物内容（去号 sha256；内容不变复用上一号，
-总序号＝最新产物名总序号＋1，不读运行历史）；取不到数就抛，不编数。
+第五段总序号＝本次 GitHub Actions 的 GITHUB_RUN_NUMBER；去号内容未变则不出包）；取不到数就抛，不编数。
 打包器负责主字体改名、空白映射清理、指定符号的边界处理与设备行度量盖章；CI 另执行拉丁／西里尔侧距收缩、
 GPOS kern 墨距修正及 5 个已核实游离碎块清理。正式包 hhea/typo/usWin 对齐 ColorOS 17 SysSans 设备基线
 （hhea 1048/−271、typo 850/−150/200、usWin 1048/271），不是母版原生度量。
@@ -285,7 +285,6 @@ DEV_VERSION = "dev"     # 仓库里的非发行默认：没盖戳就不假装有
 # 规范 2026-10-31 定的版本串：yy.m.d 两位年、月/日/序号一律不补零、序号 ≥1。
 DATE_RE = r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])"
 VERSION_RE = re.compile(rf"^{DATE_RE}\.([1-9]\d*)\.([1-9]\d*)$")       # 五段：日期.当日序号.总序号
-VERSION_RE4 = re.compile(rf"^{DATE_RE}\.([1-9]\d*)$")                   # 四段：本地手工省略 --day 时用（CI 自动取数不走这条路径）
 
 def warn(message: str) -> None:
     print(f"WARNING: {message}", file=sys.stderr)
@@ -1117,18 +1116,18 @@ def configure_fonts(template: bytes, font_name: str, ladder: list[dict],
 # ---------------------------------------------------------------- 版本盖戳
 
 def default_output(prop: str) -> Path:
-    """产物名跟版本走：selffont-<版本>.zip（规范 <项目名>-<版本>）；五段或退化四段都认，别的不出包。"""
+    """产物名跟版本走：selffont-<五段版本>.zip；非五段版本不允许出包。"""
     stamped = re.search(r"^version=(.+)$", prop, flags=re.M)
     core = stamped.group(1) if stamped else ""
-    if not (VERSION_RE.fullmatch(core) or VERSION_RE4.fullmatch(core)):
-        raise ValueError(f"产物名需要规范版本号（五段，本地手工省略 --day 时退化四段），实际 version={core!r}："
+    if not VERSION_RE.fullmatch(core):
+        raise ValueError(f"产物名需要五段规范版本号，实际 version={core!r}："
                          "先 --query-ci 取数，或显式传 --date/--day/--build")
     return ROOT / "build" / f"{PROJECT}-{core}.zip"
 
 
-def version_core(date: str, build: str, day: str | None = None) -> str:
-    """版本号核心：五段 yy.m.d.当日序号.总序号；day 为 None（本地手工省略 --day）时退化四段 yy.m.d.总序号。"""
-    return f"{date}.{day}.{build}" if day else f"{date}.{build}"
+def version_core(date: str, build: str, day: str) -> str:
+    """五段版本号核心：yy.m.d.当日序号.总序号。"""
+    return f"{date}.{day}.{build}"
 
 
 def check_date(value: str) -> str:
@@ -1138,19 +1137,17 @@ def check_date(value: str) -> str:
 
 
 def stamp_version(prop: str, build: str | None, day: str | None = None, date: str | None = None) -> str:
-    """盖戳：version = yy.m.d.[当日序号.]总序号（展示不含 v），versionCode = 总序号（KSU 靠它比新旧）。
+    """盖戳：version = yy.m.d.当日序号.总序号，versionCode = 总序号。
 
-    总序号、日期必填，缺一就抛错停在这里，调用方（build / CI）不出包、不上传——不编数，也不
-    静默产半成品。`--query-ci` 取号（§13：总序号＝最新产物名总序号＋1）当日号恒 ≥1；day 为
-    None 只在本地手工省略 `--day`、或复用旧四段号时发生。
+    总序号、当日序号和日期都必填；缺任一项就停止，不生成四段或非发行版本。
+    CI 的第五段来自本次 GITHUB_RUN_NUMBER；第四段由去号产物内容是否变化决定。
     """
-    missing = [label for label, value in (("总序号", build), ("日期", date)) if not value]
+    missing = [label for label, value in (("总序号", build), ("当日序号", day), ("日期", date)) if not value]
     if missing:
         raise ValueError(f"版本号缺少{'、'.join(missing)}：用 --query-ci 现场取数，"
-                         "或显式传 --build/--date（这两段不可豁免，不出非发行包）")
+                         "或显式传 --build/--day/--date（五段均不可豁免）")
     check_number(build, "总序号", 1)
-    if day is not None:
-        check_number(day, "当日序号", 1)
+    check_number(day, "当日序号", 1)
     check_date(date)
     prop = re.sub(r"^version=.*$", f"version={version_core(date, build, day)}", prop, flags=re.M)
     return re.sub(r"^versionCode=.*$", f"versionCode={build}", prop, flags=re.M)
@@ -1191,6 +1188,10 @@ def font_members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
 
 
 # ---------------------------------------------------------------- 组装
+
+class NoContentChange(Exception):
+    """去号产物内容与最新有效产物一致；CI 应跳过最终出包和上传。"""
+
 
 def build(base: str | None = None, font: str | None = None, output: Path | None = None,
           build_num: str | None = None, day: str | None = None, date: str | None = None,
@@ -1475,9 +1476,12 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                      carrier=b"")
 
     if query:
-        # §13 收尾：去号内容哈希定号 → 盖戳回写 → 复算哈希必须不变（号源＝产物内容）。
+        # §13：去号内容未变时不生成新包；内容变化时第四段递增，第五段取本次 GITHUB_RUN_NUMBER。
         digest = content_sha256(output)
-        date, day, build_num = query_ci_version(digest)   # 取数失败直接抛：不编数
+        date, day, build_num, unchanged = query_ci_version(digest)
+        if unchanged:
+            output.unlink(missing_ok=True)
+            raise NoContentChange(f"去号内容 sha256 {digest} 与最新有效产物一致；按规范跳过出包和上传")
         prop = stamp_version(prop, build_num, day=day, date=date)
         restamp_module_prop(output, prop)
         if content_sha256(output) != digest:
@@ -3156,13 +3160,14 @@ def version_stamp():
     # 补零的日期同样是非法产物：26.11.01 不是 26.11.1。
     for padded in ("26.11.01", "26.09.30", "26.9.30.0.42"):
         assert not VERSION_RE.fullmatch(padded), padded
-    # 四段只在本地手工省略 --day、或 --query-ci 复用旧四段号时退化（当日号未知→从一接起）。
-    degraded = stamp_version(prop, "42", day=None, date="26.9.30")
-    assert "version=26.9.30.42" in degraded and "versionCode=42" in degraded, degraded
-    assert VERSION_RE4.fullmatch("26.9.30.42")
-    assert not VERSION_RE4.fullmatch("26.9.30.3.42"), "四段正则不该收五段"
+    # 五段是唯一可生成格式；手动漏当日号必须失败。
+    try:
+        stamp_version(prop, "42", day=None, date="26.9.30")
+        raise AssertionError("缺当日序号仍生成了四段版本")
+    except ValueError as error:
+        assert "当日序号" in str(error), error
     # 总序号、日期缺一就停：不出非发行包，也不静默编数。
-    for kwargs in ({}, {"date": "26.9.30"}, {"build": "42"}):
+    for kwargs in ({}, {"date": "26.9.30"}, {"build": "42"}, {"build": "42", "date": "26.9.30"}):
         try:
             stamp_version(prop, kwargs.get("build"), day=kwargs.get("day"), date=kwargs.get("date"))
             raise AssertionError(f"缺段未被拒绝：{kwargs}")
@@ -3196,7 +3201,7 @@ def version_stamp():
 
 @check
 def ci_version_numbering():
-    """取号口径（§13）：号源＝产物内容（去号 sha256），总序号＝最新产物名总序号＋1，不读运行历史。"""
+    """取号口径（§13）：号源＝产物内容（去号 sha256），第五段总序号＝本次 GITHUB_RUN_NUMBER，不读运行历史。"""
     today, yesterday = "26.10.27", "26.10.26"
 
     # —— parse_artifact_version：只认规范产物名，畸形名不编数。 ——
@@ -3228,24 +3233,30 @@ def ci_version_numbering():
     finally:
         _ci_version.gh_json = _saved_gh_json
 
-    # —— decide_version：内容不变重用整号；变了才涨当日号；总序号一律最新总序号＋1。 ——
+    # —— decide_version：内容不变不出包；第四段按内容变化递增；第五段固定取当前 run_number。 ——
     prev = (today, "3", "500")
-    # 1) 无产物：当日号和总序号都从 1 起——没有任何「当前运行号」参与。
-    assert decide_version(today, None, "aaa", None) == (today, "1", "1", False)
-    # 2) 去号哈希与最新相同：重用该号——整串不换，连日期段都不换。
-    assert decide_version(today, (yesterday, "7", "499"), "aaa", "aaa") == (yesterday, "7", "499", True)
-    # 3) 不同、最新就是今天：只涨当日号，总序号＋1。
-    assert decide_version(today, prev, "aaa", "bbb") == (today, "4", "501", False)
-    # 4) 不同、最新是昨天：当日号回 1，总序号照样＋1。
-    assert decide_version(today, (yesterday, "9", "499"), "aaa", "bbb") == (today, "1", "500", False)
-    # 5) 最新去号哈希取不到 ≠ 相同：不复用，照常涨号。
-    assert decide_version(today, prev, "aaa", None) == (today, "4", "501", False)
-    # 6) 旧四段当日号未知：接不上当日号就从 1 起，总序号继续接。
-    assert decide_version(today, (today, None, "500"), "aaa", "bbb") == (today, "1", "501", False)
-    # 7) 跨日也接总序号链：当日号归 1，总序号不回退。
-    assert decide_version("26.10.28", (today, "18", "530"), "aaa", "bbb") == ("26.10.28", "1", "531", False)
-    # 8) 重用不涨 versionCode（总序号＝旧号）：KSU 比新旧不会倒挂。
-    assert decide_version(today, prev, "aaa", "aaa")[2] == "500"
+    assert decide_version(today, None, "aaa", None, "600") == (today, "1", "600", False)
+    # 去号哈希相同：跳过出包，不复用旧版本号；返回当前 run_number 仅供状态记录。
+    assert decide_version(today, (yesterday, "7", "499"), "aaa", "aaa", "601") == (
+        yesterday, "7", "601", True)
+    # 内容变化且同日：第四段加一，第五段严格等于当前 workflow run_number。
+    assert decide_version(today, prev, "aaa", "bbb", "602") == (today, "4", "602", False)
+    # 内容变化且跨日：第四段从一开始，第五段仍取当前 run_number。
+    assert decide_version(today, (yesterday, "9", "499"), "aaa", "bbb", "603") == (
+        today, "1", "603", False)
+    # 最新去号哈希取不到：不能假装相同，按内容变化处理。
+    assert decide_version(today, prev, "aaa", None, "604") == (today, "4", "604", False)
+    # 历史四段产物只作旧锚点；内容变化后生成五段，第四段从一开始。
+    assert decide_version(today, (today, None, "500"), "aaa", "bbb", "605") == (
+        today, "1", "605", False)
+    # workflow run_number 允许因无产物运行形成空档，不回填、不重排。
+    assert decide_version("26.10.28", (today, "18", "530"), "aaa", "bbb", "610") == (
+        "26.10.28", "1", "610", False)
+    try:
+        decide_version(today, None, "aaa", None, "0")
+        raise AssertionError("run_number=0 未被拒绝")
+    except ValueError:
+        pass
     # 日期段格式：yy.m.d，月日不补零。
     assert re.fullmatch(r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])", today)
 
@@ -5917,7 +5928,7 @@ def passthrough_font():
         assert "id=tmp-override" in over_prop, over_prop
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="跑内建自检：不下载、不打包")
     # 只跑指定的检查项。变异测试要一条一条验，全量一次 25 秒，五次就两分钟起步。
@@ -5931,7 +5942,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path,
                         help="产物路径（默认跟版本走：build/selffont-<五段版本>.zip）")
     parser.add_argument("--build", help="总序号：版本号倒数第一段，同时写进 versionCode（默认读 $SELFFONT_BUILD）")
-    parser.add_argument("--day", help="当日序号：不传就是四段版本 yy.m.d.总序号（默认读 $SELFFONT_DAY）")
+    parser.add_argument("--day", help="当日序号：手动出包时必填（默认读 $SELFFONT_DAY）")
     parser.add_argument("--date", help="版本日期 YY.M.D（默认读 $SELFFONT_DATE）")
     parser.add_argument("--query-ci", action="store_true",
                         help="用 gh api 现场取号：总序号=本次 run_number，当日序号按差值锚定法算；"
@@ -5940,10 +5951,15 @@ def main() -> None:
     args = parser.parse_args()
     if args.check:
         run_checks(args.only)
-    else:
+        return 0
+    try:
         build(base=args.base, font=args.font, output=args.output, build_num=args.build,
               day=args.day, date=args.date, query=args.query_ci,
               passthrough_mother=args.passthrough_mother, module_id=args.module_id)
+    except NoContentChange as error:
+        print(f"NO_CHANGE: {error}")
+        return 3
+    return 0
 
 
 @check
@@ -5992,4 +6008,4 @@ def review_marks():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -6,7 +6,7 @@ Android 系统字体模块。主字体源自 [Maruko Gothic](https://github.com/
 
 ## 从哪下
 
-**包由 CI 出，没有公开下载地址**：工作流 `build` 出 Magisk zip（artifact 名 `build-<五段版本>`），`selffont.yml` 冻结只手动触发。一律 Actions artifact（5 天过期、要登录 GitHub 取），不建 Release、不打 tag——发版是手工动作。版本号五段 `yy.m.d.当日序号.总序号`，号源是产物内容（去号 `sha256sum`）：内容不变复用上一号、变了才涨当日号，总序号＝最新产物名总序号＋1，不读运行历史（取数规则见 `CHANGELOG.md`）。产物约 100 MB：主字体 Maruko SC Regular＋Medium 静态两份约 41 MiB、补充字库约 54 MiB、配置脚本不到 0.1 MiB。
+**包由 CI 出，没有公开下载地址**：工作流 `build` 出 Magisk zip（artifact 名 `build-<五段版本>`），`selffont.yml` 冻结只手动触发。一律 Actions artifact（5 天过期、要登录 GitHub 取），不建 Release、不打 tag——发版是手工动作。版本号固定五段 yy.m.d.当日序号.总序号：去号内容哈希不变就跳过出包；内容变化时第四段当日号递增（跨日从 1 起），第五段总序号＝本次 GitHub Actions 的 run_number，并写入 versionCode（取数规则见 CHANGELOG.md）。产物约 100 MB：主字体 Maruko SC Regular＋Medium 静态两份约 41 MiB、补充字库约 54 MiB、配置脚本不到 0.1 MiB。
 
 ```sh
 RUN=$(gh api 'repos/Sumicya/Selffont/actions/workflows/build.yml/runs?per_page=20' --jq '.workflow_runs[0].id')

@@ -55,8 +55,18 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -o pipefail
-          # ★ §13 号源＝产物内容：取号在 --query-ci 内部按去号 sha256 决定，不读运行历史。
-          python build.py --query-ci --module-id selffont 2>&1 | tee build.log
+          # 第五段取本次 GITHUB_RUN_NUMBER；去号内容未变时返回 3，跳过最终出包与上传。
+          if python build.py --query-ci --module-id selffont 2>&1 | tee build.log; then
+            :
+          else
+            rc=$?
+            if [ "$rc" -eq 3 ]; then
+              echo "SKIP_PACKAGE=true" >> "$GITHUB_ENV"
+              echo "去号内容与最新有效产物一致，跳过出包和上传。"
+            else
+              exit "$rc"
+            fi
+          fi
       - name: 失败时把日志尾巴报成注解
         if: failure()
         env:
@@ -92,6 +102,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - name: 确认产物名
+        if: env.SKIP_PACKAGE != 'true'
         run: |
           set -euo pipefail
           zip_file=$(basename "$(find build -maxdepth 1 -name 'selffont-*.zip' -print -quit)")
@@ -104,6 +115,7 @@ jobs:
           echo "ARTIFACT_NAME=$name" >> "$GITHUB_ENV"
           echo "VERSION=${name#selffont-}" >> "$GITHUB_ENV"
       - name: 解包为可直刷目录
+        if: env.SKIP_PACKAGE != 'true'
         run: |
           set -euo pipefail
           rm -rf build/root
@@ -111,6 +123,7 @@ jobs:
           test -f build/root/module.prop
           test -f build/root/customize.sh
       - name: 记录产物哈希
+        if: env.SKIP_PACKAGE != 'true'
         run: |
           set -euo pipefail
           sum=$(sha256sum "build/${ARTIFACT_NAME}.zip" | cut -d' ' -f1)
@@ -118,6 +131,7 @@ jobs:
           cp build/SHA256SUMS.txt build/root/SHA256SUMS.txt
           echo "sha256=$sum  ${ARTIFACT_NAME}.zip"
       - name: 上传自版模块
+        if: env.SKIP_PACKAGE != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: selffont-${{ env.VERSION }}

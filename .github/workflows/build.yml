@@ -189,9 +189,17 @@ jobs:
           #   背景：run 45698525799 failure 于本步骤，而我「cache 无 base.zip → 下载 EOF」
           #   的归因被 actions/caches 反证（fonts-v1-Linux 188 MB 含 base.zip），真因未知。
           # ★ §13 号源＝产物内容（去号 sha256）：取号在 build.py --query-ci 内部完成
-          #   （先出不带号的包 → 内容哈希定号 → 盖戳回写），不读运行历史。
-          if ! python build.py --passthrough-mother "$SRC" --query-ci \
+          #   第五段取本次 GITHUB_RUN_NUMBER，第四段按去号内容变化递增；内容未变时退出 3 并跳过出包。
+          if python build.py --passthrough-mother "$SRC" --query-ci \
             --module-id selffont --output build/pkg.zip 2>build/err.log; then
+            :
+          else
+            rc=$?
+            if [ "$rc" -eq 3 ]; then
+              echo "SKIP_PACKAGE=true" >> "$GITHUB_ENV"
+              echo "去号内容与最新有效产物一致，跳过出包、验收和上传。"
+              exit 0
+            fi
             tail -n 5 build/err.log | sed 's|^|::error file=.github/workflows/build.yml::|'
             python - <<'PY' || true
           import os, zipfile
@@ -204,7 +212,7 @@ jobs:
           else:
               print("::error file=.github/workflows/build.yml::base.zip 不存在（cache 未含）")
           PY
-            exit 1
+            exit "$rc"
           fi
           # 版本由包内 module.prop 读出，产物名跟包走（§2：对不上以产物为准）。
           ver=$(unzip -p build/pkg.zip module.prop | sed -n 's/^version=//p')
@@ -214,6 +222,7 @@ jobs:
           echo "VERSION=${ver}" >> "$GITHUB_ENV"
           echo "产物名 ${name}"
       - name: 解包为可直刷目录
+        if: env.SKIP_PACKAGE != 'true'
         run: |
           set -euo pipefail
           rm -rf build/root
@@ -225,6 +234,7 @@ jobs:
           test "$ver" = "$VERSION" || { echo "::error::包内 version=${ver} 与文件名段 ${VERSION} 不一致"; exit 1; }
           echo "产物名 ${NAME}"
       - name: 验收（汉字不平移、拉丁侧距、行度量）
+        if: env.SKIP_PACKAGE != 'true'
         run: |
           set -euo pipefail
           DECOUPLE_TEST=false
@@ -358,6 +368,7 @@ jobs:
             echo '验收脚本没产出 build/verify.md（死在更早的步骤）' >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: 上传母版模块
+        if: env.SKIP_PACKAGE != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: build-${{ env.VERSION }}

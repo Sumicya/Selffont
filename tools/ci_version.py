@@ -8,8 +8,10 @@
   · 号源是**产物内容**不是运行次数：内容＝去掉本轮写入的号之后当场 `sha256sum`，
     不读接口字段；含号整包不当号源。
   · 与最新去号哈希相同就**重用该号**；不同才涨当日号。构建不可复现则去号内容变、号涨。
-  · 总序号取**最新产物名**里的总序号＋1，**不读运行历史**；没有产物则当日号和总序号从 1 起。
-  · 版本只由出包成功的运行产生，五段 `yy.m.d.当日号.总序号`，月日不带前导零，日期按 `+08:00`。
+  · 第五段总序号固定取本次 GitHub Actions 的 GITHUB_RUN_NUMBER，允许因未出包的运行形成空档。
+  · 第四段当日号只在去号内容变化、且当日已有有效产物时递增；跨日或历史四段锚点后从 1 起。
+  · 去号哈希与最新有效产物相同则不出包、不上传；变化时才生成五段版本。
+  · 日期按 UTC+8，月日不带前导零；versionCode 必须等于第五段。
   · 为拿号空跑＝造假，按检讨计；一轮一推，一推一验。
 
 直接跑（诊断用）：
@@ -104,23 +106,21 @@ def parse_artifact_version(name: str, prefix: str) -> tuple[str, str | None, str
 
 
 def decide_version(today: str, prev: tuple[str, str | None, str] | None,
-                   content_sha: str, prev_sha: str | None) -> tuple[str, str | None, str, bool]:
-    """§13 号源纯函数。返回 (日期, 当日号|None, 总序号, 是否复用)。
+                   content_sha: str, prev_sha: str | None,
+                   run_number: str) -> tuple[str, str | None, str, bool]:
+    """返回 (日期, 当日号|None, 当前 run_number, 是否跳过出包)。
 
-    · 无产物：当日号和总序号都从 1 起。
-    · 去号哈希与最新产物相同：**重用该号**（整串，连日期段都不换）。
-    · 不同才涨当日号：最新产物就是今天 → 当日号＋1；跨日 → 当日号 1。总序号一律最新总序号＋1。
-    · prev_sha 为 None（最新产物的去号哈希取不到）不冒充相同：按不同处理，涨号。
+    去号哈希相同表示没有新的可交付内容，必须跳过最终出包；总序号固定使用本次
+    GitHub Actions run_number，不从旧产物推算。内容变化才生成新五段号。
     """
+    total = check_number(run_number, "GITHUB_RUN_NUMBER", 1)
     if prev is None:
-        return today, "1", "1", False
-    prev_date, prev_day, prev_total = prev
+        return today, "1", total, False
+    prev_date, prev_day, _prev_total = prev
     if prev_sha is not None and prev_sha == content_sha:
-        return prev_date, prev_day, prev_total, True
-    total = str(int(prev_total) + 1)
-    if prev_date == today and prev_day is not None:
-        return today, str(int(prev_day) + 1), total, False
-    return today, "1", total, False
+        return prev_date, prev_day, total, True
+    day = str(int(prev_day) + 1) if prev_date == today and prev_day is not None else "1"
+    return today, day, total, False
 
 
 def canonical_bytes(zip_path: str | os.PathLike) -> bytes:
@@ -199,17 +199,14 @@ def download_artifact(repo: str, artifact_id: int, dest: str | os.PathLike) -> N
         raise RuntimeError(f"下载产物 {artifact_id} 失败：{result.stderr.strip()}")
 
 
-def query_ci_version(content_sha: str) -> tuple[str, str | None, str]:
-    """§13 现场取号：吃本轮**去号内容哈希**，返回 (日期, 当日号|None, 总序号)。
-
-    只读产物（名＋字节），不读运行历史：总序号＝最新产物名总序号＋1；去号哈希相同重用整号。
-    最新产物的字节取不到时**不复用**（哈希未知≠相同），照常涨号，并在 stderr 报卡在哪。
-    """
+def query_ci_version(content_sha: str) -> tuple[str, str | None, str, bool]:
+    """返回 (日期, 当日号|None, 当前 GITHUB_RUN_NUMBER, 是否跳过出包)。"""
     repo = (os.environ.get("REPO") or os.environ.get("GITHUB_REPOSITORY") or "").strip()
     if not repo:
         sys.exit(f"--query-ci 只在 CI 里成立：REPO/GITHUB_REPOSITORY 要取到，实际 {repo!r}")
     now = datetime.now(timezone.utc).astimezone(CLOCK)
     today = f"{now.year % 100}.{now.month}.{now.day}"
+    run_number = check_number(os.environ.get("GITHUB_RUN_NUMBER", ""), "GITHUB_RUN_NUMBER", 1)
     workflow = (os.environ.get("CI_WORKFLOW") or "build.yml").strip()
     prefix = ARTIFACT_PREFIX.get(workflow, f"{PROJECT}-")
     newest = latest_artifact(repo, prefix)
@@ -225,13 +222,14 @@ def query_ci_version(content_sha: str) -> tuple[str, str | None, str]:
         except (RuntimeError, ValueError, OSError, zipfile.BadZipFile) as error:
             print(f"[取号] 最新产物 {name} 的去号哈希取不到（{error}），不复用，照常涨号",
                   file=sys.stderr)
-    date, day, total, reused = decide_version(today, prev, content_sha, prev_sha)
-    mode = f"复用 {date}.{day or ''}.{total}（去号哈希与 {newest.get('name') if newest else None} 相同）" \
-        if reused else f"新号（去号哈希 {content_sha[:12]}… 与最新不同）"
-    tail = f".{day}" if day is not None else ""
+    date, day, total, unchanged = decide_version(today, prev, content_sha, prev_sha, run_number)
+    if unchanged:
+        print(f"[取号] 前缀={prefix} 最新产物={newest.get('name') if newest else '无'}；"
+              f"去号 sha256 未变，跳过出包（本次 run_number={run_number}）", file=sys.stderr)
+        return date, day, total, True
     print(f"[取号] 前缀={prefix} 最新产物={newest.get('name') if newest else '无'} → "
-          f"{date}{tail}.{total}（UTC+8 {now:%Y-%m-%d %H:%M:%S}，{mode}）", file=sys.stderr)
-    return date, day, total
+          f"{date}.{day}.{total}（UTC+8 {now:%Y-%m-%d %H:%M:%S}，内容变化）", file=sys.stderr)
+    return date, day, total, False
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -254,9 +252,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit("取号必须给 --content-sha（本轮去号内容哈希）：号源是产物内容，缺它就等于要编数")
     if workflow:
         os.environ["CI_WORKFLOW"] = workflow
-    date, day, total = query_ci_version(content)
-    tail = f".{day}" if day is not None else ""
-    print(f"{date}{tail}.{total}")
+    date, day, total, unchanged = query_ci_version(content)
+    if unchanged:
+        print("NO_CHANGE")
+        return 3
+    print(f"{date}.{day}.{total}")
     return 0
 
 
