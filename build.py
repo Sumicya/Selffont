@@ -645,7 +645,7 @@ def fit_overshoot_symbols(data: bytes) -> tuple[bytes, dict]:
         bounds = _glyph_bounds(font, name)
         if bounds is None:
             continue
-        x0, y0, x1, y1 = bounds
+        _, y0, _, y1 = bounds
         lo, hi = SQUEEZE_BAND
         if y0 >= lo and y1 <= hi:
             continue                      # 本来就在带内，一点不动
@@ -2346,7 +2346,7 @@ def carrier_does_not_kill_fake_bold():
     fakeBold 条件 `requested > matched + 100` 不成立 → 不做合成粗体；而空壳没字形，
     逐字回退后 fakeBold 已是 False，回退的字件也不加粗。表现＝**全局没有粗体**。
     """
-    with sandbox() as tmp:
+    with sandbox():
         # 造一份「设备原样」的 fonts.xml：sans-serif 里放九档空壳
         rows = "".join(f'<font weight="{weight}" style="normal">{CARRIER}</font>'
                        for weight in range(100, 1000, 100))
