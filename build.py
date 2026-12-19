@@ -3259,6 +3259,44 @@ def ci_version_numbering():
     # 日期段格式：yy.m.d，月日不补零。
     assert re.fullmatch(r"\d{2}\.(1[0-2]|[1-9])\.(3[01]|[12][0-9]|[1-9])", today)
 
+    # query_ci_version 必须从当前 workflow 环境读取 run_number；相同去号哈希返回跳过状态。
+    import os as _os_version
+    _env_keys = ("REPO", "GITHUB_RUN_NUMBER", "CI_WORKFLOW")
+    _env_saved = {key: _os_version.environ.get(key) for key in _env_keys}
+    _saved_latest = _ci_version.latest_artifact
+    _saved_download = _ci_version.download_artifact
+    _saved_content_hash = _ci_version.content_sha256
+    _now_version = datetime.now(timezone.utc).astimezone(_ci_version.CLOCK)
+    _today_version = f"{_now_version.year % 100}.{_now_version.month}.{_now_version.day}"
+    try:
+        _os_version.environ.update({"REPO": "probe/probe", "GITHUB_RUN_NUMBER": "612",
+                                    "CI_WORKFLOW": "build.yml"})
+        _ci_version.latest_artifact = lambda repo, prefix: {
+            "id": 1, "name": f"build-{_today_version}.3.500"}
+        _ci_version.download_artifact = lambda repo, artifact_id, dest: Path(dest).write_bytes(b"probe")
+        _ci_version.content_sha256 = lambda path: "same-content"
+        assert _ci_version.query_ci_version("same-content") == (_today_version, "3", "612", True)
+    finally:
+        _ci_version.latest_artifact = _saved_latest
+        _ci_version.download_artifact = _saved_download
+        _ci_version.content_sha256 = _saved_content_hash
+        for _key, _value in _env_saved.items():
+            if _value is None:
+                _os_version.environ.pop(_key, None)
+            else:
+                _os_version.environ[_key] = _value
+
+    # CLI 将内容未变化的专用状态映射为退出码 3，供两个工作流跳过后续产物步骤。
+    _saved_build, _saved_argv = globals()["build"], sys.argv
+    try:
+        def _raise_no_change(**kwargs):
+            raise NoContentChange("fixture")
+        globals()["build"] = _raise_no_change
+        sys.argv = ["build.py"]
+        assert main() == 3, "内容未变化没有返回专用退出码 3"
+    finally:
+        globals()["build"], sys.argv = _saved_build, _saved_argv
+
     # —— 去号哈希：含号整包不当号源；只有号行不同 ⇒ 哈希必须相同。 ——
     import os as _os2, tempfile as _tf2, zipfile as _zf2
 
@@ -5944,8 +5982,8 @@ def main() -> int:
     parser.add_argument("--day", help="当日序号：手动出包时必填（默认读 $SELFFONT_DAY）")
     parser.add_argument("--date", help="版本日期 YY.M.D（默认读 $SELFFONT_DATE）")
     parser.add_argument("--query-ci", action="store_true",
-                        help="用 gh api 现场取号：总序号=本次 run_number，当日序号按差值锚定法算；"
-                             "不查 git 提交数；取不到就报错停止（不出包、不上传），"
+                        help="用 gh api 比较最新有效产物的去号内容：未变化则跳过出包；变化时第四段递增、第五段取本次 GITHUB_RUN_NUMBER。"
+                             "取不到号或哈希就报错停止，不编数；"
                              "不与 --build/--day/--date 混用")
     args = parser.parse_args()
     if args.check:
