@@ -1615,11 +1615,15 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
 CHECKS = []
 
 
-def check(fn):
-    CHECKS.append(fn)
-    return fn
+def check(fn=None, *, register=True):
+    def decorate(target):
+        if register:
+            CHECKS.append(target)
+        return target
+    return decorate(fn) if fn is not None else decorate
 
 
+@check(register=False)
 def box(x0, y0, x1, y1):
     pen = TTGlyphPen(None)
     pen.moveTo((x0, y0)), pen.lineTo((x0, y1)), pen.lineTo((x1, y1)), pen.lineTo((x1, y0))
@@ -1627,6 +1631,7 @@ def box(x0, y0, x1, y1):
     return pen.glyph()
 
 
+@check(register=False)
 def make_font(family="Test Primary", upm=1000, axes=True, han=False):
     order = [".notdef", "space", *"0123456789", "A", "g", *(["uni6C49"] if han else [])]
     b = FontBuilder(upm, isTTF=True)
@@ -1681,6 +1686,7 @@ def _simple_font(order, cmap, glyphs, ascent, descent, names, hmtx=None,
     return out.getvalue()
 
 
+@check(register=False)
 def make_music_font(glyph_count=200):
     """离线构建测试用字体：足够覆盖 Noto Music 的固定音符区段门槛。"""
     codepoints = list(range(0x1D100, 0x1D100 + glyph_count))
@@ -1718,6 +1724,7 @@ def base_zip(path, fonts, licenses=True):
             archive.writestr("LICENSES.md", "base attribution\n")
 
 
+@check(register=False)
 def sh(args, env):
     """跑一段 shell。
 
@@ -1729,12 +1736,14 @@ def sh(args, env):
 
 
 @contextlib.contextmanager
+@check(register=False)
 def sandbox():
     """临时目录，交出来的已经是 `Path`。6 处 `with tempfile...: tmp = Path(tmp)` 收成一处。"""
     with tempfile.TemporaryDirectory() as raw:
         yield Path(raw)
 
 
+@check(register=False)
 def assert_shell_syntax(script: Path) -> None:
     """`sh -n` 一遍，报错带上文件名。本文件里 8 处各写一遍，改一次要改 8 处；收成 1 处。"""
     result = sh(["-n", str(script)], os.environ)
@@ -3510,6 +3519,7 @@ def skia_flutter_path():
     assert skia_paths.choose(families, cmaps, 0x1F600) == "NotoColorEmoji.ttf", "emoji 族被顶掉了"
 
 
+@check(register=False)
 def hits_of(text: str) -> int:
     """夹具用：这份配置里我方字件能被选中的码位数。"""
     our = PRIMARY_NAME
@@ -4937,6 +4947,21 @@ def dead_code():
         f"ast 计数把赋值数了两遍：UNUSED_CONST={ast_counts.get('UNUSED_CONST')}（应为 1），零引用常量永远抓不到"
     assert ast_counts.get("USED_CONST") == 2, \
         f"定义+一次引用应为 2：{ast_counts.get('USED_CONST')}"
+    # 主代码定义只被 @check 测试调用时，测试引用不得替主代码背书。
+    (probe / "test_scope.py").write_text(
+        "def only_test_reference(): return 1\n"
+        "@check\n"
+        "def test_only_reference():\n"
+        "    return only_test_reference()\n"
+        "@check(register=False)\n"
+        "def test_helper():\n"
+        "    return only_test_reference()\n",
+        encoding="utf-8")
+    scope_counts = _dc.repo_mention_counts(probe)
+    assert scope_counts.get("only_test_reference") == 1, \
+        f"测试引用错误地计入主代码：{scope_counts.get('only_test_reference')}"
+    assert _dc.ast_name_counts(probe).get("only_test_reference") == 1, \
+        "AST 计数仍把 @check 测试正文计入主代码"
 
     (probe / "w.sh").write_text(
         "#!/bin/sh\n"

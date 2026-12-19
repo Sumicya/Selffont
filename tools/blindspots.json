@@ -58,8 +58,8 @@
     },
     {
       "path": "tools/deadcode.py",
-      "why": "Python 局部变量按 AST 作用域近似分析；Shell 部分只分析大写纯赋值，并识别直接展开、算术引用、let、${!NAME}、[[ -v NAME ]]、test -v、declare/typeset -p 与 export。含 eval、source、here-doc、nameref 或未闭合引号时整份脚本保守跳过。",
-      "limit": "这不是完整 Bash 解析器：文件级引用集不建模函数与子 shell 的动态作用域；未识别的特殊内建命令、动态拼接引用仍可能漏检。nameref 脚本已整份跳过；here-doc 内容也未解析。新增 Shell 语法必须配反例夹具并跑完整 CI。"
+      "why": "Python 局部变量按 AST 作用域近似分析；模块级主代码引用计数排除 @check 与 @check(register=False) 测试函数正文，测试引用不替主代码背书。Shell 部分只分析大写纯赋值，并识别直接展开、算术引用、let、${!NAME}、[[ -v NAME ]]、test -v、declare/typeset -p 与 export。含 eval、source、here-doc、nameref 或未闭合引号时整份脚本保守跳过。",
+      "limit": "这不是完整 Bash 解析器：文件级引用集不建模函数与子 shell 的动态作用域；未标记为 @check 的测试辅助函数可能仍混入主代码计数，新增测试辅助函数必须标记 @check(register=False)。未识别的特殊内建命令、动态拼接引用仍可能漏检；nameref 脚本整份跳过，here-doc 内容未解析。"
     }
   ]
 }

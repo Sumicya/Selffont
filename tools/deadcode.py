@@ -56,6 +56,35 @@ def _skipped(rel: Path, skip: set[str]) -> bool:
     return any(posix == s or posix.startswith(s + "/") for s in skip if "/" in s)
 
 
+def _is_check_decorated(node: ast.AST) -> bool:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return False
+    return any(
+        isinstance(decorator, ast.Name) and decorator.id == "check"
+        or isinstance(decorator, ast.Call)
+        and isinstance(decorator.func, ast.Name) and decorator.func.id == "check"
+        for decorator in node.decorator_list
+    )
+
+
+def _check_test_node_ids(tree: ast.AST) -> set[int]:
+    """标记 @check / @check(register=False) 函数定义与函数体，不把测试引用计入主码。"""
+    skipped: set[int] = set()
+    for node in ast.walk(tree):
+        if _is_check_decorated(node):
+            skipped.add(id(node))
+            for statement in node.body:
+                skipped.update(id(child) for child in ast.walk(statement))
+    return skipped
+
+
+def _check_test_ranges(tree: ast.AST) -> list[tuple[int, int]]:
+    """返回测试函数定义行至函数末行，供文本 token 计数排除测试正文。"""
+    return [
+        (node.lineno, getattr(node, "end_lineno", node.lineno) or node.lineno)
+        for node in ast.walk(tree) if _is_check_decorated(node)
+    ]
+
 def iter_py(root: Path):
     for p in sorted(root.rglob("*.py")):
         if _skipped(p.relative_to(root), SKIP_DIRS):
@@ -72,7 +101,7 @@ def load(path: Path):
 
 
 def ast_name_counts(root: Path) -> dict[str, int]:
-    """按 AST 数「出现点」，每个出现点恰好计 1 次。
+    """按 AST 统计主代码出现点；@check 测试函数体独立排除，每个点恰好计 1 次。
 
     ★★ 2026-11-09 主人打回：上一版把赋值**数了两遍**。
       Python `ast` 里 `FOO = 1` 的赋值目标**本来就是** `ast.Name(id='FOO', ctx=Store())`，
@@ -87,7 +116,10 @@ def ast_name_counts(root: Path) -> dict[str, int]:
         tree = load(path)
         if tree is None:
             continue
+        test_nodes = _check_test_node_ids(tree)
         for node in ast.walk(tree):
+            if id(node) in test_nodes:
+                continue
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 counts[node.name] = counts.get(node.name, 0) + 1
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -161,7 +193,7 @@ def module_level(tree: ast.AST):
 
 
 def repo_mention_counts(root: Path) -> dict[str, int]:
-    """整仓源码里每个标识符出现的行数（跨文件也算）。"""
+    """整仓主代码的标识符计数；@check 测试函数体不替主代码背书。"""
     counts: dict[str, int] = {}
     # 函数/常量名在 **f-string 里**是 `Name` 节点，但在普通字符串拼接里会被 _strip_strings 抹掉，
     # 「定义一行 + f-string 里用一次」就会误报成只出现一次。取两者较大值。
@@ -177,13 +209,20 @@ def repo_mention_counts(root: Path) -> dict[str, int]:
 
 
 def repo_mention_counts_raw(root: Path) -> dict[str, int]:
+    """文本 token 计数同样排除 @check 测试函数正文，保留装饰器与主代码。"""
     counts: dict[str, int] = {}
     for p in iter_py(root):
         try:
             text = p.read_text(encoding="utf-8")
         except OSError:
             continue
-        for line in text.splitlines():
+        try:
+            test_ranges = _check_test_ranges(ast.parse(text))
+        except SyntaxError:
+            test_ranges = []
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if any(start <= lineno <= end for start, end in test_ranges):
+                continue
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue                            # 注释不算引用
