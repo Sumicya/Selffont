@@ -2729,10 +2729,11 @@ def firefox_debug_app_lifecycle():
             "#!/bin/sh\n"
             "case \"$1\" in\n"
             "  set-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
+            "[ \"$SELFFONT_TEST_AM_NOOP\" != 1 ] || exit 0; "
             "for arg in \"$@\"; do last=$arg; done; "
             "printf '%s\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  clear-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
-            ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "[ \"$SELFFONT_TEST_AM_NOOP\" != 1 ] || exit 0; "            ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  *) exit 2 ;;\n"
             "esac\n", encoding="utf-8")
         am.chmod(0o755)
@@ -2747,7 +2748,7 @@ def firefox_debug_app_lifecycle():
             "SELFFONT_TEST_DEBUG_APP": str(state),
             "SELFFONT_TEST_SETTINGS_FAIL": "0",
             "SELFFONT_TEST_AM_FAIL": "0",
-        }
+            "SELFFONT_TEST_AM_NOOP": "0",        }
 
         state.write_text("com.example.debugger\n", encoding="utf-8")
         env["SELFFONT_TEST_SETTINGS_FAIL"] = "1"
@@ -2854,6 +2855,13 @@ def firefox_debug_app_lifecycle():
         assert state.read_text().strip() == "org.mozilla.firefox", "空备份被误当成无原调试应用并清空"
         assert backup.exists(), "空备份损坏时没有保留恢复证据"
 
+        # 多行/非法备份不得被当作有效包名传给 Android。
+        backup.write_text("com.example.debugger\nbad package\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        malformed = sh([str(script), "remove"], env)
+        assert malformed.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "非法备份被当作有效调试应用恢复"
         # Android am 恢复失败时保留备份，重试可完成恢复。
         backup.write_text("com.example.debugger\n", encoding="utf-8")
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
@@ -2868,6 +2876,33 @@ def firefox_debug_app_lifecycle():
         assert state.read_text().strip() == "com.example.debugger"
         assert not backup.exists()
 
+        # 恢复命令返回成功但系统状态没有变化：必须保留备份。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        env["SELFFONT_TEST_AM_NOOP"] = "1"
+        noop_restore = sh([str(script), "remove"], env)
+        assert noop_restore.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "恢复命令假成功时丢弃了备份"
+        env["SELFFONT_TEST_AM_NOOP"] = "0"
+        verified_restore = sh([str(script), "remove"], env)
+        assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
+
+        # 卸载时 settings 不可读：不猜测当前所有权，也不丢弃恢复备份。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "1"
+        unreadable = sh([str(script), "remove"], env)
+        assert unreadable.returncode == 0
+        assert state.read_text().strip() == "org.mozilla.firefox"
+        assert backup.exists(), "settings 读取失败时丢弃了调试应用备份"
+        env["SELFFONT_TEST_SETTINGS_FAIL"] = "0"
+        verified_restore = sh([str(script), "remove"], env)
+        assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
 
 # ---------------------------------------------------------------- 端到端构建 + 自由化 + 信任边界
 
