@@ -4881,9 +4881,22 @@ def dead_code():
     assert ast_counts.get("USED_CONST") == 2, \
         f"定义+一次引用应为 2：{ast_counts.get('USED_CONST')}"
 
-    (probe / "w.sh").write_text("#!/bin/sh\nDEAD_VAR=1\nLIVE_VAR=2\necho \"$LIVE_VAR\"\n",
-                                encoding="utf-8")
-    assert [n for _, n in _dc.shell_write_only(probe / "w.sh")] == ["DEAD_VAR"], \
+    (probe / "w.sh").write_text(
+        "#!/bin/sh\n"
+        "DEAD_VAR=1\n"
+        "LIVE_VAR=2\necho \"$LIVE_VAR\"\n"
+        "COMMENT_ONLY=3\necho ok # $COMMENT_ONLY\n"
+        "LITERAL_ONLY=4\n"
+        "printf '%s' '$LITERAL_ONLY'\n"
+        "ARITH_VAR=0\n"
+        "((ARITH_VAR++))\n"
+        "INDIRECT_VAR=1\n"
+        "printf '%s' \"${!INDIRECT_VAR}\"\n"
+        "PRESENT_VAR=1\n"
+        "[[ -v PRESENT_VAR ]]\n",
+        encoding="utf-8")
+    assert [n for _, n in _dc.shell_write_only(probe / "w.sh")] == [
+        "DEAD_VAR", "COMMENT_ONLY", "LITERAL_ONLY"], \
         f".sh 只写不读没扫对：{_dc.shell_write_only(probe / 'w.sh')}"
     (probe / "e.sh").write_text(
         "#!/bin/sh\nEVAL_VAR=1\neval \"$(sed -n '1p' x)\"\n", encoding="utf-8")
