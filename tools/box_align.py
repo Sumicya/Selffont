@@ -144,7 +144,7 @@ def main() -> int:
         return 0
     if args.chars and args.master and args.ours:
         with TTFont(str(args.master), lazy=True) as fm, TTFont(str(args.ours), lazy=True) as fo:
-            cms, co = fm.getBestCmap(), fo.getBestCmap()
+            co = fo.getBestCmap()
             for ch in args.chars:
                 cp = ord(ch)
                 if cp not in table or cp not in co:
@@ -152,7 +152,7 @@ def main() -> int:
                 g = fo["glyf"][co[cp]]
                 g.recalcBounds(fo["glyf"])
                 box = (g.xMin, g.yMin, g.xMax, g.yMax)
-                sx, sy, (tx, ty) = factors(box, table[cp])
+                sx, sy, _ = factors(box, table[cp])
                 flag = ""
                 if sx == 1.0 or sy == 1.0:
                     flag = "  ⇐ 该轴不缩放"
