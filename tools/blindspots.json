@@ -58,7 +58,7 @@
     },
     {
       "path": "tools/deadcode.py",
-      "why": "Python 局部变量按 AST 作用域近似分析；Shell 部分只分析大写纯赋值，并识别直接展开、算术引用、${!NAME}、[[ -v NAME ]] 与 declare/typeset -p。含 eval、here-doc 或未闭合引号的脚本整文件保守跳过。",
+      "why": "Python 局部变量按 AST 作用域近似分析；Shell 部分只分析大写纯赋值，并识别直接展开、算术引用、${!NAME}、[[ -v NAME ]]、declare/typeset -p 与 export。含 eval、source、here-doc 或未闭合引号的脚本整文件保守跳过。",
       "limit": "这不是完整 Bash 解析器：文件级引用集不建模函数、子 shell 与 source 的作用域；动态拼接、nameref、特殊内建命令及 heredoc 内容仍需人工或 Shell 专用工具复核。新增 Shell 语法必须配反例夹具并跑完整 CI。"
     }
   ]
