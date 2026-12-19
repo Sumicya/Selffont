@@ -4910,11 +4910,15 @@ def dead_code():
         "        case captured_dead: pass\\n"
         "    def inner():\\n"
         "        nested_only = 1\\n"
-        "        print(nested_only)\\n")
+        "        print(nested_only)\\n"
+        "    closure_value = 1\\n"
+        "    def inner_closure(): print(closure_value)\\n"
+        "    shadow_value = 1\\n"
+        "    def inner_shadow(shadow_value): print(shadow_value)\\n")
     assert _dc.write_only_locals(local_tree) == [
         (2, "annotated"), (6, "dead_left"), (8, "loop_dead"),
         (9, "context_dead"), (11, "error_dead"), (12, "named_dead"),
-        (14, "captured_dead")], \\
+        (14, "captured_dead"), (18, "shadow_value")], \\
         f"局部赋值 AST 判据错误：{_dc.write_only_locals(local_tree)}"
 
     #   环境变量前缀（`A=1 cmd`）不给本文件作用域建变量，读它的是子进程；
