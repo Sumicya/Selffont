@@ -4903,7 +4903,7 @@ def dead_code():
     assert _dc.shell_write_only(probe / "e.sh") == [], \
         "有 eval 的文件仍被判定只写不读：那变量可能被 eval 进来的函数读，删了就是真 bug"
     (probe / "h.sh").write_text(
-        "#!/bin/sh\\nHERE_DOC_VAR=1\\ncat <<'EOF'\\n$HERE_DOC_VAR\\nEOF\\n",
+        "#!/bin/sh\nHERE_DOC_VAR=1\ncat <<'EOF'\n$HERE_DOC_VAR\nEOF\n",
         encoding="utf-8")
     assert _dc.shell_write_only(probe / "h.sh") == [], \\
         "here-doc 的变量展开语义未解析时必须保守跳过整份脚本"
