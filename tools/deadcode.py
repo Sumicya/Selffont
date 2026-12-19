@@ -249,35 +249,127 @@ def _tokens(line: str):
     return out
 
 
+def _local_target_names(target: ast.AST) -> list[ast.Name]:
+    """从赋值目标中提取真正的局部名称；属性与下标本身不是局部变量。"""
+    if isinstance(target, ast.Name):
+        return [target]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [name for item in target.elts for name in _local_target_names(item)]
+    if isinstance(target, ast.Starred):
+        return _local_target_names(target.value)
+    return []
+
+
+class _FunctionLocalUses(ast.NodeVisitor):
+    """只分析当前函数体，避免把嵌套函数/类的局部变量混进外层作用域。"""
+
+    def __init__(self) -> None:
+        self.assigned: dict[str, int] = {}
+        self.reads: set[str] = set()
+
+    def bind(self, target: ast.AST, lineno: int) -> None:
+        for name in _local_target_names(target):
+            self.assigned.setdefault(name.id, lineno)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if isinstance(node.ctx, ast.Load):
+            self.reads.add(node.id)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        for target in node.targets:
+            self.bind(target, node.lineno)
+            if not _local_target_names(target):
+                self.visit(target)
+        self.visit(node.value)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.value is not None:
+            self.bind(node.target, node.lineno)
+        if not _local_target_names(node.target):
+            self.visit(node.target)
+        self.visit(node.annotation)
+        if node.value is not None:
+            self.visit(node.value)
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
+        self.bind(node.target, node.lineno)
+        if isinstance(node.target, ast.Name):
+            self.reads.add(node.target.id)
+        else:
+            self.visit(node.target)
+        self.visit(node.value)
+
+    def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
+        self.bind(node.target, node.lineno)
+        self.visit(node.value)
+
+    def visit_For(self, node: ast.For) -> None:
+        self.bind(node.target, node.lineno)
+        self.visit(node.iter)
+        for stmt in (*node.body, *node.orelse):
+            self.visit(stmt)
+
+    visit_AsyncFor = visit_For
+
+    def visit_With(self, node: ast.With) -> None:
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self.bind(item.optional_vars, node.lineno)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    visit_AsyncWith = visit_With
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if node.name:
+            self.assigned.setdefault(node.name, node.lineno)
+        if node.type is not None:
+            self.visit(node.type)
+        for stmt in node.body:
+            self.visit(stmt)
+
+    def visit_Match(self, node: ast.Match) -> None:
+        self.visit(node.subject)
+        for case in node.cases:
+            pattern = case.pattern
+            for part in ast.walk(pattern):
+                name = None
+                if isinstance(part, ast.MatchAs):
+                    name = part.name
+                elif isinstance(part, ast.MatchStar):
+                    name = part.name
+                elif isinstance(part, ast.MatchMapping):
+                    name = part.rest
+                if name:
+                    self.assigned.setdefault(name, pattern.lineno)
+            if case.guard is not None:
+                self.visit(case.guard)
+            for stmt in case.body:
+                self.visit(stmt)
+
+    # These nodes introduce independent local scopes. Do not count their body
+    # as a read of an outer function's locals.
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        return
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+    visit_ClassDef = visit_FunctionDef
+    visit_Lambda = visit_FunctionDef
+
+
 def write_only_locals(tree: ast.AST) -> list[tuple[int, str]]:
-    """函数内赋值后从未被读的局部名（只写不读）。"""
+    """函数内赋值后从未被读的局部名（覆盖常见 Python 赋值语法）。"""
     bad = []
     for fn in [n for n in ast.walk(tree)
                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
-        assigned: dict[str, int] = {}
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Assign):
-                targets = node.targets
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                targets = [node.target]
-            elif isinstance(node, ast.AugAssign):
-                targets = [node.target]
-            else:
-                continue
-            for tgt in targets:
-                if isinstance(tgt, ast.Name):
-                    assigned.setdefault(tgt.id, node.lineno)
-        reads = set()
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                reads.add(node.id)
-            elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
-                # AugAssign has Store context in the AST but reads the old value.
-                reads.add(node.target.id)
-        for name, lineno in assigned.items():
+        uses = _FunctionLocalUses()
+        for stmt in fn.body:
+            uses.visit(stmt)
+        for name, lineno in uses.assigned.items():
             if name == "_" or name.startswith("_"):
                 continue                            # `_` / `_tmp` 是有意的丢弃
-            if name not in reads:
+            if name not in uses.reads:
                 bad.append((lineno, name))
     return bad
 
