@@ -271,6 +271,18 @@ class _FunctionLocalUses(ast.NodeVisitor):
         for name in _local_target_names(target):
             self.assigned.setdefault(name.id, lineno)
 
+    def visit_target_exprs(self, target: ast.AST) -> None:
+        if isinstance(target, ast.Name):
+            return
+        if isinstance(target, (ast.Tuple, ast.List)):
+            for item in target.elts:
+                self.visit_target_exprs(item)
+            return
+        if isinstance(target, ast.Starred):
+            self.visit_target_exprs(target.value)
+            return
+        self.visit(target)
+
     def visit_Name(self, node: ast.Name) -> None:
         if isinstance(node.ctx, ast.Load):
             self.reads.add(node.id)
@@ -278,15 +290,13 @@ class _FunctionLocalUses(ast.NodeVisitor):
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
             self.bind(target, node.lineno)
-            if not _local_target_names(target):
-                self.visit(target)
+            self.visit_target_exprs(target)
         self.visit(node.value)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         if node.value is not None:
             self.bind(node.target, node.lineno)
-        if not _local_target_names(node.target):
-            self.visit(node.target)
+        self.visit_target_exprs(node.target)
         self.visit(node.annotation)
         if node.value is not None:
             self.visit(node.value)
@@ -296,15 +306,17 @@ class _FunctionLocalUses(ast.NodeVisitor):
         if isinstance(node.target, ast.Name):
             self.reads.add(node.target.id)
         else:
-            self.visit(node.target)
+            self.visit_target_exprs(node.target)
         self.visit(node.value)
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         self.bind(node.target, node.lineno)
+        self.visit_target_exprs(node.target)
         self.visit(node.value)
 
     def visit_For(self, node: ast.For) -> None:
         self.bind(node.target, node.lineno)
+        self.visit_target_exprs(node.target)
         self.visit(node.iter)
         for stmt in (*node.body, *node.orelse):
             self.visit(stmt)
@@ -316,6 +328,7 @@ class _FunctionLocalUses(ast.NodeVisitor):
             self.visit(item.context_expr)
             if item.optional_vars is not None:
                 self.bind(item.optional_vars, node.lineno)
+                self.visit_target_exprs(item.optional_vars)
         for stmt in node.body:
             self.visit(stmt)
 
