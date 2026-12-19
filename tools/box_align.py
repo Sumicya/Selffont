@@ -143,7 +143,7 @@ def main() -> int:
             print(f"  不缩放 {chr(cp)} 轴{axis} 目标/现值 {ratio:.3f}")
         return 0
     if args.chars and args.master and args.ours:
-        with TTFont(str(args.master), lazy=True) as fm, TTFont(str(args.ours), lazy=True) as fo:
+        with TTFont(str(args.master), lazy=True), TTFont(str(args.ours), lazy=True) as fo:
             co = fo.getBestCmap()
             for ch in args.chars:
                 cp = ord(ch)
