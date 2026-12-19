@@ -602,7 +602,8 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
         `SELFFONT_SCAN_BASE="$TMP" … \\ sh check_garbage.sh` 这类传给子脚本、
         且子脚本确实读取的环境前缀误报成死码（本仓两处实测误报）。
       · 变量名要全大写（`i=` 这种循环变量不管，误报率太高）
-      · 整份文件里 `$NAME` / `${NAME` / `${NAME:` 一次都没出现
+      · 直接展开、算术展开、let、test -v、declare/typeset 查询均计作读取
+      · nameref、eval、source、here-doc 或未闭合引号触发整文件保守跳过
     """
     try:
         text = path.read_text(encoding="utf-8")
