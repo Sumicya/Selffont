@@ -11,7 +11,7 @@
 | 首行 | `# Sumicya 规范`（第 1 行） |
 | 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行，N=154，floor(N/2)） |
 | 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 154 行；文件末尾有换行） |
-| 采样时刻 | 2026-12-19T14:36:00+08:00 |
+| 采样时刻 | 2026-12-20T03:05:07+08:00 |
 | Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
 
 
@@ -68,3 +68,9 @@
 **现行读数**：复核 `Sumicya/selfs` 全部 heads 得到 `arena/a9ad8f17-selfs` 与 `main`，两者均指向 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`；open PR 为 0。该提交时间为 2026-12-19T06:12:39Z，按 §1 取为生效提交。GLOBAL.md blob 为 `b98d984a278933b2b0b725101e91554de1bb10b1`，18,665 B，154 行，首行 `# Sumicya 规范`，第 77 行为上表中行，第 154 行为上表末行；文件末尾有换行。采样时刻 2026-12-19T14:36:00+08:00。
 
 复算：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=2cbbe89a5d7080074ff9e910cfb776ce78cc9be4' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 18665）。
+
+## 更正（2026-12-20：本轮复核，生效指针未变）
+
+本轮重新读取规范仓库全部 heads 与 open PR：`arena/a9ad8f17-selfs`、`main` 仍共同指向 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`，open PR 为 0。生效文件 `GLOBAL.md` blob 仍为 `b98d984a278933b2b0b725101e91554de1bb10b1`，UTF-8 字节数 18,665 B、154 行；首行、floor(N/2) 第 77 行、末行与上表一致，末尾有换行。采样时刻：2026-12-20T03:05:07+08:00。规范内容未变，本轮未修改 GLOBAL.md。
+
+复核：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=2cbbe89a5d7080074ff9e910cfb776ce78cc9be4' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 18665）。
