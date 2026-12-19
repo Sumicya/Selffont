@@ -4935,7 +4935,7 @@ def dead_code():
         (2, "annotated"), (6, "dead_left"), (8, "loop_dead"),
         (9, "context_dead"), (11, "error_dead"), (12, "named_dead"),
         (14, "captured_dead"), (20, "shadow_value"), (22, "comp_shadow"),
-        (26, "global_value"), (30, "nonlocal_value")], \\
+        (26, "global_value"), (30, "nonlocal_value")], \
         f"局部赋值 AST 判据错误：{_dc.write_only_locals(local_tree)}"
 
     #   环境变量前缀（`A=1 cmd`）不给本文件作用域建变量，读它的是子进程；
