@@ -3,7 +3,7 @@
 - `tools/deadcode.py` 的局部只写检测不再只认 `Assign`：覆盖带值 `AnnAssign`、解包赋值、`AugAssign`、`NamedExpr`、`for/async for`、`with/async with`、异常绑定与 `match` 捕获名。
 - 函数体分析按作用域处理嵌套函数闭包、形参遮蔽、类与 lambda；推导式目标单独遮蔽，不会把推导式内部同名变量误算成外层读取。复合赋值目标中的属性/下标表达式仍计入读取。
 - 清理扫描确认的无用绑定（构建器、边界/字形分析、字偶距和诊断脚本）；保留通过闭包实际读取的 `boot_seq`、`latin_cache` 等变量，不以改名下划线掩盖误报。
-- `build.py --check` 增加上述语法形态的反例夹具；完整 CI 尚待本轮最新提交验收，不将旧 run 的通过结果外推到新提交。
+- `build.py --check` 增加上述语法形态的反例夹具，并覆盖 `global/nonlocal` 赋值与读改写；最新 `main` 提交 `6fdc55e6` 的 CI run [50521343319](https://github.com/Sumicya/Selffont/actions/runs/50521343319) 已完整通过：内建自检、母版读取、拉丁侧距/字偶距处理、轮廓碎块清理、出包、解包、产物验收及母版模块上传均 success。行度量实验包按工作流配置跳过。
 
 ## 2026-12-19（二十一）　补齐局部赋值 AST 死码判据；刷新 selfs 生效规范指针
 
