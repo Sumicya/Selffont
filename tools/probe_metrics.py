@@ -242,7 +242,7 @@ def parse_name(raw: bytes) -> dict:
     out = {}
     for i in range(count):
         rec = 6 + i * 12
-        plat, enc, lang, nid, ln, off = struct.unpack_from(">HHHHHH", raw, rec)
+        plat, enc, _, nid, ln, off = struct.unpack_from(">HHHHHH", raw, rec)
         blob = raw[stroff + off:stroff + off + ln]
         if plat == 3 and enc in (1, 10):
             try:
