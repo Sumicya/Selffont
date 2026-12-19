@@ -266,6 +266,8 @@ class _FunctionLocalUses(ast.NodeVisitor):
     def __init__(self) -> None:
         self.assigned: dict[str, int] = {}
         self.reads: set[str] = set()
+        self.global_names: set[str] = set()
+        self.nonlocal_names: set[str] = set()
 
     def bind(self, target: ast.AST, lineno: int) -> None:
         for name in _local_target_names(target):
@@ -361,14 +363,64 @@ class _FunctionLocalUses(ast.NodeVisitor):
             for stmt in case.body:
                 self.visit(stmt)
 
-    # These nodes introduce independent local scopes. Do not count their body
-    # as a read of an outer function's locals.
+    def visit_Global(self, node: ast.Global) -> None:
+        self.global_names.update(node.names)
+
+    def visit_Nonlocal(self, node: ast.Nonlocal) -> None:
+        self.nonlocal_names.update(node.names)
+
+    def _merge_closure_reads(self, nested: "_FunctionLocalUses") -> None:
+        # A nested scope reads an outer local only when the name is not
+        # shadowed by a local/parameter or declared global in that scope.
+        self.reads.update((nested.reads - set(nested.assigned) - nested.global_names)
+                          | nested.nonlocal_names)
+
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        return
+        # Defaults, decorators and annotations execute in the enclosing scope.
+        for expr in (*node.decorator_list, *node.args.defaults, *node.args.kw_defaults):
+            if expr is not None:
+                self.visit(expr)
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            if arg.annotation is not None:
+                self.visit(arg.annotation)
+        for arg in (node.args.vararg, node.args.kwarg):
+            if arg is not None and arg.annotation is not None:
+                self.visit(arg.annotation)
+        if node.returns is not None:
+            self.visit(node.returns)
+
+        nested = _FunctionLocalUses()
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            nested.assigned[arg.arg] = node.lineno
+        for arg in (node.args.vararg, node.args.kwarg):
+            if arg is not None:
+                nested.assigned[arg.arg] = node.lineno
+        for stmt in node.body:
+            nested.visit(stmt)
+        self._merge_closure_reads(nested)
 
     visit_AsyncFunctionDef = visit_FunctionDef
-    visit_ClassDef = visit_FunctionDef
-    visit_Lambda = visit_FunctionDef
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        for expr in (*node.decorator_list, *node.bases, *node.keywords):
+            self.visit(expr)
+        nested = _FunctionLocalUses()
+        for stmt in node.body:
+            nested.visit(stmt)
+        self._merge_closure_reads(nested)
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        for expr in (*node.args.defaults, *node.args.kw_defaults):
+            if expr is not None:
+                self.visit(expr)
+        nested = _FunctionLocalUses()
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+            nested.assigned[arg.arg] = 0
+        for arg in (node.args.vararg, node.args.kwarg):
+            if arg is not None:
+                nested.assigned[arg.arg] = 0
+        nested.visit(node.body)
+        self._merge_closure_reads(nested)
 
 
 def write_only_locals(tree: ast.AST) -> list[tuple[int, str]]:
