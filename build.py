@@ -4907,7 +4907,7 @@ def dead_code():
     (probe / "h.sh").write_text(
         "#!/bin/sh\nHERE_DOC_VAR=1\ncat <<'EOF'\n$HERE_DOC_VAR\nEOF\n",
         encoding="utf-8")
-    assert _dc.shell_write_only(probe / "h.sh") == [], \\
+    assert _dc.shell_write_only(probe / "h.sh") == [], \
         "here-doc 的变量展开语义未解析时必须保守跳过整份脚本"
 
     (probe / "s.sh").write_text(
