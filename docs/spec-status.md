@@ -4,14 +4,14 @@
 | --- | --- |
 | 指针路径 | `selfs/GLOBAL.md` |
 | 实际位置 | **独立仓库 `Sumicya/selfs`，文件 `GLOBAL.md`** |
-| 生效分支 | `main`（已查全部 heads，仅 main；open 规范 PR 为 0） |
-| 提交 | `ca7857f74a4bd02df4073b1d18238f179c2da3fa`（`selfs/main`，PR #17 合并提交） |
-| blob | `508ab71521ea7e241b5632555407e9c9e181cd43` |
-| 字节 | 19,643（`wc -c`） |
+| 生效分支 | `arena/a9ad8f17-selfs`、`main`（两者头均为 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`；open 规范 PR 为 0） |
+| 提交 | `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`（`selfs/arena/a9ad8f17-selfs` 与 `selfs/main` 共同头；2026-12-19T06:12:39Z） |
+| blob | `b98d984a278933b2b0b725101e91554de1bb10b1` |
+| 字节 | 18,665（UTF-8 字节数；本轮复算） |
 | 首行 | `# Sumicya 规范`（第 1 行） |
 | 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行，N=154，floor(N/2)） |
-| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。…新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件；本附录与 §8 的 README、CHANGELOG 要求不适用该仓。`（第 154 行；文件末尾有换行） |
-| 采样时刻 | 2026-12-19T13:27:00+08:00 |
+| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 154 行；文件末尾有换行） |
+| 采样时刻 | 2026-12-19T14:36:00+08:00 |
 | Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
 
 
@@ -59,3 +59,12 @@
 3. §3 复用条款扩为「跨仓同职责的工具、清单格式与检查一并复用」；附录 D 增补 `Sumicya/apk` 只存分片、不适用 README/CHANGELOG 要求（与本仓无关）。
 
 复算：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=ca7857f74a4bd02df4073b1d18238f179c2da3fa' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 19643）。
+
+
+## 更正（2026-12-19：arena 规范分支头前移）
+
+**旧读数**：本文件上一版记录 `ca7857f74a4bd02df4073b1d18238f179c2da3fa`，blob `508ab71521ea7e241b5632555407e9c9e181cd43`，19,643 B，采样 2026-12-19T13:27:00+08:00。
+
+**现行读数**：复核 `Sumicya/selfs` 全部 heads 得到 `arena/a9ad8f17-selfs` 与 `main`，两者均指向 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`；open PR 为 0。该提交时间为 2026-12-19T06:12:39Z，按 §1 取为生效提交。GLOBAL.md blob 为 `b98d984a278933b2b0b725101e91554de1bb10b1`，18,665 B，154 行，首行 `# Sumicya 规范`，第 77 行为上表中行，第 154 行为上表末行；文件末尾有换行。采样时刻 2026-12-19T14:36:00+08:00。
+
+复算：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=2cbbe89a5d7080074ff9e910cfb776ce78cc9be4' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 18665）。
