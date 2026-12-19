@@ -1,3 +1,12 @@
+## 2026-12-17（十八）　保留 GPOS IgnoreMarks 语义；收紧 Firefox 卸载恢复
+
+- **GPOS 语义**：母版 `kern` lookup 使用 `IgnoreMarks`。读取时仅放行该标志，要求所有 `kern` feature lookup 使用同一标志；新增差值 PairPos lookup 继承该标志，使组合标记夹在字母之间时仍按原 lookup 的跳过规则应用。若 lookup 混用标志，或含其他非零 LookupFlag，则 fail closed，不猜测 shaping 结果。
+- **Firefox 所有权**：备份写入失败时不接管；用户原本已将 Firefox 设为调试应用时保留该值；模块未启用 Firefox 桥接时，卸载脚本不会清除用户的 Firefox debug_app；旧版桥接只有在 GeckoView 配置文件存在时才执行无备份清理。用户中途改选其他调试应用时不覆盖；settings 不可读或恢复失败时保留备份。
+- **回归**：新增 IgnoreMarks 增量 lookup flag 继承、混合 flags 拒绝；Firefox 安装/退出与卸载覆盖既有应用、空值、用户改选、预先设为 Firefox、从未启用桥接和旧版残留六种状态。最新 CI 的 46 项自检全部通过。
+- **完整验收**：GitHub Actions run [49981475021](https://github.com/Sumicya/Selffont/actions/runs/49981475021) 全部 build / package / unpack / acceptance / artifact cleanup jobs success；默认实验行度量包 skipped。产物 `build-26.12.17.7.577`（25,876,774 B）。该验证不等同于 Magisk 真机或多 ROM 设备验收。
+- **分支**：基于已合入的 main `cf6e8cfdc75f3550dc97fffff13171e5632cdc43`，follow-up 分支 `refactor/2026-12-17-followup`；未直接改 main、未发布。
+
+
 ## 2026-12-17（十七）　保持 GPOS kern 追加 lookup 的 IgnoreMarks 语义
 
 - **问题边界**：生产母版的 kern lookup 使用 IgnoreMarks。读取器此前允许该标志，但新增的差值 lookup 固定使用 LookupFlag=0；普通字母对测试可通过，组合标记夹在两个 base 字母之间时，原 lookup 会跨过标记，而新增 lookup 不会，导致修正值在这类文本上下文中丢失。
