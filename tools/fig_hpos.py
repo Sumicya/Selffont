@@ -67,12 +67,12 @@ def draw_cell(img: Image.Image, d: ImageDraw.ImageDraw, path: Path, ch: str,
     fpx = max(4, int(round(1000 * ppu)))
     with TTFont(str(path), lazy=True) as f:
         cmap = f.getBestCmap()
-        hmtx, hhea = f["hmtx"], f["hhea"]
+        hmtx = f["hmtx"]
         adv = 1000
         gname = cmap.get(ord(ch))
         if gname:
             adv = hmtx[gname][0]
-        g, _, bb = glyph_box(f, cmap, ch)
+        _, _, bb = glyph_box(f, cmap, ch)
         if show_guides:
             d.rectangle([x0, base - 1000 * ppu, x0 + adv * ppu, base], outline=GREY, width=2)
             for yy in range(int(base - 1000 * ppu), int(base), 14):
@@ -82,7 +82,7 @@ def draw_cell(img: Image.Image, d: ImageDraw.ImageDraw, path: Path, ch: str,
                 d.line([x0 + bb[0] * ppu, base - 16, x0 + bb[0] * ppu, base + 16], fill=RED, width=2)
                 d.line([x0 + bb[2] * ppu, base - 16, x0 + bb[2] * ppu, base + 16], fill=RED, width=2)
         if ghost is not None:
-            with TTFont(str(ghost), lazy=True) as gf:
+            with TTFont(str(ghost), lazy=True):
                 d.text((x0, base), ch, font=ImageFont.truetype(str(ghost), fpx), fill=GHOST, anchor="ls")
         d.text((x0, base), ch, font=ImageFont.truetype(str(path), fpx), fill=colour, anchor="ls")
         if show_guides and bb:
