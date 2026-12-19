@@ -257,19 +257,23 @@ def write_only_locals(tree: ast.AST) -> list[tuple[int, str]]:
         assigned: dict[str, int] = {}
         for node in ast.walk(fn):
             if isinstance(node, ast.Assign):
-                for tgt in node.targets:
-                    if isinstance(tgt, ast.Name):
-                        assigned.setdefault(tgt.id, node.lineno)
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            elif isinstance(node, ast.AugAssign):
+                targets = [node.target]
+            else:
+                continue
+            for tgt in targets:
+                if isinstance(tgt, ast.Name):
+                    assigned.setdefault(tgt.id, node.lineno)
         reads = set()
         for node in ast.walk(fn):
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 reads.add(node.id)
-            elif isinstance(node, ast.Attribute):
-                n = node
-                while isinstance(n, ast.Attribute):
-                    n = n.value
-                if isinstance(n, ast.Name):
-                    reads.add(n.id)
+            elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+                # AugAssign has Store context in the AST but reads the old value.
+                reads.add(node.target.id)
         for name, lineno in assigned.items():
             if name == "_" or name.startswith("_"):
                 continue                            # `_` / `_tmp` 是有意的丢弃
