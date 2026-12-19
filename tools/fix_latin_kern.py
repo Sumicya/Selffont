@@ -139,7 +139,7 @@ def band_gap(pa: dict, pb: dict, adv: float):
     只取共同有墨的带：A 的右上角与 V 的左下角本来就不共处一个高度，不该参与比较。
     """
     gaps = []
-    for y, (al, ar) in pa.items():
+    for y, (_, ar) in pa.items():
         if y in pb:
             bl = pb[y][0] + adv
             gaps.append(bl - ar)
@@ -406,7 +406,7 @@ def main() -> int:
             r = band_gap(band_of[ga], band_of[gb], hmtx[ga][0] + cur)
             if r is None:
                 continue
-            mn, mean, overlap, n = r
+            mn, mean, overlap, _ = r
             pg = point_gap(flat[ga], flat[gb], hmtx[ga][0] + cur)
             if pg is not None:
                 mn = min(mn, pg)
