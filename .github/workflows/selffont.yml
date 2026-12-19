@@ -88,7 +88,7 @@ jobs:
         with:
           name: log-${{ github.run_id }}
           path: build.log
-          retention-days: 2
+          retention-days: 5
           if-no-files-found: error
           overwrite: true
       - name: 确认产物名
