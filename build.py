@@ -5366,11 +5366,11 @@ def workflow_format():
                     f"{path.name}/{job_name}: 一个 job 出了 {sorted(products)} 多类产物，一类都不许多"
         # 工作流名必须等于自己的产物名（`build`↔`build-` 正是这一条）。
         if stem in {p.rstrip("-") for p in artifact_owner}:
-            assert path.name in ARTIFACT_OWNER[f"{stem}-"], \
-                f"{path.name}: 前缀 {stem}- 归 {sorted(ARTIFACT_OWNER[f'{stem}-'])}，不含本文件"
+            assert path.name in artifact_owner[f"{stem}-"], \
+                f"{path.name}: 前缀 {stem}- 归 {sorted(artifact_owner[f'{stem}-'])}，不含本文件"
         else:
-            owned = [p for p, ws in ARTIFACT_OWNER.items() if path.name in ws and p != "log-"]
-            assert owned, f"{path.name}: 这件工作流一件属于自己的产物都没有（{sorted(ARTIFACT_OWNER)}）"
+            owned = [p for p, ws in artifact_owner.items() if path.name in ws and p != "log-"]
+            assert owned, f"{path.name}: 这件工作流一件属于自己的产物都没有（{sorted(artifact_owner)}）"
             assert len(owned) == 1, f"{path.name}: 它名下有 {owned} 多个前缀，一条工作流只许一类产物"
 
         # 8b. 母版产物的名字与保留期（按主人口径）：名字是 `build-<版本>`，保留期 5 天。
