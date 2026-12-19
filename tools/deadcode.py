@@ -258,7 +258,7 @@ def write_only_locals(tree: ast.AST) -> list[tuple[int, str]]:
         for node in ast.walk(fn):
             if isinstance(node, ast.Assign):
                 targets = node.targets
-            elif isinstance(node, ast.AnnAssign):
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
                 targets = [node.target]
             elif isinstance(node, ast.AugAssign):
                 targets = [node.target]
