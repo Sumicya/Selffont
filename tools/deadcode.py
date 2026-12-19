@@ -272,6 +272,8 @@ class _FunctionLocalUses(ast.NodeVisitor):
 
     def bind(self, target: ast.AST, lineno: int) -> None:
         for name in _local_target_names(target):
+            if name.id in self.global_names or name.id in self.nonlocal_names:
+                continue
             self.assigned.setdefault(name.id, lineno)
 
     def visit_target_exprs(self, target: ast.AST) -> None:
@@ -398,8 +400,7 @@ class _FunctionLocalUses(ast.NodeVisitor):
     def _merge_closure_reads(self, nested: "_FunctionLocalUses") -> None:
         # A nested scope reads an outer local only when the name is not
         # shadowed by a local/parameter or declared global in that scope.
-        self.reads.update((nested.reads - set(nested.assigned) - nested.global_names)
-                          | nested.nonlocal_names)
+        self.reads.update(nested.reads - set(nested.assigned) - nested.global_names)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         # Defaults, decorators and annotations execute in the enclosing scope.
