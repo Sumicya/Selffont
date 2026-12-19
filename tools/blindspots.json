@@ -36,7 +36,7 @@
     },
     {
       "path": "module",
-      "why": "模块安装入口实现 Magisk / KernelSU 通用钩子；开机守卫按 boot_id 去重模块脚本与 post-fs-data.d 手工副本，停用标记写入模块目录。Firefox GeckoView 调试应用与既有配置均有外置备份、内容所有权校验和条件恢复；损坏/失败保留备份，不猜测用户状态。Shell 夹具与 CI 覆盖接管、恢复、用户改写、失败重试及旧版兼容路径。",
+      "why": "模块安装入口实现 Magisk / KernelSU 通用钩子；开机守卫按 boot_id 去重模块脚本与 post-fs-data.d 手工副本，停用标记写入模块目录。Firefox GeckoView 调试应用与既有配置均有外置备份、内容所有权校验和条件恢复；旧版配置仅以模板逐字节匹配作为删除证据；缺少 debug_app 备份时保留当前选择；损坏/失败保留备份，不猜测用户状态。Shell 夹具与 CI 覆盖接管、恢复、用户改写、失败重试及旧版兼容路径。",
       "limit": "Magisk 运行时尚无真机验收；纯 AOSP 字体配置发现与非 KernelSU 挂载路径仍待设备验证。Shell 脚本只做有限静态分析，manager 生命周期、属性服务行为、mktemp/cmp 在目标 ROM 的可用性及卸载钩子实际执行仍需实机复核。"
     },
     {

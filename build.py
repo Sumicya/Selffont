@@ -2733,7 +2733,8 @@ def firefox_debug_app_lifecycle():
             "for arg in \"$@\"; do last=$arg; done; "
             "printf '%s\n' \"$last\" > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  clear-debug-app) [ \"$SELFFONT_TEST_AM_FAIL\" != 1 ] || exit 1; "
-            "[ \"$SELFFONT_TEST_AM_NOOP\" != 1 ] || exit 0; "            ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
+            "[ \"$SELFFONT_TEST_AM_NOOP\" != 1 ] || exit 0; "
+            ": > \"$SELFFONT_TEST_DEBUG_APP\" ;;\n"
             "  *) exit 2 ;;\n"
             "esac\n", encoding="utf-8")
         am.chmod(0o755)
@@ -2748,7 +2749,8 @@ def firefox_debug_app_lifecycle():
             "SELFFONT_TEST_DEBUG_APP": str(state),
             "SELFFONT_TEST_SETTINGS_FAIL": "0",
             "SELFFONT_TEST_AM_FAIL": "0",
-            "SELFFONT_TEST_AM_NOOP": "0",        }
+            "SELFFONT_TEST_AM_NOOP": "0",
+        }
 
         state.write_text("com.example.debugger\n", encoding="utf-8")
         env["SELFFONT_TEST_SETTINGS_FAIL"] = "1"
@@ -2800,14 +2802,16 @@ def firefox_debug_app_lifecycle():
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert state.read_text().strip() == "org.mozilla.firefox", "未启用桥接却清除了用户调试应用"
 
-        # 旧版桥接没有备份文件时，现存 GeckoView 配置是唯一的所有权证据。
+        # 旧版模板能证明配置归模块，但没有调试应用备份就不能推断原 debug_app。
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
-        (data_dir / "org.mozilla.firefox-geckoview-config.yaml").write_text(
+        legacy_config = data_dir / "org.mozilla.firefox-geckoview-config.yaml"
+        legacy_config.write_text(
             (ROOT / "module/geckoview-config.yaml").read_text(encoding="utf-8"),
             encoding="utf-8")
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
-        assert not state.read_text().strip(), "旧版桥接卸载后残留 Firefox 调试应用"
+        assert state.read_text().strip() == "org.mozilla.firefox", "旧版无备份时误清除了未知调试应用"
+        assert not legacy_config.exists(), "旧版 Selffont 配置未清理"
 
         # 旧版无所有权记录且配置不是 Selffont 模板：不得仅凭文件存在清除用户调试应用。
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
@@ -2831,6 +2835,18 @@ def firefox_debug_app_lifecycle():
         removed = sh([str(uninstall)], env)
         assert removed.returncode == 0, removed.stdout + removed.stderr
         assert config.read_text(encoding="utf-8") == original_config, "卸载未逐字节恢复用户原 GeckoView 配置"
+
+        # 用户原本已选择 Firefox 且有自定义配置：配置存在不等于 Selffont 拥有 debug_app。
+        user_config = "prefs:\n  user.existing.preference: true\n"
+        config.write_text(user_config, encoding="utf-8")
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        installed = sh([str(script), "install"], env)
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+        assert backup.read_text().strip() == "org.mozilla.firefox"
+        removed = sh([str(uninstall)], env)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert state.read_text().strip() == "org.mozilla.firefox", "用户原本的 Firefox 调试应用被清除"
+        assert config.read_text(encoding="utf-8") == user_config, "用户原有 GeckoView 配置未恢复"
 
         # 安装后用户改写配置：卸载不能覆盖，原始备份必须保留。
         config.unlink()
@@ -2862,6 +2878,7 @@ def firefox_debug_app_lifecycle():
         assert malformed.returncode == 0
         assert state.read_text().strip() == "org.mozilla.firefox"
         assert backup.exists(), "非法备份被当作有效调试应用恢复"
+
         # Android am 恢复失败时保留备份，重试可完成恢复。
         backup.write_text("com.example.debugger\n", encoding="utf-8")
         state.write_text("org.mozilla.firefox\n", encoding="utf-8")
@@ -2873,6 +2890,18 @@ def firefox_debug_app_lifecycle():
         env["SELFFONT_TEST_AM_FAIL"] = "0"
         restored = sh([str(script), "remove"], env)
         assert restored.returncode == 0, restored.stdout + restored.stderr
+        assert state.read_text().strip() == "com.example.debugger"
+        assert not backup.exists()
+
+        # settings 返回无法解析的值时，不能把它误判成用户改选并丢弃备份。
+        backup.write_text("com.example.debugger\n", encoding="utf-8")
+        state.write_text("not a package\n", encoding="utf-8")
+        invalid_current = sh([str(script), "remove"], env)
+        assert invalid_current.returncode == 0
+        assert backup.exists(), "无法解析的当前调试应用导致恢复备份丢失"
+        state.write_text("org.mozilla.firefox\n", encoding="utf-8")
+        verified_restore = sh([str(script), "remove"], env)
+        assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
         assert state.read_text().strip() == "com.example.debugger"
         assert not backup.exists()
 
@@ -2903,6 +2932,7 @@ def firefox_debug_app_lifecycle():
         assert verified_restore.returncode == 0, verified_restore.stdout + verified_restore.stderr
         assert state.read_text().strip() == "com.example.debugger"
         assert not backup.exists()
+
 
 # ---------------------------------------------------------------- 端到端构建 + 自由化 + 信任边界
 

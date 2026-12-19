@@ -65,9 +65,7 @@ case "${1:-install}" in
             case "$_previous" in
                 ''|null) _previous=__SELFFONT_NONE__ ;;
                 "$PKG")
-                    # 若 GeckoView 配置已存在，这是旧版 Selffont 接管的残留；
-                    # 若配置不存在，则 Firefox 可能是用户原本的调试应用，必须保留。
-                    [ -f "$CONFIG" ] && _previous=__SELFFONT_NONE__
+                    # 无历史备份时无法区分用户原选项与旧版接管；保留 Firefox 原值。
                     ;;
             esac
             mkdir -p "${DEBUG_APP_BACKUP%/*}" ||
@@ -84,7 +82,13 @@ case "${1:-install}" in
                 die "无法读取调试应用备份；拒绝接管"
             case "$_previous" in
                 __SELFFONT_NONE__) ;;
-                *) printf '%s\n' "$_previous" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+        # 首次接入时备份用户原有 GeckoView 配置；升级时只允许覆盖我们上次写入的版本。
+                *[!A-Za-z0-9_.]*|.*|*.|*..*)
+                    die "调试应用备份格式无效；拒绝接管" ;;
+                *.*) ;;
+                *) die "调试应用备份不是完整包名；拒绝接管" ;;
+            esac
+        fi
+        # 首次接入时备份用户原有 GeckoView 配置；升级时只允许覆盖我们上次写入的版本。
         if [ ! -f "$CONFIG_STATE" ]; then
             if [ -d "$CONFIG_STATE_DIR" ] && [ -n "$(ls -A "$CONFIG_STATE_DIR" 2>/dev/null)" ]; then
                 die "GeckoView 备份目录有未完成状态；拒绝覆盖未知配置"
@@ -231,425 +235,54 @@ case "${1:-install}" in
                             _keep_backup=1
                             ;;
                         *)
-                            if ! printf '%s\n' "$_previous" | grep -Eq '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+                    esac
-                fi
-            elif [ "$_legacy_bridge" = 1 ]; then
-                # 旧版安装没有备份文件；只有配置与旧版模板完全一致才证明桥接所有权。
-                am clear-debug-app 2>/dev/null ||
-                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
-            else
-                echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
-            fi
-        else
-            echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
-        fi
-        [ "$_keep_backup" = 0 ] && rm -f "$DEBUG_APP_BACKUP"
-        [ "$_keep_config_backup" = 0 ] || echo "GeckoView 原配置备份保留在 $CONFIG_STATE_DIR"
-        echo "已退出火狐接入，重启火狐后恢复它自己的名单。"
-        ;;
-    status)
-        if [ -f "$CONFIG" ]; then
-            echo "配置：在（$CONFIG，$(count_names "$CONFIG") 条字体名单）"
-            echo "网页自带字体：$(grep -q 'use_document_fonts: 0' "$CONFIG" && echo '被压掉' || echo '保留')"
-        else
-            echo "配置：不在（火狐用 Gecko 自带名单）"
-        fi
-        _dbg=$(settings get global debug_app 2>/dev/null)
-        echo "调试应用：${_dbg:-（读不到，可能需要 root）}"
-        ;;
-    *) echo '用法：firefox.sh [install|remove|status]' >&2; exit 2 ;;
-esac
- ||
-                    die "调试应用备份格式无效；拒绝接管" ;;
-            esac
-        fi
-        # 首次接入时备份用户原有 GeckoView 配置；升级时只允许覆盖我们上次写入的版本。
-        if [ ! -f "$CONFIG_STATE" ]; then
-            if [ -d "$CONFIG_STATE_DIR" ] && [ -n "$(ls -A "$CONFIG_STATE_DIR" 2>/dev/null)" ]; then
-                die "GeckoView 备份目录有未完成状态；拒绝覆盖未知配置"
-            fi
-            mkdir -p "$CONFIG_STATE_DIR" || die "无法创建 GeckoView 备份目录"
-            if [ -f "$CONFIG" ]; then
-                _original_tmp=$(temp_file "$CONFIG_ORIGINAL") || die "无法创建原 GeckoView 配置临时备份"
-                cp -p "$CONFIG" "$_original_tmp" ||
-                    die "无法备份原 GeckoView 配置；拒绝覆盖"
-                mv -f "$_original_tmp" "$CONFIG_ORIGINAL" ||
-                    die "无法提交原 GeckoView 配置备份；拒绝覆盖"
-                _config_state=present
-            elif [ -e "$CONFIG" ]; then
-                die "原 GeckoView 配置不是普通文件；拒绝覆盖"
-            else
-                _config_state=absent
-            fi
-            _state_tmp=$(temp_file "$CONFIG_STATE") || die "无法创建 GeckoView 状态临时文件"
-            printf '%s\n' "$_config_state" > "$_state_tmp" ||
-                die "无法写入 GeckoView 备份状态"
-            mv -f "$_state_tmp" "$CONFIG_STATE" ||
-                die "无法提交 GeckoView 备份状态"
-        else
-            _config_state=$(cat "$CONFIG_STATE" 2>/dev/null) ||
-                die "无法读取 GeckoView 备份状态"
-            case "$_config_state" in
-                present) [ -f "$CONFIG_ORIGINAL" ] || die "原 GeckoView 配置备份缺失" ;;
-                absent) [ ! -e "$CONFIG_ORIGINAL" ] || die "GeckoView 备份状态冲突" ;;
-                *) die "GeckoView 备份状态无效" ;;
-            esac
-            [ -f "$CONFIG_INSTALLED" ] && [ -f "$CONFIG" ] &&
-                cmp -s "$CONFIG" "$CONFIG_INSTALLED" ||
-                die "GeckoView 配置已被外部修改或删除；拒绝覆盖用户状态"
-        fi
-        # 先生成并记录本次内容，再原子替换；中断时不会留下半份 YAML。
-        tmp=$(temp_file "$CONFIG") || die "无法创建 GeckoView 配置临时文件"
-        sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
-            "$TEMPLATE" > "$tmp" || { rm -f "$tmp"; die "写 $tmp 失败"; }
-        _installed_tmp=$(temp_file "$CONFIG_INSTALLED") || { rm -f "$tmp"; die "无法创建 GeckoView 接入记录临时文件"; }
-        cp "$tmp" "$_installed_tmp" ||
-            { rm -f "$tmp" "$_installed_tmp"; die "无法记录 GeckoView 接入配置"; }
-        mv -f "$_installed_tmp" "$CONFIG_INSTALLED" ||
-            { rm -f "$tmp" "$_installed_tmp"; die "无法提交 GeckoView 接入记录"; }
-        mv -f "$tmp" "$CONFIG" || die "改名到 $CONFIG 失败"
-        chmod 644 "$CONFIG" 2>/dev/null
-        _n=$(count_names "$CONFIG")
-        [ "$_n" -gt 0 ] || die "写出来的配置里没有 font.name-list（模板坏了）"
-        am set-debug-app --persistent "$PKG" 2>/dev/null ||
-            echo "!!! am set-debug-app 失败：火狐不是 debuggable 时读不到这份配置"
-        echo "已接入火狐：$CONFIG（$_n 条字体名单）"
-        echo "  网页自带字体：$([ "$KEEP_WEB_FONTS" = 1 ] && echo '保留（站点 webfont 优先）' || echo '压掉（全站用本字体，图标字体可能异常）')"
-        echo "  验证：强行停止火狐再打开，然后"
-        echo "        logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'debug configuration'"
-        echo "        应看到 'Adding debug configuration from: $CONFIG'"
-        echo "  退出：sh $0 remove"
-        ;;
-    remove)
-        _keep_config_backup=0
-        _legacy_bridge=0
-        if [ -f "$CONFIG_STATE" ]; then
-            _config_state=$(cat "$CONFIG_STATE" 2>/dev/null) || _config_state=invalid
-            if [ -f "$CONFIG" ] && [ -f "$CONFIG_INSTALLED" ] &&
-                cmp -s "$CONFIG" "$CONFIG_INSTALLED"; then
-                case "$_config_state" in
-                    present)
-                        _restore_tmp=$(temp_file "$CONFIG") || _restore_tmp=""
-                        if [ -n "$_restore_tmp" ] && cp -p "$CONFIG_ORIGINAL" "$_restore_tmp" &&
-                            mv -f "$_restore_tmp" "$CONFIG"; then
-                            rm -f "$CONFIG_STATE" "$CONFIG_ORIGINAL" "$CONFIG_INSTALLED"
-                            rmdir "$CONFIG_STATE_DIR" 2>/dev/null
-                        else
-                            echo "!!! 无法恢复原 GeckoView 配置；保留备份供手动恢复。"
-                            [ -n "$_restore_tmp" ] && rm -f "$_restore_tmp"
-                            _keep_config_backup=1
-                        fi
-                        ;;
-                    absent)
-                        if rm -f "$CONFIG"; then
-                            rm -f "$CONFIG_STATE" "$CONFIG_ORIGINAL" "$CONFIG_INSTALLED"
-                            rmdir "$CONFIG_STATE_DIR" 2>/dev/null
-                        else
-                            echo "!!! 无法删除 Selffont GeckoView 配置；保留备份供重试。"
-                            _keep_config_backup=1
-                        fi
-                        ;;
-                    *)
-                        echo "!!! GeckoView 备份状态无效；保留配置与备份。"
-                        _keep_config_backup=1
-                        ;;
-                esac
-            else
-                echo "GeckoView 配置已被用户修改/删除或验收记录缺失；不覆盖，保留原配置备份。"
-                _keep_config_backup=1
-            fi
-        elif [ -f "$CONFIG" ]; then
-            # 旧版安装没有所有权记录：仅删除与当前模板完全一致的配置。
-            _expected=$(temp_file "$CONFIG") || _expected=""
-            if sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
-                "$TEMPLATE" > "$_expected" && cmp -s "$CONFIG" "$_expected"; then
-                rm -f "$CONFIG"
-                _legacy_bridge=1
-            else
-                echo "旧版 GeckoView 配置与模板不一致；保留，避免删除用户配置。"
-            fi
-            rm -f "$_expected"
-        fi
-        _current=$(settings get global debug_app 2>/dev/null || echo '')
-        _keep_backup=0
-        if [ -z "$_current" ]; then
-            echo "!!! 无法读取当前 debug_app；保留备份供手动恢复。"
-            _keep_backup=1
-        elif [ "$_current" = "$PKG" ]; then
-            if [ -f "$DEBUG_APP_BACKUP" ]; then
-                if [ ! -s "$DEBUG_APP_BACKUP" ]; then
-                    echo "!!! 调试应用备份为空或损坏；拒绝清空当前调试应用，保留备份。"
-                    _keep_backup=1
-                elif ! _previous=$(cat "$DEBUG_APP_BACKUP" 2>/dev/null); then
-                    echo "!!! 无法读取调试应用备份；拒绝恢复未知值，保留备份。"
-                    _keep_backup=1
-                else
-                    case "$_previous" in
-                        __SELFFONT_NONE__)
-                            if ! am clear-debug-app 2>/dev/null; then
-                                echo "!!! am clear-debug-app 失败；保留备份供重试。"
-                                _keep_backup=1
-                            elif _verify=$(settings get global debug_app 2>/dev/null) &&
-                                [ "$_verify" != "$PKG" ] &&
-                                { [ -z "$_verify" ] || [ "$_verify" = null ]; }; then
-                                :
-                            else
-                                echo "!!! 清除调试应用后状态未确认；保留备份供重试。"
-                                _keep_backup=1
-                            fi
-                            ;;
-                        '')
-                            echo "!!! 调试应用备份内容为空；拒绝清空当前调试应用，保留备份。"
-                            _keep_backup=1
-                            ;;
-                        *)
-                            if ! am set-debug-app --persistent "$_previous" 2>/dev/null; then
-                                echo "!!! 无法恢复原调试应用 $_previous；保留备份供重试。"
-                                _keep_backup=1
-                            elif _verify=$(settings get global debug_app 2>/dev/null) &&
-                                [ "$_verify" = "$_previous" ]; then
-                                :
-                            else
-                                echo "!!! 恢复后的调试应用状态不匹配；保留备份供重试。"
-                                _keep_backup=1
-                            fi
+                            case "$_previous" in
+                                *[!A-Za-z0-9_.]*|.*|*.|*..*)
+                                    echo "!!! 调试应用备份格式无效；拒绝执行恢复，保留备份。"
+                                    _keep_backup=1
+                                    ;;
+                                *.*)
+                                    if ! am set-debug-app --persistent "$_previous" 2>/dev/null; then
+                                        echo "!!! 无法恢复原调试应用 $_previous；保留备份供重试。"
+                                        _keep_backup=1
+                                    elif _verify=$(settings get global debug_app 2>/dev/null) &&
+                                        [ "$_verify" = "$_previous" ]; then
+                                        :
+                                    else
+                                        echo "!!! 恢复后的调试应用状态不匹配；保留备份供重试。"
+                                        _keep_backup=1
+                                    fi
+                                    ;;
+                                *)
+                                    echo "!!! 调试应用备份不是完整包名；拒绝执行恢复，保留备份。"
+                                    _keep_backup=1
+                                    ;;
+                            esac
                             ;;
                     esac
                 fi
             elif [ "$_legacy_bridge" = 1 ]; then
-                # 旧版安装没有备份文件；只有配置与旧版模板完全一致才证明桥接所有权。
-                am clear-debug-app 2>/dev/null ||
-                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
+                # 模板可证明配置归模块，但旧版未备份原调试应用；不得猜测并清除用户选择。
+                echo "旧版桥接没有调试应用备份；保留当前 Firefox 调试应用。"
             else
                 echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
             fi
         else
-            echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
-        fi
-        [ "$_keep_backup" = 0 ] && rm -f "$DEBUG_APP_BACKUP"
-        [ "$_keep_config_backup" = 0 ] || echo "GeckoView 原配置备份保留在 $CONFIG_STATE_DIR"
-        echo "已退出火狐接入，重启火狐后恢复它自己的名单。"
-        ;;
-    status)
-        if [ -f "$CONFIG" ]; then
-            echo "配置：在（$CONFIG，$(count_names "$CONFIG") 条字体名单）"
-            echo "网页自带字体：$(grep -q 'use_document_fonts: 0' "$CONFIG" && echo '被压掉' || echo '保留')"
-        else
-            echo "配置：不在（火狐用 Gecko 自带名单）"
-        fi
-        _dbg=$(settings get global debug_app 2>/dev/null)
-        echo "调试应用：${_dbg:-（读不到，可能需要 root）}"
-        ;;
-    *) echo '用法：firefox.sh [install|remove|status]' >&2; exit 2 ;;
-esac
-; then
-                                echo "!!! 调试应用备份格式无效；拒绝执行恢复，保留备份。"
-                                _keep_backup=1
-                            elif ! am set-debug-app --persistent "$_previous" 2>/dev/null; then
-                                echo "!!! 无法恢复原调试应用 $_previous；保留备份供重试。"
-                                _keep_backup=1
-                            elif _verify=$(settings get global debug_app 2>/dev/null) &&
-                                [ "$_verify" = "$_previous" ]; then
-                                :
-                            else
-                                echo "!!! 恢复后的调试应用状态不匹配；保留备份供重试。"
-                                _keep_backup=1
-                            fi
-                            ;;
-                    esac
-                fi
-            elif [ "$_legacy_bridge" = 1 ]; then
-                # 旧版安装没有备份文件；只有配置与旧版模板完全一致才证明桥接所有权。
-                am clear-debug-app 2>/dev/null ||
-                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
-            else
-                echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
-            fi
-        else
-            echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
-        fi
-        [ "$_keep_backup" = 0 ] && rm -f "$DEBUG_APP_BACKUP"
-        [ "$_keep_config_backup" = 0 ] || echo "GeckoView 原配置备份保留在 $CONFIG_STATE_DIR"
-        echo "已退出火狐接入，重启火狐后恢复它自己的名单。"
-        ;;
-    status)
-        if [ -f "$CONFIG" ]; then
-            echo "配置：在（$CONFIG，$(count_names "$CONFIG") 条字体名单）"
-            echo "网页自带字体：$(grep -q 'use_document_fonts: 0' "$CONFIG" && echo '被压掉' || echo '保留')"
-        else
-            echo "配置：不在（火狐用 Gecko 自带名单）"
-        fi
-        _dbg=$(settings get global debug_app 2>/dev/null)
-        echo "调试应用：${_dbg:-（读不到，可能需要 root）}"
-        ;;
-    *) echo '用法：firefox.sh [install|remove|status]' >&2; exit 2 ;;
-esac
- ||
-                    die "调试应用备份格式无效；拒绝接管" ;;
-            esac
-        fi
-        # 首次接入时备份用户原有 GeckoView 配置；升级时只允许覆盖我们上次写入的版本。
-        if [ ! -f "$CONFIG_STATE" ]; then
-            if [ -d "$CONFIG_STATE_DIR" ] && [ -n "$(ls -A "$CONFIG_STATE_DIR" 2>/dev/null)" ]; then
-                die "GeckoView 备份目录有未完成状态；拒绝覆盖未知配置"
-            fi
-            mkdir -p "$CONFIG_STATE_DIR" || die "无法创建 GeckoView 备份目录"
-            if [ -f "$CONFIG" ]; then
-                _original_tmp=$(temp_file "$CONFIG_ORIGINAL") || die "无法创建原 GeckoView 配置临时备份"
-                cp -p "$CONFIG" "$_original_tmp" ||
-                    die "无法备份原 GeckoView 配置；拒绝覆盖"
-                mv -f "$_original_tmp" "$CONFIG_ORIGINAL" ||
-                    die "无法提交原 GeckoView 配置备份；拒绝覆盖"
-                _config_state=present
-            elif [ -e "$CONFIG" ]; then
-                die "原 GeckoView 配置不是普通文件；拒绝覆盖"
-            else
-                _config_state=absent
-            fi
-            _state_tmp=$(temp_file "$CONFIG_STATE") || die "无法创建 GeckoView 状态临时文件"
-            printf '%s\n' "$_config_state" > "$_state_tmp" ||
-                die "无法写入 GeckoView 备份状态"
-            mv -f "$_state_tmp" "$CONFIG_STATE" ||
-                die "无法提交 GeckoView 备份状态"
-        else
-            _config_state=$(cat "$CONFIG_STATE" 2>/dev/null) ||
-                die "无法读取 GeckoView 备份状态"
-            case "$_config_state" in
-                present) [ -f "$CONFIG_ORIGINAL" ] || die "原 GeckoView 配置备份缺失" ;;
-                absent) [ ! -e "$CONFIG_ORIGINAL" ] || die "GeckoView 备份状态冲突" ;;
-                *) die "GeckoView 备份状态无效" ;;
-            esac
-            [ -f "$CONFIG_INSTALLED" ] && [ -f "$CONFIG" ] &&
-                cmp -s "$CONFIG" "$CONFIG_INSTALLED" ||
-                die "GeckoView 配置已被外部修改或删除；拒绝覆盖用户状态"
-        fi
-        # 先生成并记录本次内容，再原子替换；中断时不会留下半份 YAML。
-        tmp=$(temp_file "$CONFIG") || die "无法创建 GeckoView 配置临时文件"
-        sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
-            "$TEMPLATE" > "$tmp" || { rm -f "$tmp"; die "写 $tmp 失败"; }
-        _installed_tmp=$(temp_file "$CONFIG_INSTALLED") || { rm -f "$tmp"; die "无法创建 GeckoView 接入记录临时文件"; }
-        cp "$tmp" "$_installed_tmp" ||
-            { rm -f "$tmp" "$_installed_tmp"; die "无法记录 GeckoView 接入配置"; }
-        mv -f "$_installed_tmp" "$CONFIG_INSTALLED" ||
-            { rm -f "$tmp" "$_installed_tmp"; die "无法提交 GeckoView 接入记录"; }
-        mv -f "$tmp" "$CONFIG" || die "改名到 $CONFIG 失败"
-        chmod 644 "$CONFIG" 2>/dev/null
-        _n=$(count_names "$CONFIG")
-        [ "$_n" -gt 0 ] || die "写出来的配置里没有 font.name-list（模板坏了）"
-        am set-debug-app --persistent "$PKG" 2>/dev/null ||
-            echo "!!! am set-debug-app 失败：火狐不是 debuggable 时读不到这份配置"
-        echo "已接入火狐：$CONFIG（$_n 条字体名单）"
-        echo "  网页自带字体：$([ "$KEEP_WEB_FONTS" = 1 ] && echo '保留（站点 webfont 优先）' || echo '压掉（全站用本字体，图标字体可能异常）')"
-        echo "  验证：强行停止火狐再打开，然后"
-        echo "        logcat -s GeckoRuntime GeckoDebugConfig | grep -i 'debug configuration'"
-        echo "        应看到 'Adding debug configuration from: $CONFIG'"
-        echo "  退出：sh $0 remove"
-        ;;
-    remove)
-        _keep_config_backup=0
-        _legacy_bridge=0
-        if [ -f "$CONFIG_STATE" ]; then
-            _config_state=$(cat "$CONFIG_STATE" 2>/dev/null) || _config_state=invalid
-            if [ -f "$CONFIG" ] && [ -f "$CONFIG_INSTALLED" ] &&
-                cmp -s "$CONFIG" "$CONFIG_INSTALLED"; then
-                case "$_config_state" in
-                    present)
-                        _restore_tmp=$(temp_file "$CONFIG") || _restore_tmp=""
-                        if [ -n "$_restore_tmp" ] && cp -p "$CONFIG_ORIGINAL" "$_restore_tmp" &&
-                            mv -f "$_restore_tmp" "$CONFIG"; then
-                            rm -f "$CONFIG_STATE" "$CONFIG_ORIGINAL" "$CONFIG_INSTALLED"
-                            rmdir "$CONFIG_STATE_DIR" 2>/dev/null
-                        else
-                            echo "!!! 无法恢复原 GeckoView 配置；保留备份供手动恢复。"
-                            [ -n "$_restore_tmp" ] && rm -f "$_restore_tmp"
-                            _keep_config_backup=1
-                        fi
-                        ;;
-                    absent)
-                        if rm -f "$CONFIG"; then
-                            rm -f "$CONFIG_STATE" "$CONFIG_ORIGINAL" "$CONFIG_INSTALLED"
-                            rmdir "$CONFIG_STATE_DIR" 2>/dev/null
-                        else
-                            echo "!!! 无法删除 Selffont GeckoView 配置；保留备份供重试。"
-                            _keep_config_backup=1
-                        fi
-                        ;;
-                    *)
-                        echo "!!! GeckoView 备份状态无效；保留配置与备份。"
-                        _keep_config_backup=1
-                        ;;
-                esac
-            else
-                echo "GeckoView 配置已被用户修改/删除或验收记录缺失；不覆盖，保留原配置备份。"
-                _keep_config_backup=1
-            fi
-        elif [ -f "$CONFIG" ]; then
-            # 旧版安装没有所有权记录：仅删除与当前模板完全一致的配置。
-            _expected=$(temp_file "$CONFIG") || _expected=""
-            if sed "s/^\(  browser\.display\.use_document_fonts:\).*/\1 $([ "$KEEP_WEB_FONTS" = 1 ] && echo 1 || echo 0)/" \
-                "$TEMPLATE" > "$_expected" && cmp -s "$CONFIG" "$_expected"; then
-                rm -f "$CONFIG"
-                _legacy_bridge=1
-            else
-                echo "旧版 GeckoView 配置与模板不一致；保留，避免删除用户配置。"
-            fi
-            rm -f "$_expected"
-        fi
-        _current=$(settings get global debug_app 2>/dev/null || echo '')
-        _keep_backup=0
-        if [ -z "$_current" ]; then
-            echo "!!! 无法读取当前 debug_app；保留备份供手动恢复。"
-            _keep_backup=1
-        elif [ "$_current" = "$PKG" ]; then
-            if [ -f "$DEBUG_APP_BACKUP" ]; then
-                if [ ! -s "$DEBUG_APP_BACKUP" ]; then
-                    echo "!!! 调试应用备份为空或损坏；拒绝清空当前调试应用，保留备份。"
+            case "$_current" in
+                null)
+                    echo "当前没有调试应用；保留用户当前选择。"
+                    ;;
+                *[!A-Za-z0-9_.]*|.*|*.|*..*)
+                    echo "!!! 当前 debug_app 值无法验证；保留备份供手动恢复。"
                     _keep_backup=1
-                elif ! _previous=$(cat "$DEBUG_APP_BACKUP" 2>/dev/null); then
-                    echo "!!! 无法读取调试应用备份；拒绝恢复未知值，保留备份。"
+                    ;;
+                *.*)
+                    echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
+                    ;;
+                *)
+                    echo "!!! 当前 debug_app 不是完整包名；保留备份供手动恢复。"
                     _keep_backup=1
-                else
-                    case "$_previous" in
-                        __SELFFONT_NONE__)
-                            if ! am clear-debug-app 2>/dev/null; then
-                                echo "!!! am clear-debug-app 失败；保留备份供重试。"
-                                _keep_backup=1
-                            elif _verify=$(settings get global debug_app 2>/dev/null) &&
-                                [ "$_verify" != "$PKG" ] &&
-                                { [ -z "$_verify" ] || [ "$_verify" = null ]; }; then
-                                :
-                            else
-                                echo "!!! 清除调试应用后状态未确认；保留备份供重试。"
-                                _keep_backup=1
-                            fi
-                            ;;
-                        '')
-                            echo "!!! 调试应用备份内容为空；拒绝清空当前调试应用，保留备份。"
-                            _keep_backup=1
-                            ;;
-                        *)
-                            if ! am set-debug-app --persistent "$_previous" 2>/dev/null; then
-                                echo "!!! 无法恢复原调试应用 $_previous；保留备份供重试。"
-                                _keep_backup=1
-                            elif _verify=$(settings get global debug_app 2>/dev/null) &&
-                                [ "$_verify" = "$_previous" ]; then
-                                :
-                            else
-                                echo "!!! 恢复后的调试应用状态不匹配；保留备份供重试。"
-                                _keep_backup=1
-                            fi
-                            ;;
-                    esac
-                fi
-            elif [ "$_legacy_bridge" = 1 ]; then
-                # 旧版安装没有备份文件；只有配置与旧版模板完全一致才证明桥接所有权。
-                am clear-debug-app 2>/dev/null ||
-                    echo "!!! am clear-debug-app 失败（重启后可能还在）"
-            else
-                echo "未发现 Selffont GeckoView 配置或备份，保留现有调试应用。"
-            fi
-        else
-            echo "调试应用已由用户改为 ${_current}，不覆盖用户选择。"
+                    ;;
+            esac
         fi
         [ "$_keep_backup" = 0 ] && rm -f "$DEBUG_APP_BACKUP"
         [ "$_keep_config_backup" = 0 ] || echo "GeckoView 原配置备份保留在 $CONFIG_STATE_DIR"

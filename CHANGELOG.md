@@ -1,6 +1,6 @@
 ## 2026-12-18（十九）　Firefox 状态恢复改为所有权校验与可回滚备份
 
-- **问题边界**：旧卸载逻辑把空的调试应用备份当成「原本无调试应用」，备份损坏时可能误清除用户当前 Firefox；同时无条件删除 GeckoView 配置，会丢失用户安装前已有的配置或覆盖安装后编辑的配置。旧版配置只凭文件存在也不足以证明模块拥有它。
+- **问题边界**：旧卸载逻辑把空的调试应用备份当成「原本无调试应用」，备份损坏时可能误清除用户当前 Firefox；同时无条件删除 GeckoView 配置，会丢失用户安装前已有的配置或覆盖安装后编辑的配置。旧版配置只凭文件存在也不足以证明模块拥有它；只有与 Selffont 模板逐字节匹配才删除旧版配置；没有旧版 debug_app 备份时保留当前调试应用，不推断原值。
 - **调试应用事务**：首次备份改为临时文件 + 原子改名；空/损坏备份 fail closed，不清空当前调试应用。恢复命令执行后重新读取 `settings get global debug_app` 验证结果，命令失败或状态不符时保留备份，允许重试。
 - **GeckoView 配置所有权**：在 `/data/adb/selffont/geckoview` 保存首次配置原件、当前模块写入版本及 `present/absent` 状态。升级前要求当前配置仍与上次写入版本逐字节相同；发现用户编辑/删除即拒绝覆盖。卸载时只在内容仍匹配时恢复原件或删除模块新建的配置；用户后续修改/删除时保留现状和恢复备份。
 - **旧版兼容**：没有所有权记录的旧安装，仅当现存配置与旧版模板生成结果完全相同，才视为桥接所有权；未知配置不会触发调试应用清除。
@@ -15,7 +15,6 @@
 - **回归**：新增 IgnoreMarks 增量 lookup flag 继承、混合 flags 拒绝；Firefox 安装/退出与卸载覆盖既有应用、空值、用户改选、预先设为 Firefox、从未启用桥接和旧版残留六种状态。最新 CI 的 46 项自检全部通过。
 - **完整验收**：GitHub Actions run [49981475021](https://github.com/Sumicya/Selffont/actions/runs/49981475021) 全部 build / package / unpack / acceptance / artifact cleanup jobs success；默认实验行度量包 skipped。产物 `build-26.12.17.7.577`（25,876,774 B）。该验证不等同于 Magisk 真机或多 ROM 设备验收。
 - **分支**：基于已合入的 main `cf6e8cfdc75f3550dc97fffff13171e5632cdc43`，follow-up 分支 `refactor/2026-12-17-followup`；未直接改 main、未发布。
-
 
 ## 2026-12-17（十七）　保持 GPOS kern 追加 lookup 的 IgnoreMarks 语义
 
