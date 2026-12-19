@@ -1,3 +1,9 @@
+## 2026-12-20（死码扫描器：补齐 Python 局部赋值形态）
+
+- `tools/deadcode.py` 的局部只写检测不再只认 `Assign`：覆盖带值 `AnnAssign`、解包赋值、`AugAssign`、`NamedExpr`、`for/async for`、`with/async with`、异常绑定与 `match` 捕获名。
+- 函数体分析不再把嵌套函数、类或 lambda 的局部变量混入外层函数；复合赋值目标中的属性/下标表达式仍计入读取。
+- `build.py --check` 增加上述语法形态的反例夹具；完整 CI 尚待本轮最新提交验收，不将旧 run 的通过结果外推到新提交。
+
 ## 2026-12-19（二十一）　补齐局部赋值 AST 死码判据；刷新 selfs 生效规范指针
 
 - **问题边界**：`tools/deadcode.py:write_only_locals` 原先只收集 `ast.Assign`，遗漏带值的注解赋值（`AnnAssign`）；读取集合只认 `Name(Load)`，把 `AugAssign` 的旧值读取误判为纯写入。两者都会让本地／CI 死码结论失真。
