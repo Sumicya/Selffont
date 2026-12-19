@@ -268,6 +268,7 @@ class _FunctionLocalUses(ast.NodeVisitor):
         self.reads: set[str] = set()
         self.global_names: set[str] = set()
         self.nonlocal_names: set[str] = set()
+        self.shadowed: set[str] = set()
 
     def bind(self, target: ast.AST, lineno: int) -> None:
         for name in _local_target_names(target):
@@ -286,8 +287,33 @@ class _FunctionLocalUses(ast.NodeVisitor):
         self.visit(target)
 
     def visit_Name(self, node: ast.Name) -> None:
-        if isinstance(node.ctx, ast.Load):
+        if isinstance(node.ctx, ast.Load) and node.id not in self.shadowed:
             self.reads.add(node.id)
+
+    def _visit_comprehension(self, node: ast.AST, values: tuple[ast.AST, ...]) -> None:
+        # Comprehension targets live in their own implicit scope. Preserve
+        # outer reads in the first iterable while masking later local bindings.
+        previous = set(self.shadowed)
+        try:
+            generators = node.generators
+            for index, generator in enumerate(generators):
+                self.visit(generator.iter)
+                self.shadowed.update(name.id for name in _local_target_names(generator.target))
+                for condition in generator.ifs:
+                    self.visit(condition)
+            for value in values:
+                self.visit(value)
+        finally:
+            self.shadowed = previous
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        self._visit_comprehension(node, (node.elt,))
+
+    visit_SetComp = visit_ListComp
+    visit_GeneratorExp = visit_ListComp
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        self._visit_comprehension(node, (node.key, node.value))
 
     def visit_Assign(self, node: ast.Assign) -> None:
         for target in node.targets:
