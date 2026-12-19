@@ -562,9 +562,9 @@ def _shell_strip_comments(line: str) -> str:
 def _shell_reads(name: str, body: str) -> bool:
     """识别直接展开、算术上下文、间接展开与 -v/declare 查询。"""
     source = re.sub(r"'[^']*'", "", body, flags=re.S)
-    if re.search(r"\$\{" + name + r"[}:]", source) or re.search(r"\$" + name + r"\b", source):
+    if re.search(r"\$\{" + name + r"(?:[^A-Z0-9_]|$)", source) or re.search(r"\$" + name + r"\b", source):
         return True
-    if re.search(r"\$\{!" + name + r"[}:]", source):
+    if re.search(r"\$\{!" + name + r"(?:[^A-Z0-9_]|$)", source):
         return True
     for arithmetic in re.findall(r"\$\(\((.*?)\)\)|(?<!\$)\(\((.*?)\)\)", source, re.S):
         expression = arithmetic[0] or arithmetic[1]
@@ -601,7 +601,7 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
         if stripped.startswith("#"):
             continue
         code.append((i, line))
-    body = "\n".join(_shell_strip_comments(l) for _, l in code)
+    body = _shell_strip_comments(text)
     # ★ 陷阱：变量可能被**从别处 eval 进来的函数**读（sf-scan.sh 的 GUARD_LOG 就是这样）。
     #   本文件字面上不出现 `$GUARD_LOG`，但它把那函数体 eval 进来后就会被读。
     #   删过一次，sf-scan 立刻静默变成零输出 —— 死码扫描器自己造出真 bug。
