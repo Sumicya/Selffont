@@ -524,12 +524,18 @@ def _shell_mask(stmt: str) -> str:
     return "".join(out)
 
 
-def _shell_strip_comments(line: str) -> str:
+def _shell_strip_comments(text: str) -> str:
     """移除未引用的行尾注释，保留单/双引号内的美元展开。"""
     out = []
     quote = None
     escaped = False
-    for char in line:
+    comment = False
+    for char in text:
+        if comment:
+            if char == "\n":
+                out.append(char)
+                comment = False
+            continue
         if quote == "'":
             out.append(char)
             if char == "'":
@@ -552,8 +558,8 @@ def _shell_strip_comments(line: str) -> str:
         elif char in ("'", '"'):
             quote = char
             out.append(char)
-        elif char == "#" and (not out or out[-1].isspace()):
-            break
+        elif char == "#" and (not out or out[-1].isspace() or out[-1] in ";|&()<>"):
+            comment = True
         else:
             out.append(char)
     return "".join(out)
