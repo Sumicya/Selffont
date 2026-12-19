@@ -1,3 +1,11 @@
+## 2026-12-20（主代码／测试引用隔离与最终流水线验收）
+
+- 死码扫描的模块级主代码引用计数排除 @check 与 @check(register=False) 测试函数正文；新增反例验证测试调用不能替主代码函数背书。测试专用构造器、Shell 辅助和断言函数显式标记为非注册测试辅助函数，内建测试数量不变。
+- 跨文件计数增加工作流 YAML 中显式 build.<symbol> 与 from build import <symbol> 引用，避免误报由工作流调用的 verify_packaged_metrics；工作流控制流与动态引用仍未解析，限制记录在 tools/blindspots.json。
+- 清理未使用的 MODULE_KEYS、DEV_VERSION 与模块级 ARTIFACT_OWNER；ARTIFACT_OWNER 收回 workflow_format 测试作用域。RETIRED_FONT 从闲置常量变为最终包成员名 denylist。
+- 版本流水线 CI run #689、#690、#691、#695 的成功产物分别为 build-26.12.20.5.689、build-26.12.20.6.690、build-26.12.20.7.691、build-26.12.20.8.695；每个第五段均与对应 GITHUB_RUN_NUMBER 一致。最终 run [50526666526](https://github.com/Sumicya/Selffont/actions/runs/50526666526) 的 build 与 cleanup-artifacts 均 success，最终产物成员 45 个、未压缩数据 43,039,081 字节，Actions artifact 25,881,434 字节。
+- 内容哈希未在上述真实构建间保持不变，因此真实 CI 未走 NO_CHANGE 分支；query_ci_version 的相同哈希返回状态、build.py 的退出码 3 和 CLI 捕获路径由内建回归夹具覆盖。中间 CI 曾发现旧四段测试断言、测试引用混算及测试变量残留，均在最终 run 前修正；未将失败 run 记为通过。
+
 ## 2026-12-20（版本取号与 GLOBAL.md 对齐）
 
 - 复核发现旧实现仍按最新 artifact 总序号加一取第五段，并在去号哈希相同时复用旧版本继续上传；当前有效 GLOBAL.md 明确第五段必须等于本次 GITHUB_RUN_NUMBER，内容哈希相同时不出包，生成版本必须保持五段格式。
