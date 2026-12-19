@@ -55,6 +55,11 @@
       "path": "tools/fix_latin_kern.py",
       "why": "唯一 GPOS kern 写入器只读取 FeatureTag=kern 引用的 PairPos Format 1/2 与 ExtensionPos，按 lookup 顺序累加 XAdvance；修正以独立增量 lookup 追加，不改写共享 Class2Record，也不删除其他 feature。只支持 LookupFlag=0 或统一的 IgnoreMarks；追加 lookup 继承该统一标志。混合标志及其他非零标志、非 XAdvance ValueRecord 分量均 fail closed。CI 覆盖 Format 1/2、class 0、多 lookup、ExtensionPos、原 lookup/其他 feature 保留、墨隙恢复、标记跳过语义继承和混合标志拒绝。",
       "limit": "几何判据仍是 10-unit 水平带剖面与顶点距离的组合，不是连续曲线的精确最近点算法；非默认可变轴实例尚未独立验证。IgnoreMarks 以外的非零 LookupFlag 明确拒绝，不近似模拟。"
+    },
+    {
+      "path": "tools/deadcode.py",
+      "why": "Python 局部变量按 AST 作用域近似分析；Shell 部分只分析大写纯赋值，并识别直接展开、算术引用、${!NAME}、[[ -v NAME ]] 与 declare/typeset -p。含 eval、here-doc 或未闭合引号的脚本整文件保守跳过。",
+      "limit": "这不是完整 Bash 解析器：文件级引用集不建模函数、子 shell 与 source 的作用域；动态拼接、nameref、特殊内建命令及 heredoc 内容仍需人工或 Shell 专用工具复核。新增 Shell 语法必须配反例夹具并跑完整 CI。"
     }
   ]
 }
