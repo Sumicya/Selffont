@@ -116,7 +116,7 @@ def main() -> int:
                           f"diff {len(diff)}, diff-subset-of-stray {not extra}", fill=0)
         td.text((pad, 18), "cols per glyph: mother / installed / xor   worst IoU "
                            + " ".join(f"U+{c:04X}={i:.3f}" for c, i in worst), fill=0)
-        for col, (cp, iou) in enumerate(worst):
+        for col, (cp, _) in enumerate(worst):
             for row, fnt in enumerate((fa, fb, None)):
                 m = raster(fa if fnt is None else fnt, cp, args.size) if fnt else None
                 if fnt is None:
