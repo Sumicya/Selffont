@@ -5947,7 +5947,7 @@ def review_marks():
         "提到现存 png 却不内联": marked + "\n见 docs/evidence/2026-11-26-roster-20.png。",
     }
     for label, text in cases.items():
-        bad_ok, bad_problems, _ = mk.check(text)
+        bad_ok, _, _ = mk.check(text)
         assert not bad_ok, f"造假没被抓：{label}"
     # 内联判据不许过拦：给了 ![…](…) 的现存 png 必须放行
     good = marked + "\n![roster-20](docs/evidence/2026-11-26-roster-20.png)"
