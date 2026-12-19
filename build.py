@@ -4894,12 +4894,27 @@ def dead_code():
     #   AugAssign 的 Name.ctx 是 Store，但语义同时读取旧值，不能误报成只写。
     import ast as _ast
     local_tree = _ast.parse(
-        "def local_probe():\n"
-        "    annotated: int = 1\n"
-        "    bare: int\n"
-        "    values = []\n"
-        "    values += [1]\n")
-    assert _dc.write_only_locals(local_tree) == [(2, "annotated")], \
+        "def local_probe():\\n"
+        "    annotated: int = 1\\n"
+        "    bare: int\\n"
+        "    values = []\\n"
+        "    values += [1]\\n"
+        "    dead_left, live_right = (1, 2)\\n"
+        "    print(live_right)\\n"
+        "    for loop_dead in (): pass\\n"
+        "    with open(__file__) as context_dead: pass\\n"
+        "    try: pass\\n"
+        "    except Exception as error_dead: pass\\n"
+        "    (named_dead := 1)\\n"
+        "    match 1:\\n"
+        "        case captured_dead: pass\\n"
+        "    def inner():\\n"
+        "        nested_only = 1\\n"
+        "        print(nested_only)\\n")
+    assert _dc.write_only_locals(local_tree) == [
+        (2, "annotated"), (6, "dead_left"), (8, "loop_dead"),
+        (9, "context_dead"), (11, "error_dead"), (12, "named_dead"),
+        (14, "captured_dead")], \\
         f"局部赋值 AST 判据错误：{_dc.write_only_locals(local_tree)}"
 
     #   环境变量前缀（`A=1 cmd`）不给本文件作用域建变量，读它的是子进程；
