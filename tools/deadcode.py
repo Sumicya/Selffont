@@ -524,6 +524,60 @@ def _shell_mask(stmt: str) -> str:
     return "".join(out)
 
 
+def _shell_strip_comments(line: str) -> str:
+    """移除未引用的行尾注释，保留单/双引号内的美元展开。"""
+    out = []
+    quote = None
+    escaped = False
+    for char in line:
+        if quote == "'":
+            out.append(char)
+            if char == "'":
+                quote = None
+            continue
+        if escaped:
+            out.append(char)
+            escaped = False
+            continue
+        if quote == '"':
+            out.append(char)
+            if char == "\\":
+                escaped = True
+            elif char == '"':
+                quote = None
+            continue
+        if char == "\\":
+            out.append(char)
+            escaped = True
+        elif char in ("'", '"'):
+            quote = char
+            out.append(char)
+        elif char == "#" and (not out or out[-1].isspace()):
+            break
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _shell_reads(name: str, body: str) -> bool:
+    """识别直接展开、算术上下文、间接展开与 -v/declare 查询。"""
+    source = re.sub(r"'[^']*'", "", body, flags=re.S)
+    if re.search(r"\$\{" + name + r"[}:]", source) or re.search(r"\$" + name + r"\b", source):
+        return True
+    if re.search(r"\$\{!" + name + r"[}:]", source):
+        return True
+    for arithmetic in re.findall(r"\$\(\((.*?)\)\)|(?<!\$)\(\((.*?)\)\)", source, re.S):
+        expression = arithmetic[0] or arithmetic[1]
+        if re.search(r"(?<![A-Z0-9_])" + name + r"(?![A-Z0-9_])", expression):
+            return True
+    if re.search(r"(?:\[\[|\[)\s*-v\s+['\"]?" + name +
+                 r"['\"]?\s*(?:\]\]|\])", source):
+        return True
+    if re.search(r"\b(?:declare|typeset)\s+(?:-[^\s]+\s+)*" + name + r"\b", source):
+        return True
+    return False
+
+
 def shell_write_only(path: Path) -> list[tuple[int, str]]:
     """`.sh` 里赋值后从未被读取的变量。
 
@@ -547,7 +601,7 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
         if stripped.startswith("#"):
             continue
         code.append((i, line))
-    body = "\n".join(l for _, l in code)
+    body = "\n".join(_shell_strip_comments(l) for _, l in code)
     # ★ 陷阱：变量可能被**从别处 eval 进来的函数**读（sf-scan.sh 的 GUARD_LOG 就是这样）。
     #   本文件字面上不出现 `$GUARD_LOG`，但它把那函数体 eval 进来后就会被读。
     #   删过一次，sf-scan 立刻静默变成零输出 —— 死码扫描器自己造出真 bug。
@@ -563,7 +617,7 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
             continue                        # 含命令词：环境变量前缀或命令，不是本文件的变量
         for word in words:
             name = word.split("=", 1)[0]
-            if re.search(r"\$\{" + name + r"[}:]|\$" + name + r"\b", body):
+            if _shell_reads(name, body):
                 continue
             bad.append((lineno, name))
     return bad
