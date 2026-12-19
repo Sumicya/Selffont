@@ -4890,6 +4890,18 @@ def dead_code():
     assert _dc.shell_write_only(probe / "e.sh") == [], \
         "有 eval 的文件仍被判定只写不读：那变量可能被 eval 进来的函数读，删了就是真 bug"
 
+    #   AnnAssign 带值时是真赋值；无值注解不是运行时写入。
+    #   AugAssign 的 Name.ctx 是 Store，但语义同时读取旧值，不能误报成只写。
+    import ast as _ast
+    local_tree = _ast.parse(
+        "def local_probe():\n"
+        "    annotated: int = 1\n"
+        "    bare: int\n"
+        "    values = []\n"
+        "    values += [1]\n")
+    assert _dc.write_only_locals(local_tree) == [(2, "annotated")], \
+        f"局部赋值 AST 判据错误：{_dc.write_only_locals(local_tree)}"
+
     #   环境变量前缀（`A=1 cmd`）不给本文件作用域建变量，读它的是子进程；
     #   纯赋值仍必须抓。2026-12-19：本仓 test_check_garbage.sh:16 与
     #   test_sf_app_fonts.sh:23 就是被旧行首正则误报的两处环境前缀。
