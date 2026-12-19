@@ -3142,7 +3142,7 @@ def build_end_to_end():
 
 @check
 def version_stamp():
-    """盖戳：yy.m.d.[当日序号.]总序号，versionCode = 总序号；总序号/日期缺一就拒绝出包。"""
+    """盖戳：yy.m.d.当日序号.总序号，versionCode = 总序号；五段任一缺失都拒绝出包。"""
     prop = (ROOT / "module/module.prop").read_text()
     stamped = stamp_version(prop, "42", day="3", date="26.9.30")
     assert "version=26.9.30.3.42" in stamped and "versionCode=42" in stamped, stamped
@@ -3179,7 +3179,6 @@ def version_stamp():
     except ValueError as error:
         assert "版本号" in str(error), error
     assert default_output(stamped).name == "selffont-26.9.30.3.42.zip"
-    assert default_output(degraded).name == "selffont-26.9.30.42.zip"
     for bad in ("abc", "4 2", "9.", "0"):
         try:
             stamp_version(prop, bad, day="3", date="26.9.30")
