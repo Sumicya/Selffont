@@ -4894,6 +4894,10 @@ def dead_code():
         "printf '%s' \"${!INDIRECT_VAR}\"\n"
         "PRESENT_VAR=1\n"
         "[[ -v PRESENT_VAR ]]\n"
+        "TEST_CMD_VAR=1\n"
+        "test -v TEST_CMD_VAR\n"
+        "LET_CMD_VAR=1\n"
+        "let \"LET_CMD_VAR+=1\"\n"
         "EXPORTED_VAR=1\n"
         "export EXPORTED_VAR\n",
         encoding="utf-8")
@@ -4914,6 +4918,12 @@ def dead_code():
         "#!/bin/sh\nSOURCE_VAR=1\n. ./reader.sh\n", encoding="utf-8")
     assert _dc.shell_write_only(probe / "s.sh") == [], \
         "source 跨文件可能读取当前脚本变量时必须保守跳过"
+
+    (probe / "n.sh").write_text(
+        "#!/bin/bash\nNAMEREF_TARGET=1\ndeclare -n ref=NAMEREF_TARGET\nprintf '%s' \"$ref\"\n",
+        encoding="utf-8")
+    assert _dc.shell_write_only(probe / "n.sh") == [], \
+        "nameref 可间接读取变量，整份脚本必须保守跳过"
 
     #   AnnAssign 带值时是真赋值；无值注解不是运行时写入。
     #   AugAssign 的 Name.ctx 是 Store，但语义同时读取旧值，不能误报成只写。
