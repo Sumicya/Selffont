@@ -4890,6 +4890,26 @@ def dead_code():
     assert _dc.shell_write_only(probe / "e.sh") == [], \
         "有 eval 的文件仍被判定只写不读：那变量可能被 eval 进来的函数读，删了就是真 bug"
 
+    #   环境变量前缀（`A=1 cmd`）不给本文件作用域建变量，读它的是子进程；
+    #   纯赋值仍必须抓。2026-12-19：本仓 test_check_garbage.sh:16 与
+    #   test_sf_app_fonts.sh:23 就是被旧行首正则误报的两处环境前缀。
+    (probe / "env.sh").write_text(
+        "#!/bin/sh\nENV_PREFIX=1 sh -c 'echo hi'\nDEAD_STANDALONE=1\n", encoding="utf-8")
+    assert [n for _, n in _dc.shell_write_only(probe / "env.sh")] == ["DEAD_STANDALONE"], \
+        f"环境变量前缀判据失效：{_dc.shell_write_only(probe / 'env.sh')}"
+
+    #   CI 检出在 /home/runner/work/<仓>/<仓>，绝对路径成员含 `work`；
+    #   跳过判断必须相对仓根，否则 CI 里整仓被跳过、dead_code 恒「0 处死码」。
+    ci_root = probe / "work" / "checkout"
+    (ci_root / "tools").mkdir(parents=True)
+    (ci_root / "tools" / "m.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (ci_root / "work").mkdir()
+    (ci_root / "work" / "gen.py").write_text("VALUE = 1\n", encoding="utf-8")
+    assert any(p.name == "m.py" for p in _dc.iter_py(ci_root)), \
+        "检出路径上方含 work 成员时 .py 被整仓跳过：CI 的 dead_code 恒为 0 处"
+    assert not any(p.name == "gen.py" for p in _dc.iter_py(ci_root)), \
+        "仓根内 work/ 未被排除：构建工作目录会进扫描"
+
     #   `tools/cjk_vf.py` 里 `REJECTS = []  # 每次 build_vf 重置` 这一行，让只被 def 定义、
     #   毫无调用的 `build_vf()`（190 行）在扫描器眼里「出现过两次」，常年零检出；
     (probe / "tail_comment.py").write_text(

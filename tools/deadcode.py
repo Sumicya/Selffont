@@ -39,9 +39,26 @@ SKIP_DIRS = {".venv", "work", "__pycache__", ".git", "out", "dist", "build", ".e
 FUTURE_ONLY = {"annotations"}          # from __future__ import annotations
 
 
+def _skipped(rel: Path, skip: set[str]) -> bool:
+    """相对仓根的路径是否落在排除集。
+
+    ★ 2026-12-19 实测：按 `p.parts`（绝对路径）判成员时，CI 检出路径
+    `/home/runner/work/<仓>/<仓>/…` 含 `work`，整仓源码被全部跳过——
+    `--check` 的 dead_code 在 CI 恒「0 处死码」，本地却报红，两端判据不同源。
+    改按 `relative_to(root)` 判：仓根内 `/work/`、`/build/` 仍排除，
+    仓根**上面**目录叫什么与扫描无关；含 `/` 的条目（module/system）按
+    相对路径前缀生效——单段成员永远匹配不到带斜杠的字符串，那是死条目。
+    """
+    parts = rel.parts
+    if any(part in skip for part in parts):
+        return True
+    posix = rel.as_posix()
+    return any(posix == s or posix.startswith(s + "/") for s in skip if "/" in s)
+
+
 def iter_py(root: Path):
     for p in sorted(root.rglob("*.py")):
-        if any(part in SKIP_DIRS for part in p.parts):
+        if _skipped(p.relative_to(root), SKIP_DIRS):
             continue
         yield p
 
@@ -266,17 +283,70 @@ SH_SKIP_DIRS = {".venv", "work", "__pycache__", ".git", "out", "dist", "build", 
 
 def iter_sh(root: Path):
     for p in sorted(root.rglob("*.sh")):
-        if any(part in SH_SKIP_DIRS for part in p.parts):
+        if _skipped(p.relative_to(root), SH_SKIP_DIRS):
             continue
         yield p
+
+
+def _logical_statements(code: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """把反斜杠续行拼成逻辑语句，返回 (起始行号, 语句)。"""
+    out, buf, start = [], None, 0
+    for lineno, line in code:
+        if buf is None:
+            buf, start = line, lineno
+        else:
+            buf += " " + line
+        if buf.rstrip().endswith("\\"):
+            buf = buf.rstrip()[:-1]
+            continue
+        out.append((start, buf))
+        buf = None
+    if buf is not None:
+        out.append((start, buf))
+    return out
+
+
+def _shell_mask(stmt: str) -> str:
+    """引号段与 `$(...)` 换成 X、截断行尾注释——只为把语句切成词，不参与判死。"""
+    out, i, n = [], 0, len(stmt)
+    while i < n:
+        c = stmt[i]
+        if c == "$" and i + 1 < n and stmt[i + 1] == "(":
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if stmt[i] == "(":
+                    depth += 1
+                elif stmt[i] == ")":
+                    depth -= 1
+                i += 1
+            out.append("X")
+        elif c in "\"'":
+            quote, i = c, i + 1
+            while i < n and stmt[i] != quote:
+                if stmt[i] == "\\":
+                    i += 1
+                i += 1
+            i += 1
+            out.append("X")
+        elif c == "#" and (not out or out[-1].isspace()):
+            break
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def shell_write_only(path: Path) -> list[tuple[int, str]]:
     """`.sh` 里赋值后从未被读取的变量。
 
     判据刻意保守（宁可漏报不许误报）：
-      · 只认行首的 `NAME=...`（不是 `export`、不是 `local` 之外的怪写法）
-      · 变量名要全大写或带下划线前缀（`i=` 这种循环变量不管，误报率太高）
+      · 只认**纯赋值语句**：逻辑语句（含反斜杠续行）遮罩引号与 `$(...)` 后
+        切词，每词都是 `NAME=...` 才算；出现命令、重定向等非赋值词即整句跳过
+        ——那是给子进程的环境变量前缀（`A=1 cmd` 不在本文件作用域里建变量），
+        或者本来就是命令。★ 2026-12-19：旧版按行首正则判，把
+        `SELFFONT_SCAN_BASE="$TMP" … \\ sh check_garbage.sh` 这类传给子脚本、
+        且子脚本确实读取的环境前缀误报成死码（本仓两处实测误报）。
+      · 变量名要全大写（`i=` 这种循环变量不管，误报率太高）
       · 整份文件里 `$NAME` / `${NAME` / `${NAME:` 一次都没出现
     """
     try:
@@ -297,14 +367,17 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
     if re.search(r"^\s*eval\s", body, re.M):
         return []
     bad = []
-    for i, line in code:
-        m = re.match(r"\s*(?:local\s+|export\s+)?([A-Z][A-Z0-9_]*)=([^=].*)?$", line)
-        if not m:
-            continue
-        name = m.group(1)
-        if re.search(r"\$\{" + name + r"[}:]|\$" + name + r"\b", body):
-            continue
-        bad.append((i, name))
+    for lineno, stmt in _logical_statements(code):
+        words = _shell_mask(stmt).split()
+        if words and words[0] in ("local", "export") and len(words) > 1:
+            words = words[1:]
+        if not words or any(not re.match(r"[A-Z][A-Z0-9_]*=", w) for w in words):
+            continue                        # 含命令词：环境变量前缀或命令，不是本文件的变量
+        for word in words:
+            name = word.split("=", 1)[0]
+            if re.search(r"\$\{" + name + r"[}:]|\$" + name + r"\b", body):
+                continue
+            bad.append((lineno, name))
     return bad
 
 
