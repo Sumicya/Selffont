@@ -4893,7 +4893,9 @@ def dead_code():
         "INDIRECT_VAR=1\n"
         "printf '%s' \"${!INDIRECT_VAR}\"\n"
         "PRESENT_VAR=1\n"
-        "[[ -v PRESENT_VAR ]]\n",
+        "[[ -v PRESENT_VAR ]]\n"
+        "EXPORTED_VAR=1\n"
+        "export EXPORTED_VAR\n",
         encoding="utf-8")
     assert [n for _, n in _dc.shell_write_only(probe / "w.sh")] == [
         "DEAD_VAR", "COMMENT_ONLY", "LITERAL_ONLY"], \
@@ -4907,6 +4909,11 @@ def dead_code():
         encoding="utf-8")
     assert _dc.shell_write_only(probe / "h.sh") == [], \\
         "here-doc 的变量展开语义未解析时必须保守跳过整份脚本"
+
+    (probe / "s.sh").write_text(
+        "#!/bin/sh\nSOURCE_VAR=1\n. ./reader.sh\n", encoding="utf-8")
+    assert _dc.shell_write_only(probe / "s.sh") == [], \
+        "source 跨文件可能读取当前脚本变量时必须保守跳过"
 
     #   AnnAssign 带值时是真赋值；无值注解不是运行时写入。
     #   AugAssign 的 Name.ctx 是 Store，但语义同时读取旧值，不能误报成只写。
