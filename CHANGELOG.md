@@ -1,3 +1,11 @@
+## 2026-12-19（二十一）　补齐局部赋值 AST 死码判据；刷新 selfs 生效规范指针
+
+- **问题边界**：`tools/deadcode.py:write_only_locals` 原先只收集 `ast.Assign`，遗漏带值的注解赋值（`AnnAssign`）；读取集合只认 `Name(Load)`，把 `AugAssign` 的旧值读取误判为纯写入。两者都会让本地／CI 死码结论失真。
+- **实现**：收集 `Assign`、带值 `AnnAssign` 与 `AugAssign` 的简单名称目标；无值注解不算运行时赋值；`AugAssign` 目标同时记为读取，保留其读改写语义。未扩大到动态绑定、反射或跨作用域推断。
+- **反例**：`build.py` 的 `dead_code` 检查新增临时 AST 夹具：`annotated: int = 1` 必须报只写，`bare: int` 不得报，`values += [1]` 不得报。`build.py` 行数 5910 → 5922（+12，测试判据与反例）；`tools/deadcode.py` 行数保持 462。
+- **规范指针**：重新查 `Sumicya/selfs` 全部 heads 与 open PR：`arena/a9ad8f17-selfs`、`main` 均指向 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`，open PR 为 0；该提交时间 2026-12-19T06:12:39Z。`GLOBAL.md` blob `b98d984a278933b2b0b725101e91554de1bb10b1`，18,665 B、154 行；采样 2026-12-19T14:36:00+08:00。`docs/spec-status.md` 已追加更正，保留旧读数与历史。
+- **验证状态**：合并前 `main` 的 CI run [50449256598](https://github.com/Sumicya/Selffont/actions/runs/50449256598)（run #639）build 与 cleanup-artifacts 均 success。当前修改触发 run [50455489609](https://github.com/Sumicya/Selffont/actions/runs/50455489609)（run #642）；提交时状态 pending，故本节新增夹具与完整 `build.py --check` 尚未宣称通过。未改字体母版、轮廓、度量、安装逻辑或产物版本。
+
 ## 2026-12-19（二十）　合并五条重构分支；死码扫描路径判据与环境前缀误报修正；规范指针刷新
 
 - **合并范围**：会话分支依次并入 `refactor/2026-12-17-followup`、`refactor/2026-12-17-firefox-safety`、`refactor/2026-12-17-firefox-safety-v2`、`refactor/2026-12-18-firefox-ownership`、`refactor/2026-12-18-firefox-ownership-final`（按基点先后合并，冲突按「迭代取最新」收敛：Firefox 实现与（十九）条目以 ownership-final 为准，GPOS/LookupFlag 以 main 的 289e593..ccaa55c 线为准）。终态树与 `origin/refactor/2026-12-18-firefox-ownership-final` 仅差 followup 的（十八）条目：`git diff origin/refactor/2026-12-18-firefox-ownership-final HEAD --stat` = `CHANGELOG.md | 8 ++++++++`，无冲突标记残留；（十七）分离条目保持 main 原文，不被 followup 改写（历史不删不改，错误更正另起新条）。
