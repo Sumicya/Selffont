@@ -220,7 +220,7 @@ def query_ci_version(content_sha: str) -> tuple[str, str | None, str, bool]:
                 download_artifact(repo, int(newest["id"]), handle.name)
                 prev_sha = content_sha256(handle.name)
         except (RuntimeError, ValueError, OSError, zipfile.BadZipFile) as error:
-            print(f"[取号] 最新产物 {name} 的去号哈希取不到（{error}），不复用，照常涨号",
+            print(f"[取号] 最新产物 {name} 的去号哈希取不到（{error}），不复用，按内容变化处理",
                   file=sys.stderr)
     date, day, total, unchanged = decide_version(today, prev, content_sha, prev_sha, run_number)
     if unchanged:

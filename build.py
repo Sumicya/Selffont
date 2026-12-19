@@ -2,8 +2,8 @@
 """Selffont 打包器：主字体 + 补充字库 → Magisk / KernelSU 模块 zip；python3 build.py --check 跑内建自检。
 
 用法：python3 build.py [--font X] [--base Y] [--output O] [--build N] [--day D] [--date YY.M.D] [--query-ci]
-版本五段 yy.m.d.当日号.总序号，号源是产物内容（去号 sha256；内容不变复用上一号，
-第五段总序号＝本次 GitHub Actions 的 GITHUB_RUN_NUMBER；去号内容未变则不出包）；取不到数就抛，不编数。
+版本五段 yy.m.d.当日号.总序号，号源是产物内容（去号 sha256；内容不变不出包，内容变化才涨第四段，
+第五段总序号＝本次 GitHub Actions 的 GITHUB_RUN_NUMBER）；取不到数就抛，不编数。
 打包器负责主字体改名、空白映射清理、指定符号的边界处理与设备行度量盖章；CI 另执行拉丁／西里尔侧距收缩、
 GPOS kern 墨距修正及 5 个已核实游离碎块清理。正式包 hhea/typo/usWin 对齐 ColorOS 17 SysSans 设备基线
 （hhea 1048/−271、typo 850/−150/200、usWin 1048/271），不是母版原生度量。
@@ -3166,7 +3166,7 @@ def version_stamp():
         raise AssertionError("缺当日序号仍生成了四段版本")
     except ValueError as error:
         assert "当日序号" in str(error), error
-    # 总序号、日期缺一就停：不出非发行包，也不静默编数。
+    # 总序号、当日序号、日期缺一就停：不出非发行包，也不静默编数。
     for kwargs in ({}, {"date": "26.9.30"}, {"build": "42"}, {"build": "42", "date": "26.9.30"}):
         try:
             stamp_version(prop, kwargs.get("build"), day=kwargs.get("day"), date=kwargs.get("date"))
@@ -3201,7 +3201,7 @@ def version_stamp():
 
 @check
 def ci_version_numbering():
-    """取号口径（§13）：号源＝产物内容（去号 sha256），第五段总序号＝本次 GITHUB_RUN_NUMBER，不读运行历史。"""
+    """取号口径（§13）：号源＝产物内容（去号 sha256）；第五段总序号＝本次 GITHUB_RUN_NUMBER，最新有效产物只用于比较内容哈希。"""
     today, yesterday = "26.10.27", "26.10.26"
 
     # —— parse_artifact_version：只认规范产物名，畸形名不编数。 ——
