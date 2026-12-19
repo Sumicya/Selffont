@@ -3,15 +3,17 @@
 | 项 | 值 |
 | --- | --- |
 | 指针路径 | `selfs/GLOBAL.md` |
-| 实际位置 | **独立仓库 `Sumicya/selfs`，文件 `GLOBAL.md`**（不是本仓的 `selfs/` 目录） |
-| 提交 | `2386e8e82c24a3e39f2c4225a5f950a2413c24d2`（`selfs/main`；已核对所有 branches 仅 `main`，open 规范 PR 为 0） |
-| blob | `e9cb261d964362e61de09e1241b045808295aa1f` |
-| 字节 | 18603（`wc -c`） |
+| 实际位置 | **独立仓库 `Sumicya/selfs`，文件 `GLOBAL.md`** |
+| 生效分支 | `main`（已查全部 heads，仅 main；open 规范 PR 为 0） |
+| 提交 | `ca7857f74a4bd02df4073b1d18238f179c2da3fa`（`selfs/main`，PR #17 合并提交） |
+| blob | `508ab71521ea7e241b5632555407e9c9e181cd43` |
+| 字节 | 19,643（`wc -c`） |
 | 首行 | `# Sumicya 规范`（第 1 行） |
-| 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行，N=155，floor(N/2)） |
-| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。`（第 154 行） |
-| 采样时刻 | 2026-12-17T11:53:00+08:00 |
-| 上一读 | `a51b94b8b97ca818e83967fd4884bfb24c172fda`／11773 B（历史采样；本轮生效指针已从 arena 分支合并回 main） |
+| 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行，N=154，floor(N/2)） |
+| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。…新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件；本附录与 §8 的 README、CHANGELOG 要求不适用该仓。`（第 154 行；文件末尾有换行） |
+| 采样时刻 | 2026-12-19T13:27:00+08:00 |
+| Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
+
 
 ## 更正（2026-12-17：规范指针刷新）
 
@@ -34,3 +36,26 @@
 1. 本轮已查 Sumicya/selfs 的全部 heads 与 open PR：仅有 main，open PR 为 0；按 GLOBAL.md §1，当前生效提交为 2386e8e82c24a3e39f2c4225a5f950a2413c24d2，不再沿用历史 a51b94b。
 2. 当前读证：GLOBAL.md blob e9cb261d964362e61de09e1241b045808295aa1f，18,603 B；采样时刻 2026-12-17T11:53:00+08:00。
 3. 复核命令：gh api repos/Sumicya/selfs/branches；gh api 'repos/Sumicya/selfs/pulls?state=open'；gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=2386e8e82c24a3e39f2c4225a5f950a2413c24d2' -H 'Accept: application/vnd.github.raw' | wc -c。
+
+
+## 更正（2026-12-18：生效规范指针刷新）
+
+**旧读数**：2026-12-17 的 `2386e8e82c24a3e39f2c4225a5f950a2413c24d2`，GLOBAL.md blob `e9cb261d964362e61de09e1241b045808295aa1f`，18,603 B。
+
+**现行读数**：复核 `Sumicya/selfs` 全部 branches 仅 `main`，open PR 为 0；最新 heads 提交为 `36f7f46a8cd48729b891dec320ab52d2f51aeadf`（2026-12-17T13:37:25Z）。GLOBAL.md blob `097ad329bb51fe96c6b1522962a1aaf410ea419b`，19,021 B。采样时刻 2026-12-18T20:11:00+08:00。
+
+复算：`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=36f7f46a8cd48729b891dec320ab52d2f51aeadf' -H 'Accept: application/vnd.github.raw' | wc -c`。
+
+
+## 更正（2026-12-19：生效规范指针刷新；§7 工作分支进 main 为常设授权）
+
+**旧读数**：2026-12-18 的 `36f7f46a8cd48729b891dec320ab52d2f51aeadf`，GLOBAL.md blob `097ad329bb51fe96c6b1522962a1aaf410ea419b`，19,021 B；采样 2026-12-18T20:11:00+08:00。本轮开始复核时该读数仍成立（PR #17 合入前）。
+
+**现行读数**：复核 `Sumicya/selfs` 全部 heads 仅 `main`，open PR 为 0；生效提交为 `ca7857f74a4bd02df4073b1d18238f179c2da3fa`（2026-12-19T04:58:32Z，Merge pull request #17 from Sumicya/arena/ed4fda95-selfs）。GLOBAL.md blob `508ab71521ea7e241b5632555407e9c9e181cd43`，19,643 B，154 行；采样时刻 2026-12-19T13:27:00+08:00。旧读数保留作历史。
+
+**本轮生效的实质变更（PR #17，`36f7f46a..ca7857f7`，diff 28 行）**：
+1. §7 新增常设授权「工作分支必须进 main」：验收通过后当轮 `git push origin HEAD:main`；平台禁止直推 main 时从工作分支开 PR 并当轮 `gh pr merge <号> --merge`，不留 open PR；main 期间有新提交则在工作分支 `git merge origin/main` 后重新验收；交付判据 `git merge-base --is-ancestor <工作分支头> origin/main` 退出 0；不逐次审批。原「开/合 PR 默认不做」从 §7 禁做清单中移除。
+2. §6／附录 B 产物保留期统一为 5 天（`retention-days: 5`），废除预览 3 天／母版 5 天分档。
+3. §3 复用条款扩为「跨仓同职责的工具、清单格式与检查一并复用」；附录 D 增补 `Sumicya/apk` 只存分片、不适用 README/CHANGELOG 要求（与本仓无关）。
+
+复算：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=ca7857f74a4bd02df4073b1d18238f179c2da3fa' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 19643）。

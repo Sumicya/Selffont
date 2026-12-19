@@ -1,3 +1,31 @@
+## 2026-12-19（二十）　合并五条重构分支；死码扫描路径判据与环境前缀误报修正；规范指针刷新
+
+- **合并范围**：会话分支依次并入 `refactor/2026-12-17-followup`、`refactor/2026-12-17-firefox-safety`、`refactor/2026-12-17-firefox-safety-v2`、`refactor/2026-12-18-firefox-ownership`、`refactor/2026-12-18-firefox-ownership-final`（按基点先后合并，冲突按「迭代取最新」收敛：Firefox 实现与（十九）条目以 ownership-final 为准，GPOS/LookupFlag 以 main 的 289e593..ccaa55c 线为准）。终态树与 `origin/refactor/2026-12-18-firefox-ownership-final` 仅差 followup 的（十八）条目：`git diff origin/refactor/2026-12-18-firefox-ownership-final HEAD --stat` = `CHANGELOG.md | 8 ++++++++`，无冲突标记残留；（十七）分离条目保持 main 原文，不被 followup 改写（历史不删不改，错误更正另起新条）。
+- **问题边界（dead_code 两端判据不同源）**：`tools/deadcode.py` 的 `SKIP_DIRS`/`SH_SKIP_DIRS` 按绝对路径成员判断，CI 检出路径 `/home/runner/work/<仓>/<仓>/…` 含 `work`，`iter_py`/`iter_sh` 把整仓源码全部跳过——`build.py --check` 的 dead_code 项在 CI 恒为「0 处死码」（空扫描），本地路径无该成员却报红 2 处；CI 侧该检查实际没扫任何文件。
+- **修法①（路径）**：跳过判断改为相对仓根（`p.relative_to(root).parts`，新增 `_skipped`）；仓根内 `/work/`、`/build/` 仍排除，`SH_SKIP_DIRS` 里含斜杠的 `module/system` 按相对路径前缀生效（原按单段成员匹配永远匹配不上，属死条目）。`tools/deadcode.py` 385 → 458 行（`wc -l`，改前 `git show HEAD:tools/deadcode.py | wc -l`，改后 `wc -l < tools/deadcode.py`）。
+- **修法②（判据）**：`.sh` 只写不读改按逻辑语句判定——反斜杠续行先拼接，引号段与 `$(...)` 遮罩后切词，语句含任何非赋值词（命令、重定向）即视为环境变量前缀或命令，不判死码；纯赋值语句仍逐名查 `$NAME`。原报的两处（`tools/test_check_garbage.sh:16 SELFFONT_SCAN_BASE`、`tools/test_sf_app_fonts.sh:23 SELFFONT_MODULES`）实为传给子脚本的环境变量前缀，分别由 `tools/check_garbage.sh:23`、`tools/sf-app-fonts.sh:12` 读取，属误报而非死码；旧版按行首正则逐行判，把跨文件读取当成只写不读。
+- **回归（反例能区分真与假）**：`dead_code` 项新增两枚夹具——`ENV_PREFIX=1 sh -c …` 不得判死码而同文件纯赋值 `DEAD_STANDALONE=1` 仍须抓；把扫描根放进含 `work` 成员的路径（复现 CI 检出布局）后 `.py` 必须被扫到、仓根内 `work/` 仍必须排除。原有 `DEAD_VAR`/`LIVE_VAR`、eval 保守豁免、ast 双计数夹具保持不变，测试只增不减。`build.py` 5890 → 5910 行（`wc -l`，+20 行夹具）。
+- **规范对齐（selfs PR #17 本轮开始后生效）**：`docs/spec-status.md` 刷新至 `ca7857f74a4bd02df4073b1d18238f179c2da3fa`（GLOBAL.md blob `508ab71521ea7e241b5632555407e9c9e181cd43`，19,643 B，154 行，采样 2026-12-19T13:27:00+08:00；heads 仅 main、open 规范 PR 0，复算命令见该文件更正节）。按新 §6／附录 B「产物统一保留 5 天」，`.github/workflows/selffont.yml` 失败日志产物 `retention-days` 2 → 5（`grep -rn retention-days .github/workflows/` 现三处均为 5；build.yml 原本即 5）。按新 §7 常设授权「工作分支必须进 main」，本轮以会话分支开 PR 并当轮 `--merge` 入 main，不留 open PR。
+- **验证状态**：改前基线 `python3 build.py --check` 1 项失败（dead_code：合计 2 处死码）；改后 **46 项全部通过**（`.venv/bin/python build.py --check`，本机 Python 3.11.2／fontTools 4.68.0，2026-12-19T13:2x+08:00）；`python3 tools/deadcode.py` 输出「合计 0 处死码 → 通过」。CI（Python 3.14）以推送后 run 为准，跑完前不宣称；Magisk 真机验收仍未完成。
+
+## 2026-12-18（十九）　Firefox 状态恢复改为所有权校验与可回滚备份
+
+- **问题边界**：旧卸载逻辑把空的调试应用备份当成「原本无调试应用」，备份损坏时可能误清除用户当前 Firefox；同时无条件删除 GeckoView 配置，会丢失用户安装前已有的配置或覆盖安装后编辑的配置。旧版配置只凭文件存在也不足以证明模块拥有它；只有与 Selffont 模板逐字节匹配才删除旧版配置；没有旧版 debug_app 备份时保留当前调试应用，不推断原值。
+- **调试应用事务**：首次备份改为临时文件 + 原子改名；空/损坏备份 fail closed，不清空当前调试应用。恢复命令执行后重新读取 `settings get global debug_app` 验证结果，命令失败或状态不符时保留备份，允许重试。
+- **GeckoView 配置所有权**：在 `/data/adb/selffont/geckoview` 保存首次配置原件、当前模块写入版本及 `present/absent` 状态。升级前要求当前配置仍与上次写入版本逐字节相同；发现用户编辑/删除即拒绝覆盖。卸载时只在内容仍匹配时恢复原件或删除模块新建的配置；用户后续修改/删除时保留现状和恢复备份。
+- **旧版兼容**：没有所有权记录的旧安装，仅当现存配置与旧版模板生成结果完全相同，才视为桥接所有权；未知配置不会触发调试应用清除。
+- **回归**：增加 settings 读取失败、空备份、am 恢复失败后重试、原 GeckoView 配置逐字节恢复、用户后续编辑、升级冲突拒绝、旧版模板精确匹配与未知配置保护等测试。测试覆盖 shell 假命令，不替代 Android 真机行为验证。
+- **验证状态**：前一版 HEAD `92182e731b091476a9048927786b620a70dc760e` 的 CI run [49982675906](https://github.com/Sumicya/Selffont/actions/runs/49982675906) 46 项自检和完整构建验收通过，产物 `build-26.12.17.9.579`（25,876,775 B）；本节新增事务逻辑与回归尚未通过完整 CI，不能沿用旧结果冒充验证。Magisk 真机验收仍未完成。
+- **规范与边界**：按 `Sumicya/selfs` GLOBAL.md §2/§12 记录状态与可证伪回归；保留 `Ponytail Ultra` 的先审调用路径、只处理可证实的所有权问题、不做无依据抽象原则。未改字体算法、母版字节或版本号；未发布。
+
+## 2026-12-17（十八）　保留 GPOS IgnoreMarks 语义；收紧 Firefox 卸载恢复
+
+- **GPOS 语义**：母版 `kern` lookup 使用 `IgnoreMarks`。读取时仅放行该标志，要求所有 `kern` feature lookup 使用同一标志；新增差值 PairPos lookup 继承该标志，使组合标记夹在字母之间时仍按原 lookup 的跳过规则应用。若 lookup 混用标志，或含其他非零 LookupFlag，则 fail closed，不猜测 shaping 结果。
+- **Firefox 所有权**：备份写入失败时不接管；用户原本已将 Firefox 设为调试应用时保留该值；模块未启用 Firefox 桥接时，卸载脚本不会清除用户的 Firefox debug_app；旧版桥接只有在 GeckoView 配置文件存在时才执行无备份清理。用户中途改选其他调试应用时不覆盖；settings 不可读或恢复失败时保留备份。
+- **回归**：新增 IgnoreMarks 增量 lookup flag 继承、混合 flags 拒绝；Firefox 安装/退出与卸载覆盖既有应用、空值、用户改选、预先设为 Firefox、从未启用桥接和旧版残留六种状态。最新 CI 的 46 项自检全部通过。
+- **完整验收**：GitHub Actions run [49981475021](https://github.com/Sumicya/Selffont/actions/runs/49981475021) 全部 build / package / unpack / acceptance / artifact cleanup jobs success；默认实验行度量包 skipped。产物 `build-26.12.17.7.577`（25,876,774 B）。该验证不等同于 Magisk 真机或多 ROM 设备验收。
+- **分支**：基于已合入的 main `cf6e8cfdc75f3550dc97fffff13171e5632cdc43`，follow-up 分支 `refactor/2026-12-17-followup`；未直接改 main、未发布。
+
 ## 2026-12-17（十七）　保持 GPOS kern 追加 lookup 的 IgnoreMarks 语义
 
 - **问题边界**：生产母版的 kern lookup 使用 IgnoreMarks。读取器此前允许该标志，但新增的差值 lookup 固定使用 LookupFlag=0；普通字母对测试可通过，组合标记夹在两个 base 字母之间时，原 lookup 会跨过标记，而新增 lookup 不会，导致修正值在这类文本上下文中丢失。
