@@ -4918,11 +4918,24 @@ def dead_code():
         "    comp_shadow = 1\\n"
         "    [comp_shadow for comp_shadow in ()]\\n"
         "    comp_outer = 1\\n"
-        "    [comp_outer for _item in ()]\\n")
+        "    [comp_outer for _item in ()]\\n"
+        "    global_value = 1\\n"
+        "    def inner_global():\\n"
+        "        global global_value\\n"
+        "        global_value = 2\\n"
+        "    nonlocal_value = 1\\n"
+        "    def inner_nonlocal():\\n"
+        "        nonlocal nonlocal_value\\n"
+        "        nonlocal_value = 2\\n"
+        "    nonlocal_read = 1\\n"
+        "    def inner_nonlocal_read():\\n"
+        "        nonlocal nonlocal_read\\n"
+        "        nonlocal_read += 1\\n")
     assert _dc.write_only_locals(local_tree) == [
         (2, "annotated"), (6, "dead_left"), (8, "loop_dead"),
         (9, "context_dead"), (11, "error_dead"), (12, "named_dead"),
-        (14, "captured_dead"), (20, "shadow_value"), (22, "comp_shadow")], \\
+        (14, "captured_dead"), (20, "shadow_value"), (22, "comp_shadow"),
+        (26, "global_value"), (30, "nonlocal_value")], \\
         f"局部赋值 AST 判据错误：{_dc.write_only_locals(local_tree)}"
 
     #   环境变量前缀（`A=1 cmd`）不给本文件作用域建变量，读它的是子进程；
