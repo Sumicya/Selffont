@@ -524,7 +524,7 @@ def _shell_mask(stmt: str) -> str:
     return "".join(out)
 
 
-def _shell_strip_comments(text: str) -> str:
+def _shell_strip_comments(text: str) -> str | None:
     """移除未引用的行尾注释，保留单/双引号内的美元展开。"""
     out = []
     quote = None
@@ -562,7 +562,7 @@ def _shell_strip_comments(text: str) -> str:
             comment = True
         else:
             out.append(char)
-    return text if quote is not None or escaped else "".join(out)
+    return None if quote is not None or escaped else "".join(out)
 
 
 def _shell_reads(name: str, body: str) -> bool:
@@ -580,6 +580,8 @@ def _shell_reads(name: str, body: str) -> bool:
                  r"['\"]?\s*(?:\]\]|\])", source):
         return True
     if re.search(r"\b(?:declare|typeset)\s+(?:-[^\s]+\s+)*" + name + r"\b", source):
+        return True
+    if re.search(r"\bexport\s+(?:-[^\s]+\s+)*" + name + r"\b", source):
         return True
     return False
 
@@ -608,18 +610,24 @@ def shell_write_only(path: Path) -> list[tuple[int, str]]:
             continue
         code.append((i, line))
     body = _shell_strip_comments(text)
+    if body is None:
+        return []
     # ★ 陷阱：变量可能被**从别处 eval 进来的函数**读（sf-scan.sh 的 GUARD_LOG 就是这样）。
     #   本文件字面上不出现 `$GUARD_LOG`，但它把那函数体 eval 进来后就会被读。
     #   删过一次，sf-scan 立刻静默变成零输出 —— 死码扫描器自己造出真 bug。
     #   保守判据：只要文件里出现 `eval`，就不判「只写不读」（宁可漏报）。
-    if re.search(r"^\s*eval\s", body, re.M):
+    if re.search(r"(?<![A-Za-z0-9_])eval\s", body):
         return []
     if re.search(r"<<-?(?!<)", body):
         return []                            # here-doc 内容的展开/注释语义需完整 shell 解析器
+    if re.search(r"(?m)^\s*(?:source|\.)\s|[;&|]\s*(?:source|\.)\s", body):
+        return []                            # source 会跨文件读取当前脚本的变量
     bad = []
     for lineno, stmt in _logical_statements(code):
         words = _shell_mask(stmt).split()
-        if words and words[0] in ("local", "export") and len(words) > 1:
+        if words and words[0] == "export":
+            continue                        # 导出变量可能被子进程读取
+        if words and words[0] == "local" and len(words) > 1:
             words = words[1:]
         if not words or any(not re.match(r"[A-Z][A-Z0-9_]*=", w) for w in words):
             continue                        # 含命令词：环境变量前缀或命令，不是本文件的变量
