@@ -1,5 +1,5 @@
 {
-  "_comment": "§12 盲区清单：扫描器跑完只说明流程走完，不说明每个文件都审过。三类都不许空，每条 path 必须是真实存在的路径（取证目录 .evidence/.review 不列——它们在干净检出里不存在，列了就是假路径；扫描器对不存在的目录跳过本就是空操作，不构成盲区），why/limit 两栏缺一栏就不合格。校验见 build.py 的 blindspots 检查项。",
+  "_comment": "§12 盲区清单：扫描器跑完只说明流程走完，不说明每个文件都审过。三类都不许空，每条 path 必须是真实存在的路径（取证目录 .evidence/.review 不列——它们在干净检出里不存在，列了就是假路径；扫描器对不存在的目录跳过本就是空操作，不构成盲区），why/limit 两栏缺一栏就不合格。校验见 tools/build.py 的 blindspots 检查项。",
   "_scanned_by": "tools/deadcode.py（只扫 .py 的 AST 与 .sh 的只写变量）",
   "excluded": [
     {
@@ -15,11 +15,11 @@
     {
       "path": "tools/cjk_vf.py",
       "why": "拉丁侧距与字偶距的共享几何度量库；自研汉字 VF 编译已下线，文件仅保留被现行工具调用的侧距目标、轮廓展开与逐行墨迹度量。",
-      "limit": "文件名仍沿用历史名称，容易误读为 VF 编译器；后续若改名，必须同步 kern_measure.py、side_measure.py、master_box.py 与 build.py 的调用，并验证拉丁度量输出不变。"
+      "limit": "文件名仍沿用历史名称，容易误读为 VF 编译器；后续若改名，必须同步 kern_measure.py、side_measure.py、master_box.py 与 tools/build.py 的调用，并验证拉丁度量输出不变。"
     },
     {
       "path": "tools/skia_paths.py",
-      "why": "复刻 Skia 的族选择与 matchStyleCSS3 打分，给 build.py 的 skia_flutter_path 检查项当判据。",
+      "why": "复刻 Skia 的族选择与 matchStyleCSS3 打分，给 tools/build.py 的 skia_flutter_path 检查项当判据。",
       "limit": "它是复刻件，不是 Skia 本身。Skia 换源码（五层顺序或打分规则）时本文件不会自动跟着变；两条变异（并列改取最后、插入点挪回族尾）实测会红，但源码演进这一层没有守卫。"
     }
   ],
@@ -32,7 +32,7 @@
     {
       "path": "fonts.xml",
       "why": "配置模板是数据，不是代码；扫「标识符只出现一次」对它没有意义（同一个字件名必须重复出现）。",
-      "limit": "配置里指向不存在字件的引用，只有 build.py 的引用计数断言能抓；断言之外的语义错误（例如族顺序写错）扫不出来。"
+      "limit": "配置里指向不存在字件的引用，只有 tools/build.py 的引用计数断言能抓；断言之外的语义错误（例如族顺序写错）扫不出来。"
     },
     {
       "path": "module",
@@ -40,9 +40,9 @@
       "limit": "Magisk 运行时尚无真机验收；纯 AOSP 字体配置发现与非 KernelSU 挂载路径仍待设备验证。Shell 脚本只做有限静态分析，manager 生命周期、属性服务行为、mktemp/cmp 在目标 ROM 的可用性及卸载钩子实际执行仍需实机复核。"
     },
     {
-      "path": "build.py",
+      "path": "tools/build.py",
       "why": "退役字体 denylist 已改为显式字面量；验收范围限定在最终包成员、模块描述与许可文件，不再用拆分字符串规避静态审计。打包器继续作为唯一集成入口。",
-      "limit": "build.py 仍整合 CLI、字体变换、模块组装和内建测试；暂不为拆分而拆分。涉及打包语义的修改必须跑完整 --check 与 CI 构建验收。"
+      "limit": "tools/build.py 仍整合 CLI、字体变换、模块组装和内建测试；暂不为拆分而拆分。涉及打包语义的修改必须跑完整 --check 与 CI 构建验收。"
     }
   ],
   "open_questions": [

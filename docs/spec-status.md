@@ -4,14 +4,14 @@
 | --- | --- |
 | 指针路径 | `selfs/GLOBAL.md` |
 | 实际位置 | **独立仓库 `Sumicya/selfs`，文件 `GLOBAL.md`** |
-| 生效分支 | `arena/a9ad8f17-selfs`、`main`（两者头均为 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`；open 规范 PR 为 0） |
-| 提交 | `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`（`selfs/arena/a9ad8f17-selfs` 与 `selfs/main` 共同头；2026-12-19T06:12:39Z） |
-| blob | `b98d984a278933b2b0b725101e91554de1bb10b1` |
-| 字节 | 18,665 B（UTF-8 字节复算；复算命令见下） |
+| 生效分支 | `arena/a9ad8f17-selfs`、`main`（两者头均为 `c80d1b51a634472e9a6bae3eeeffeb455f4fa65f`；open PR 为 0） |
+| 提交 | `c80d1b51a634472e9a6bae3eeeffeb455f4fa65f`（`selfs/arena/a9ad8f17-selfs` 与 `selfs/main` 共同头） |
+| blob | `c6468564cdc21d51420c1ce029a5c8bbe8dffb25` |
+| 字节 | 18,969 B（UTF-8；复算命令见下） |
 | 首行 | `# Sumicya 规范`（第 1 行） |
-| 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行，N=154，floor(N/2)） |
-| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 154 行；文件末尾有换行） |
-| 采样时刻 | 2026-12-20T03:05:07+08:00 |
+| 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行） |
+| 末行 | 空行（第 155 行；文件末尾有换行） |
+| 采样时刻 | 2026-12-20T18:46:00+08:00 |
 | Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
 
 
@@ -21,7 +21,7 @@
 
 **更正**：2026-12-17 复核 `Sumicya/selfs` 全部分支仅 `main`，无 open PR；生效提交现为 `2386e8e82c24a3e39f2c4225a5f950a2413c24d2`，blob `e9cb261d964362e61de09e1241b045808295aa1f`，18,603 B。按 §2 重新采样并更新上表；旧读数保留作历史，不再作为现行规范。
 
-## 更正（§18：黑历史不删，更正另起一条）
+## 更正（历史记录：黑历史不删，更正另起一条）
 
 **旧结论（2026-11-26 早先写入本文件）**：称 `selfs/GLOBAL.md`「从未在任何一次提交里存在过」。
 

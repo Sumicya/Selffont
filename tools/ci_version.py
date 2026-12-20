@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """版本取号（纯标准库，不 import fontTools）。
 
-`build.py` 与 `selffont.yml`／`build.yml` 共用这一份：号源只有一处，规则只有一份实现。
-放在 tools/ 而不是 build.py 里，是因为取号这一步不该依赖 fontTools。
+`tools/build.py` 与合并后的 `build.yml` 两个构建 job 共用这一份：号源只有一处，规则只有一份实现。
+放在 tools/ 而不是打包器模块里，是因为取号这一步不该依赖 fontTools。
 
-号源口径＝GLOBAL.md §13（规范只此一份，冲突以规范为准，2026-12-15 起整份重做）：
+号源口径＝GLOBAL.md 版本规则（规范只此一份，冲突以规范为准，2026-12-15 起整份重做）：
   · 号源是**产物内容**不是运行次数：内容＝去掉本轮写入的号之后当场 `sha256sum`，
     不读接口字段；含号整包不当号源。
   · 与最新去号哈希相同就**重用该号**；不同才涨当日号。构建不可复现则去号内容变、号涨。
@@ -30,12 +30,12 @@ from datetime import date, datetime, timedelta, timezone
 CLOCK = timezone(timedelta(hours=8))   # 版本号里的日期按 UTC+8（否则 CI 在 UTC 下会差一天）
 PROJECT = "selffont"                   # 产物名的项目段：<项目名>-<版本>
 
-# 每条工作流只认**自己**那一类产物当号源。全仓各类产物同名同段，混着读会把两条号源搅在一起：
-# build.yml 出的是 `build-*`，selffont.yml 出的是 `selffont-*`。2026-11-06 之前这里写死
+# 每个构建 job 只认**自己**那一类产物当号源。全仓各类产物同名同段，混着读会把两条号源搅在一起：
+# 合并后由同一工作流的两个 job 分别设置取号通道：母版包为 `build-*`，自研包为 `selffont-*`。此前这里写死
 # `selffont-`，于是母版那条永远找不到锚点——实测踩出来的。
 ARTIFACT_PREFIX = {
     "build.yml": "build-",
-    "selffont.yml": "selffont-",
+    "selffont": "selffont-",
 }
 
 # 去号归一（“去掉本轮写入的号”）：module.prop 的这两行一律归回非发行默认。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Selffont 打包器：主字体 + 补充字库 → Magisk / KernelSU 模块 zip；python3 build.py --check 跑内建自检。
+"""Selffont 打包器：主字体 + 补充字库 → Magisk / KernelSU 模块 zip；python3 tools/build.py --check 跑内建自检。
 
-用法：python3 build.py --check [--only NAME]；正式出包只允许 python3 build.py --query-ci
+用法：python3 tools/build.py --check [--only NAME]；正式出包只允许 python3 tools/build.py --query-ci
 版本五段 yy.m.d.当日号.总序号，号源是产物内容（去号 sha256；内容不变不出包，内容变化才涨第四段，
 第五段总序号＝本次 GitHub Actions 的 GITHUB_RUN_NUMBER）；取不到数就抛，不编数。
 打包器负责主字体改名、空白映射清理、指定符号的边界处理与设备行度量盖章；CI 另执行拉丁／西里尔侧距收缩、
@@ -47,7 +47,7 @@ def check(fn=None, *, register=True):
 
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import skia_paths  # noqa: E402  （复算器：按 Skia 源码的五层顺序判每个码位落到哪个字件）
 
@@ -1228,7 +1228,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
     if query:
         if build_num or day or date:
             raise ValueError("版本号只认一个来源：--query-ci 与 --build/--day/--date 不能混用")
-        # §13 号源＝产物内容：先出**不带号**的包（module.prop 保持非发行默认），去号哈希
+        # 版本规则 号源＝产物内容：先出**不带号**的包（module.prop 保持非发行默认），去号哈希
         # 定下号再回写 module.prop——含号整包不当号源。取数失败直接抛：不编数、不出包。
         prop = base_prop
         query_target = Path(output) if output else None
@@ -1491,7 +1491,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                      carrier=b"")
 
     if query:
-        # §13：去号内容未变时不生成新包；内容变化时第四段递增，第五段取本次 GITHUB_RUN_NUMBER。
+        # 版本规则：去号内容未变时不生成新包；内容变化时第四段递增，第五段取本次 GITHUB_RUN_NUMBER。
         digest = content_sha256(output)
         date, day, build_num, unchanged = query_ci_version(digest)
         if unchanged:
@@ -1505,7 +1505,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         target.parent.mkdir(parents=True, exist_ok=True)
         output.replace(target)
         output = target
-        print(f"取号（§13 号源＝产物内容）：去号 sha256 {digest} → version={version_core(date, build_num, day)}")
+        print(f"取号（版本规则 号源＝产物内容）：去号 sha256 {digest} → version={version_core(date, build_num, day)}")
 
     #   改前：24 项自检里没有任何一项关于产物字节数，日志里那行也没人读，
     #   也没有「多少算多」的参照 ⇒ 包一路涨到 156.57 MB 而没有任何东西会响。
@@ -1626,7 +1626,7 @@ def write_module(output: Path, archive: zipfile.ZipFile, bundled: list[zipfile.Z
 
 
 # ================================================================ 内建自检（--check）
-# 无测试框架、无夹具模块，assert 直跑；python3 build.py --check 一把跑完。
+# 无测试框架、无夹具模块，assert 直跑；python3 tools/build.py --check 一把跑完。
 
 @check(register=False)
 def box(x0, y0, x1, y1):
@@ -1733,7 +1733,7 @@ def base_zip(path, fonts, licenses=True):
 def sh(args, env):
     """跑一段 shell。
 
-    ★ 必须限时（§18：超时按未完成）。注入型 bug —— 比如在抓日志的子 shell 里起一个
+    ★ 必须限时（超时规则：超时按未完成）。注入型 bug —— 比如在抓日志的子 shell 里起一个
     `while :; do ...; done &` —— 会把管道写端一直开着，`subprocess.run` 永远等不到 EOF，
     整个 --check 挂死。挂死和「红」是两回事：挂死没人看得见，红才是判据。
     """
@@ -2613,7 +2613,7 @@ def no_duplicate_members():
     这里钉两件：① 判据认「两份指向同一份字节」，不只认 font 为 None；
     ② 出包路径的成员列表不许有重复名。
     """
-    source = (ROOT / "build.py").read_text(encoding="utf-8")
+    source = (ROOT / "tools" / "build.py").read_text(encoding="utf-8")
     assert "_same_source" in source and "(font is None or _same_source)" in source, \
         "primary_is_mother 又退回「只看 font 是不是 None」了"
     # 真出一遍包，检查成员唯一（用最小的夹具路径，不下载任何东西）
@@ -2656,7 +2656,7 @@ def probe_scripts_packaged():
         body = src.read_text(encoding="utf-8")
         assert body.startswith("#!"), f"tools/{src.name} 没有 shebang"
     # 打包段必须仍按 `*.sh` 通配收全部，不能退回「只点名两个」。
-    packer = (ROOT / "build.py").read_text(encoding="utf-8")
+    packer = (ROOT / "tools" / "build.py").read_text(encoding="utf-8")
     assert '(ROOT / "tools").glob("*.sh")' in packer, "打包没按 *.sh 收全部判据脚本"
     # 两条最常用的必须确实能落地（其余脚本靠上面的通配）。
     for name in ("sf-fonts.sh", "probe_device.sh"):
@@ -2717,7 +2717,7 @@ def firefox_bridge():
     assert "clear-debug-app" in body, "remove 没撤销调试应用"
     assert "geckoview-config.yaml" in body and "TEMPLATE" in body, "脚本该从模块自带模板生成"
     # 打包会自动收 module/ 下的文件，这里只确认它没被别的规则排除。
-    assert "module" in (ROOT / "build.py").read_text(encoding="utf-8")
+    assert "module" in (ROOT / "tools" / "build.py").read_text(encoding="utf-8")
 
 
 
@@ -3216,7 +3216,7 @@ def version_stamp():
 
 @check
 def ci_version_numbering():
-    """取号口径（§13）：号源＝产物内容（去号 sha256）；第五段总序号＝本次 GITHUB_RUN_NUMBER，最新有效产物只用于比较内容哈希。"""
+    """取号口径（版本规则）：号源＝产物内容（去号 sha256）；第五段总序号＝本次 GITHUB_RUN_NUMBER，最新有效产物只用于比较内容哈希。"""
     today, yesterday = "26.10.27", "26.10.26"
 
     # —— parse_artifact_version：只认规范产物名，畸形名不编数。 ——
@@ -3315,7 +3315,7 @@ def ci_version_numbering():
         def _raise_no_change(**kwargs):
             raise NoContentChange("fixture")
         globals()["build"] = _raise_no_change
-        sys.argv = ["build.py"]
+        sys.argv = ["tools/build.py"]
         assert main() == 3, "内容未变化没有返回专用退出码 3"
     finally:
         globals()["build"], sys.argv = _saved_build, _saved_argv
@@ -3379,7 +3379,7 @@ def ci_version_numbering():
     for _r in _seven:
         _r["path"] = ".github/workflows/build.yml"
     _artifact_runs = _seven + [_row(300, 300)]
-    _artifact_runs[-1]["path"] = ".github/workflows/selffont.yml"
+    _artifact_runs[-1]["path"] = ".github/workflows/build.yml"
     _artifact_rows = [
         {"id": 1, "name": "build-26.10.27.3.500", "created_at": "2026-10-27T04:00:00Z",
          "expired": False, "workflow_run": {"id": 207}},
@@ -3393,8 +3393,7 @@ def ci_version_numbering():
          "expired": False, "workflow_run": {"id": 300}},
     ]
     _owners = _cl.latest_artifact_owners(_artifact_rows, _artifact_runs)
-    assert _owners[".github/workflows/build.yml"][0]["run_id"] == 205, _owners
-    assert _owners[".github/workflows/selffont.yml"][0]["run_id"] == 300, _owners
+    assert {owner["run_id"] for owner in _owners[".github/workflows/build.yml"]} == {205, 300}, _owners
     _keep4, _victims4 = _cl.keep_runs(_seven, 5, 206, "211", {205})
     assert len(_keep4) == 5, f"artifact owner 锚点不能使运行总数超过 5：{_keep4}"
     assert set(_keep4) == {205, 206, 209, 210, 211}, _keep4
@@ -4897,18 +4896,18 @@ def repo_constants():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "Magisk 尚未真机验收" in readme, \
         "README 必须区分实现了安装入口与设备实测"
-    source = (ROOT / "build.py").read_text(encoding="utf-8")
+    source = (ROOT / "tools" / "build.py").read_text(encoding="utf-8")
     import ast
-    module = ast.parse(source, filename="build.py")
+    module = ast.parse(source, filename="tools/build.py")
     definitions = [node.name for node in module.body
                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
     repeated = sorted({name for name in definitions if definitions.count(name) > 1})
-    assert not repeated, f"build.py 存在重复顶层定义（后者静默覆盖前者）：{repeated}"
+    assert not repeated, f"tools/build.py 存在重复顶层定义（后者静默覆盖前者）：{repeated}"
     assert re.search(r'^RETIRED_FONT = "WenYuan"$', source, re.M), \
         "退役字体名必须显式字面量，禁止拆分拼接规避审计"
     assert all(value in (__doc__ or "") for value in
                ("hhea 1048/−271", "typo 850/−150/200", "usWin 1048/271")), \
-        "build.py 模块说明必须记录正式包设备行度量，而非母版源度量"
+        "tools/build.py 模块说明必须记录正式包设备行度量，而非母版源度量"
     assert "模块 id 只许 `selffont`" in readme, "README 没钉死现行模块 id"
     assert "发行件 `selffont-mother`" not in readme, "README 还把 selffont-mother 写成现行 id"
     assert "基准件 `selffont-bench`" not in readme, "README 还把 selffont-bench 写成现行 id"
@@ -5256,8 +5255,8 @@ def workflow_format():
     """
     artifact_owner = {
         "build-": {"build.yml"},
-        "selffont-": {"selffont.yml"},
-        "log-": {"build.yml", "selffont.yml"},
+        "selffont-": {"build.yml"},
+        "log-": {"build.yml"},
     }
     import re
     import yaml
@@ -5321,6 +5320,9 @@ def workflow_format():
 
         # 6. 步骤名中文
         for job_name, job in (data.get("jobs") or {}).items():
+            job_label = job.get("name")
+            assert job_label, f"{path.name}/{job_name}: job 缺 name"
+            assert re.search(r"[\u4e00-\u9fff]", job_label), f"{path.name}/{job_name}: job 名不是中文：{job_label!r}"
             for step in job.get("steps", []):
                 label = step.get("name")
                 assert label, f"{path.name}/{job_name}: 有步骤没有 name"
@@ -5337,16 +5339,7 @@ def workflow_format():
                 assert with_["if-no-files-found"] == "error", \
                     f"{path.name}/{job_name}: if-no-files-found 必须是 error"
 
-        # 8a. 冻结要能被检查：尚未合格的自研字体工作流不许挂 push。
-        if stem in ("selffont",):
-            triggers = data.get("on") or data.get(True) or {}
-            if isinstance(triggers, str):
-                triggers = {triggers: None}
-            assert "push" not in triggers, \
-                (f"{path.name} 冻结中，不许挂 push（字体不合格，出包要有合格命令）。"
-                 "job 级 if 挡不住，实测 2026-11-06 白跑一次 53 分钟）")
-
-        # 8. 名字与产物一对一：四类前缀各归各的工作流，工作流名与 job 名必须是自己的产物
+        # 8. 名字与产物一对一：各类前缀按构建 job 分配，工作流名与 job 名必须是自己的产物
         for job_name, job in (data.get("jobs") or {}).items():
             prefixes = set()
             for step in job.get("steps", []):
@@ -5478,11 +5471,11 @@ def no_auto_publish():
 
     2026-11-06 的现场：为了「325 没有链接」加了 `gh release create`，出了 326；随后整段撤回、
     连 Release 一起删；再之后又加回来，还补了 `--target`。三轮反复都因为一件事没有定论——
-    **发版是手工动作**（规范 §11／§13：Release 手工）。所以这条检查只钉死两件：
+    **发版是手工动作**（规范 §11／版本规则：Release 手工）。所以这条检查只钉死两件：
     一，`.github` 里不出现任何发版调用（`gh release` / `action-gh-release` / `push --tags`）；
     二，README 不承诺 Release 下载地址。要让直链出现，必须先改这条检查——那一步必然是一次显式的对话。
 
-    顺带钉 §13 的命名：artifact 名只许 `<项目名>-<版本>`，后缀里不带 SHA。所以四条工作流里
+    顺带钉 版本规则 的命名：artifact 名只许 `<项目名>-<版本>`，后缀里不带 SHA。所以工作流里
     任何 `upload-artifact` 的 name 都不许出现 `SHA8` / `GITHUB_SHA`。
     """
     folder = ROOT / ".github"
@@ -5508,7 +5501,7 @@ def no_auto_publish():
                     continue
                 label = str((step.get("with") or {}).get("name", ""))
                 assert "SHA8" not in label and "GITHUB_SHA" not in label, \
-                    f"{path.name}/{job_name}: 产物名 {label!r} 带 SHA——§13 后缀只许 <版本>"
+                    f"{path.name}/{job_name}: 产物名 {label!r} 带 SHA——版本规则 后缀只许 <版本>"
                 if label.startswith("log-"):
                     continue          # 诊断件（失败日志），名字走 run_id，不是交付物
                 assert label.endswith("${{ env.VERSION }}"), \
@@ -6041,7 +6034,7 @@ def main() -> int:
 
 @check
 def review_marks():
-    """§19 检讨标记机自检：`tools/mark.py` 的插与验必须同源、且真能抓假。
+    """检讨标记规则 检讨标记机自检：`tools/mark.py` 的插与验必须同源、且真能抓假。
 
     这批自检是必要的，因为上一轮「先用 tools/mark.py 实测通过」这句话说了三遍，
     而那个文件**从来没存在过** —— 工具不接进 --check，就会烂成一句空话。

@@ -6,12 +6,12 @@ Android 系统字体模块。主字体源自 [Maruko Gothic](https://github.com/
 
 ## 从哪下
 
-**包由 CI 出，没有公开下载地址**：工作流 `build` 出 Magisk zip（artifact 名 `build-<五段版本>`），`selffont.yml` 冻结只手动触发。一律 Actions artifact（5 天过期、要登录 GitHub 取），不建 Release、不打 tag——发版是手工动作。版本号固定五段 yy.m.d.当日序号.总序号：去号内容哈希不变就跳过出包；内容变化时第四段当日号递增（跨日从 1 起），第五段总序号＝本次 GitHub Actions 的 run_number，并写入 versionCode（取数规则见 CHANGELOG.md）。产物约 100 MB：主字体 Maruko SC Regular＋Medium 静态两份约 41 MiB、补充字库约 54 MiB、配置脚本不到 0.1 MiB。
+**包由 CI 出，没有公开下载地址**：唯一工作流 `build.yml` 在代码推送时构建母版模块（artifact 名 `build-<五段版本>`）；手动触发并勾选 `selfrounds` 时构建自研模块（artifact 名 `selffont-<五段版本>`）。产物均为 Actions artifact（5 天过期、要登录 GitHub 取），不建 Release、不打 tag——发版是手工动作。版本号固定五段 yy.m.d.当日序号.总序号：去号内容哈希不变就跳过出包；内容变化时第四段当日号递增（跨日从 1 起），第五段总序号＝本次 GitHub Actions 的 run_number，并写入 versionCode（取数规则见 CHANGELOG.md）。产物约 100 MB：主字体 Maruko SC Regular＋Medium 静态两份约 41 MiB、补充字库约 54 MiB、配置脚本不到 0.1 MiB。
 
 ```sh
 set -- $(gh api 'repos/Sumicya/Selffont/actions/artifacts?per_page=100' \
-  --jq '.artifacts | map(select((.name | startswith("build-")) and (.expired == false))) | sort_by(.created_at) | reverse | .[0] | "\(.id) \(.name)"')
-test "$1" != "null" || { echo "没有可下载的 build-* 产物" >&2; exit 1; }
+  --jq '.artifacts | map(select(((.name | startswith("build-")) or (.name | startswith("selffont-"))) and (.expired == false))) | sort_by(.created_at) | reverse | .[0] | "\(.id) \(.name)"')
+test "$1" != "null" || { echo "没有可下载的模块产物" >&2; exit 1; }
 curl -fL -H "Authorization: token $(gh auth token)" -o "$2.zip" \
   "https://api.github.com/repos/Sumicya/Selffont/actions/artifacts/$1/zip"
 ls -l "$2.zip" && unzip -p "$2.zip" module.prop
@@ -42,3 +42,5 @@ su -c reboot
 ## 怎么删
 
 管理器删模块 + 重启。Magisk / KernelSU 的 `uninstall.sh` 会按所有权记录撤销 GeckoView 配置：若安装前已有配置且模块写入版本未被用户改动，则逐字节恢复原件；仅当旧版配置与 Selffont 模板逐字节匹配时，才把它视为旧版桥接所有权证据；若用户后来编辑或删除配置，则保留用户状态，并把恢复备份留在 `/data/adb/selffont/geckoview`。仅当当前调试应用仍是 Firefox 时才恢复安装前的值；用户中途改选其他调试应用时不覆盖。损坏、无法验证或恢复失败的备份会保留，允许重试，不会猜测性清空系统状态。旧版没有调试应用备份时保留当前选择，不猜测原值。字体覆盖随模块挂载撤销；安装时被自动停用的旧字体模块不会自动重新启用。
+
+[https://github.com/Sumicya/selfs/blob/main/GLOBAL.md。](https://github.com/Sumicya/selfs/blob/main/GLOBAL.md)

@@ -1,3 +1,10 @@
+## 2026-12-20（合并构建工作流；打包器迁入 tools）
+
+- 将 `.github/workflows/selffont.yml` 的自研模块构建并入唯一工作流 `.github/workflows/build.yml`；保留原母版构建的 push 触发与手动实验输入，新增 `selfrounds` 手动开关。两个构建 job 与清理 job 均使用中文 job 名和中文 step 名。
+- 统一失败摘要为 `write_summary` 三行：结论、实际失败命令、日志摘录；shell 步骤用 ERR trap 记录 `$BASH_COMMAND`，GitHub Action 步骤失败时明确标注没有 shell 命令。
+- 将根目录 `build.py` 移至 `tools/build.py`，同步调整仓根定位、脚本自检读取路径、工作流调用、README、盲区清单和工具注释；`tools/ci_version.py` 通过 job 通道区分 `build-*` 与 `selffont-*` 产物号源。
+- 清理当前实现与状态文档中指向旧规范章节编号的引用；README 下载说明指向唯一工作流，末行保留 GLOBAL.md 主分支指针。项目检查与出包结果以本次 CI run 为准。
+
 ## 2026-12-20（主代码／测试引用隔离与最终流水线验收）
 
 - 死码扫描的模块级主代码引用计数排除 @check 与 @check(register=False) 测试函数正文；新增反例验证测试调用不能替主代码函数背书。测试专用构造器、Shell 辅助和断言函数显式标记为非注册测试辅助函数，内建测试数量不变。

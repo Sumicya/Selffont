@@ -32,6 +32,10 @@ on:
         description: '出 bboxstock 测试包（head 照抄原厂 −271/1056：框高 1327、框心 392.5；hhea 不动）'
         type: boolean
         default: false
+      selfrounds:
+        description: '构建自研字体模块（默认关闭；仅手动触发）'
+        type: boolean
+        default: false
       hcenter_test:
         description: '出 hcenter 居中测试包（hhea/typo 1048/−303：框心 372.5 对齐墨心 376.5，行高 1351）'
         type: boolean
@@ -50,6 +54,7 @@ concurrency:
 
 jobs:
   build:
+    name: 构建母版字体模块
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -76,15 +81,20 @@ jobs:
           key: fonts-v1-${{ runner.os }}
           restore-keys: fonts-v1-
       - name: 安装字体工具
-        run: python -m pip install -r requirements.txt
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          python -m pip install -r requirements.txt
       - name: 内建自检
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           mkdir -p build
-          if ! python build.py --check 2>&1 | tee build/check.log; then
-            tail -n 20 build/check.log | sed 's|^|::error file=build.py::|'
+          if ! python tools/build.py --check 2>&1 | tee build/check.log; then
+            printf '%s\n' 'python tools/build.py --check 2>&1 | tee build/check.log' > "$RUNNER_TEMP/failed-command"
+            tail -n 20 build/check.log | sed 's|^|::error file=tools/build.py::|'
             exit 1
           fi
           sh -n tools/sf-app-fonts.sh
@@ -94,7 +104,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           mkdir -p build work
           gh api "repos/max32002/maruko-gothic/contents/CJK%20SC/${MOTHER_NAME}?ref=${MOTHER_REF}" \
             -H "Accept: application/vnd.github.raw" > "work/${MOTHER_NAME}"
@@ -106,7 +117,8 @@ jobs:
           }
       - name: 拉丁侧距与字偶距（只动拉丁，汉字一个点不动）
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           # 母版的拉丁侧距过宽、kern 也坏（39,171 条里有一批是压穿的，`Fu` 的墨距
           # 实测 112 而包围盒报 501）。侧距：拉丁 0x20–0x024F 加西里尔 0x0400–0x052F
           # （空轮廓的 U+0020/U+00A0 固定 0.25em=250，不跟 scale 走；U+2002 半身、U+2003/U+3000 满身）；
@@ -124,7 +136,8 @@ jobs:
           cp build/latin.md "$GITHUB_STEP_SUMMARY"
       - name: 去掉挂在字形外的碎块
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           # 母版在 5 个字外面各溅了一颗 8–9 点的碎块（日 论 攺 䐴 饦），屏幕上就是
           # 「日 右上角多一个小点」。判据：8–9 点 + 尺寸 30–80 单位 + 与最近轮廓的
           # 空隙 0.5–40 单位。全库扫描只有这 5 个命中，其它 33,884 个字形一个点不动。
@@ -152,7 +165,8 @@ jobs:
           github.event_name == 'workflow_dispatch' &&
           (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true' || github.event.inputs.bboxcenter_test == 'true' || github.event.inputs.bboxstock_test == 'true' || github.event.inputs.hcenter_test == 'true')
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           VARIANT=decouple
           if [ "${{ github.event.inputs.inkcenter_test }}" = "true" ]; then VARIANT=inkcenter; fi
           if [ "${{ github.event.inputs.linebox_test }}" = "true" ]; then VARIANT=linebox; fi
@@ -172,7 +186,8 @@ jobs:
           DECOUPLE_TEST: ${{ (github.event.inputs.decouple_test == 'true' || github.event.inputs.inkcenter_test == 'true' || github.event.inputs.linebox_test == 'true' || github.event.inputs.bboxcenter_test == 'true' || github.event.inputs.bboxstock_test == 'true' || github.event.inputs.hcenter_test == 'true') && 'true' || 'false' }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           # ★ 2026-12-12：push 构建源件是母版原生直通件；仅 workflow_dispatch 勾选 decouple_test
           #   或 inkcenter_test 时源件换成对应实验件（tools/decouple_metrics.py 产出）。两条路径共享下游全部验证，
           #   验收步骤不区分来源，由 DECOUPLE_TEST 标志切换待比对的源件。
@@ -188,9 +203,9 @@ jobs:
           #   `gh api .../check-runs/<id>/annotations` 就能拿到真因。
           #   背景：run 45698525799 failure 于本步骤，而我「cache 无 base.zip → 下载 EOF」
           #   的归因被 actions/caches 反证（fonts-v1-Linux 188 MB 含 base.zip），真因未知。
-          # ★ §13 号源＝产物内容（去号 sha256）：取号在 build.py --query-ci 内部完成
+          # ★ 版本规则 号源＝产物内容（去号 sha256）：取号在 build.py --query-ci 内部完成
           #   第五段取本次 GITHUB_RUN_NUMBER，第四段按去号内容变化递增；内容未变时退出 3 并跳过出包。
-          if python build.py --passthrough-mother "$SRC" --query-ci \
+          if python tools/build.py --passthrough-mother "$SRC" --query-ci \
             --module-id selffont --output build/pkg.zip 2>build/err.log; then
             :
           else
@@ -200,6 +215,7 @@ jobs:
               echo "去号内容与最新有效产物一致，跳过出包、验收和上传。"
               exit 0
             fi
+            printf '%s\n' 'python tools/build.py --passthrough-mother "$SRC" --query-ci --module-id selffont --output build/pkg.zip' > "$RUNNER_TEMP/failed-command"
             tail -n 5 build/err.log | sed 's|^|::error file=.github/workflows/build.yml::|'
             python - <<'PY' || true
           import os, zipfile
@@ -224,7 +240,8 @@ jobs:
       - name: 解包为可直刷目录
         if: env.SKIP_PACKAGE != 'true'
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           rm -rf build/root
           unzip -oq "build/${NAME}.zip" -d build/root
           test -f build/root/module.prop
@@ -236,7 +253,8 @@ jobs:
       - name: 验收（汉字不平移、拉丁侧距、行度量）
         if: env.SKIP_PACKAGE != 'true'
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
           DECOUPLE_TEST=false
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && { [ "${{ github.event.inputs.decouple_test }}" = "true" ] || [ "${{ github.event.inputs.inkcenter_test }}" = "true" ] || [ "${{ github.event.inputs.linebox_test }}" = "true" ] || [ "${{ github.event.inputs.bboxcenter_test }}" = "true" ] || [ "${{ github.event.inputs.bboxstock_test }}" = "true" ] || [ "${{ github.event.inputs.hcenter_test }}" = "true" ]; }; then
             DECOUPLE_TEST=true
@@ -273,6 +291,8 @@ jobs:
           # ★ 2026-12-12：push 构建照 12-13 口径验包（行度量＝设备原生基线）；仅 dispatch 勾选
           #   decouple_test 时，包内字件应等于解耦形态——待比对源件换成 work/decouple/。
           #   轮廓／cmap 基准仍是 work/ 下的原版母版（解耦只动行度量表，轮廓一字节不变）。
+          import sys
+          sys.path.insert(0, "tools")
           import build
           _verify_src = os.path.join("work", "decouple", mother) if os.environ.get("DECOUPLE_TEST") == "true" \
               else os.path.join("work", mother)
@@ -356,17 +376,6 @@ jobs:
           ]))
           PY
           cp build/verify.md "$GITHUB_STEP_SUMMARY"
-      - name: 失败时回传验收输出
-        if: failure()
-        run: |
-          set -euo pipefail
-          # 沙箱里拉不到 Actions 原始日志（被 blob.core.windows.net 挡住），
-          # 所以失败时把验收的输出贴进 step summary，走 API 能读回来。
-          if [ -f build/verify.md ]; then
-            { echo '## 验收失败输出'; echo '```'; tail -c 6000 build/verify.md; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo '验收脚本没产出 build/verify.md（死在更早的步骤）' >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: 上传母版模块
         if: env.SKIP_PACKAGE != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
@@ -377,8 +386,160 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - name: 写入三行失败摘要
+        if: failure()
+        run: |
+          write_summary() {
+            local command excerpt log
+            if [ -s "$RUNNER_TEMP/failed-command" ]; then
+              command=$(tr '\n' ' ' < "$RUNNER_TEMP/failed-command" | cut -c1-700)
+            else
+              command="无 shell 命令（GitHub Action 或 runner 阶段失败）"
+            fi
+            excerpt="无可用日志摘录"
+            for log in build/verify.md build/err.log build/check.log build/latin.md build/stray.md build/decouple.md; do
+              if [ -s "$log" ]; then
+                excerpt="$log: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-1200)"
+                break
+              fi
+            done
+            printf '结论：失败（job=%s）\n命令：%s\n摘录：%s\n' "$GITHUB_JOB" "$command" "$excerpt" >> "$GITHUB_STEP_SUMMARY"
+          }
+          write_summary
+
+  selffont:
+    name: 构建自研字体模块
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.selfrounds == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+    env:
+      CI_WORKFLOW: 'selffont'
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: 准备 Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: '3.14'
+      - name: 恢复 pip 缓存
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          restore-keys: pip-${{ runner.os }}-
+      - name: 恢复字体缓存
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5
+        with:
+          path: build/cache
+          key: fonts-v1-${{ runner.os }}
+          restore-keys: fonts-v1-
+      - name: 安装字体工具
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          python -m pip install -r requirements.txt
+      - name: 内建自检
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          python tools/build.py --check
+      - name: 取号并出包
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          # 第五段取本次 GITHUB_RUN_NUMBER；去号内容未变时返回 3，跳过最终出包与上传。
+          if python tools/build.py --query-ci --module-id selffont 2>&1 | tee build.log; then
+            :
+          else
+            rc=$?
+            if [ "$rc" -eq 3 ]; then
+              echo "SKIP_PACKAGE=true" >> "$GITHUB_ENV"
+              echo "去号内容与最新有效产物一致，跳过出包和上传。"
+            else
+              printf '%s\n' 'python tools/build.py --query-ci --module-id selffont 2>&1 | tee build.log' > "$RUNNER_TEMP/failed-command"
+              exit "$rc"
+            fi
+          fi
+      - name: 失败时上传构建日志
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: log-${{ github.run_id }}
+          path: build.log
+          retention-days: 5
+          if-no-files-found: error
+          overwrite: true
+      - name: 写入三行失败摘要
+        if: failure()
+        run: |
+          write_summary() {
+            local command excerpt
+            if [ -s "$RUNNER_TEMP/failed-command" ]; then
+              command=$(tr '\n' ' ' < "$RUNNER_TEMP/failed-command" | cut -c1-700)
+            else
+              command="无 shell 命令（GitHub Action 或 runner 阶段失败）"
+            fi
+            if [ -s build.log ]; then
+              excerpt="build.log: $(tail -n 8 build.log | tr '\n' ' ' | cut -c1-1200)"
+            else
+              excerpt="没有 build.log（失败发生在日志产出前）"
+            fi
+            printf '结论：失败（job=%s）\n命令：%s\n摘录：%s\n' "$GITHUB_JOB" "$command" "$excerpt" >> "$GITHUB_STEP_SUMMARY"
+          }
+          write_summary
+      - name: 确认产物名
+        if: env.SKIP_PACKAGE != 'true'
+        run: |
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          zip_file=$(basename "$(find build -maxdepth 1 -name 'selffont-*.zip' -print -quit)")
+          test -n "$zip_file"
+          name="${zip_file%.zip}"
+          echo "$name" | grep -Eq '^selffont-[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}\.[0-9]+\.[0-9]+$' || {
+            echo "产物名不是五段规范版本：$name" >&2
+            exit 1
+          }
+          echo "ARTIFACT_NAME=$name" >> "$GITHUB_ENV"
+          echo "VERSION=${name#selffont-}" >> "$GITHUB_ENV"
+      - name: 解包为可直刷目录
+        if: env.SKIP_PACKAGE != 'true'
+        run: |
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          rm -rf build/root
+          unzip -oq "build/${ARTIFACT_NAME}.zip" -d build/root
+          test -f build/root/module.prop
+          test -f build/root/customize.sh
+      - name: 记录产物哈希
+        if: env.SKIP_PACKAGE != 'true'
+        run: |
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          sum=$(sha256sum "build/${ARTIFACT_NAME}.zip" | cut -d' ' -f1)
+          echo "$sum  ${ARTIFACT_NAME}.zip" > build/SHA256SUMS.txt
+          cp build/SHA256SUMS.txt build/root/SHA256SUMS.txt
+          echo "sha256=$sum  ${ARTIFACT_NAME}.zip"
+      - name: 上传自版模块
+        if: env.SKIP_PACKAGE != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: selffont-${{ env.VERSION }}
+          path: build/root
+          retention-days: 5
+          if-no-files-found: error
+          overwrite: true
+
+
   cleanup-artifacts:
-    needs: build
+    name: 清理过期产物
+    needs: [build, selffont]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -394,4 +555,17 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           CLEANUP_SCOPE: actions
-        run: python3 tools/cleanup.py
+        run: |
+          set -Eeuo pipefail
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then printf "%s\n" "$BASH_COMMAND" > "$RUNNER_TEMP/failed-command"; fi; exit "$rc"' ERR
+          python3 tools/cleanup.py
+
+      - name: 写入三行失败摘要
+        if: failure()
+        run: |
+          write_summary() {
+            local command
+            if [ -s "$RUNNER_TEMP/failed-command" ]; then command=$(tr '\n' ' ' < "$RUNNER_TEMP/failed-command" | cut -c1-700); else command="无 shell 命令（GitHub Action 或 runner 阶段失败）"; fi
+            printf '结论：失败（job=%s）\n命令：%s\n摘录：清理 job 没有独立日志文件；以失败步骤日志为准。\n' "$GITHUB_JOB" "$command" >> "$GITHUB_STEP_SUMMARY"
+          }
+          write_summary
