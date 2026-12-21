@@ -403,7 +403,7 @@ jobs:
                 break
               fi
             done
-            printf '结论：失败（job=%s）\n命令：%s\n摘录：%s\n' "$GITHUB_JOB" "$command" "$excerpt" >> "$GITHUB_STEP_SUMMARY"
+            printf -- '- 结论：失败（job=%s）\n- 命令：`%s`\n- 摘录：\n  ```text\n%s\n  ```\n' "$GITHUB_JOB" "$command" "$excerpt" >> "$GITHUB_STEP_SUMMARY"
           }
           write_summary
 
@@ -491,7 +491,7 @@ jobs:
             else
               excerpt="没有 build.log（失败发生在日志产出前）"
             fi
-            printf '结论：失败（job=%s）\n命令：%s\n摘录：%s\n' "$GITHUB_JOB" "$command" "$excerpt" >> "$GITHUB_STEP_SUMMARY"
+            printf -- '- 结论：失败（job=%s）\n- 命令：`%s`\n- 摘录：\n  ```text\n%s\n  ```\n' "$GITHUB_JOB" "$command" "$excerpt" >> "$GITHUB_STEP_SUMMARY"
           }
           write_summary
       - name: 确认产物名
@@ -538,7 +538,7 @@ jobs:
 
 
   cleanup-artifacts:
-    name: 清理过期产物
+    name: 清理
     needs: [build, selffont]
     if: always()
     runs-on: ubuntu-24.04
@@ -566,6 +566,6 @@ jobs:
           write_summary() {
             local command
             if [ -s "$RUNNER_TEMP/failed-command" ]; then command=$(tr '\n' ' ' < "$RUNNER_TEMP/failed-command" | cut -c1-700); else command="无 shell 命令（GitHub Action 或 runner 阶段失败）"; fi
-            printf '结论：失败（job=%s）\n命令：%s\n摘录：清理 job 没有独立日志文件；以失败步骤日志为准。\n' "$GITHUB_JOB" "$command" >> "$GITHUB_STEP_SUMMARY"
+            printf -- '- 结论：失败（job=%s）\n- 命令：`%s`\n- 摘录：\n  ```text\n清理 job 没有独立日志文件；以失败步骤日志为准。\n  ```\n' "$GITHUB_JOB" "$command" >> "$GITHUB_STEP_SUMMARY"
           }
           write_summary

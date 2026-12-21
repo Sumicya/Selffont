@@ -1,3 +1,10 @@
+## 2026-12-21（README 结构、CI 失败摘要与验收输出按 9f58b1c 对齐）
+
+- README 按 GLOBAL.md §8 重排：`# Selffont` 下空一行直接 `## 是什么`（原两段正文移入），再依次 `## 从哪下`、`## 怎么装`、`## 怎么删`；末行改为原样句 `规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md`，无句号无链接语法。
+- 三处失败摘要（build、selffont、清理 job）从三行纯文本改为固定三项 Markdown 列表：`- 结论：`、`- 命令：` 后接行内代码、`- 摘录：` 后接 text 代码块；清理 job 名从 `清理过期产物` 改为 `清理`（附录 B 只要求以「清理」开头）。
+- `tools/verify_passthrough.py` 四条验收输出的 ✓✗ 改为「通过」「失败」；`tools/draw_round30_proof.py`、`tools/draw_stray_proof.py` 删除失效的「规范 §15」引用。tools 其余 ✓✗★⚠ 均在注释与文档字符串里，不属于步骤摘要与日志输出，未动。
+- `docs/spec-status.md` 生效规范指针刷新到 `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`（GLOBAL.md blob `672fafb9596c0fe474f65458d22bbd8abfc7ecab`，19,099 B，153 行，采样 2026-12-21T19:11:03+08:00）。
+
 ## 2026-12-20（合并构建工作流；打包器迁入 tools）
 
 - 将 `.github/workflows/selffont.yml` 的自研模块构建并入唯一工作流 `.github/workflows/build.yml`；保留原母版构建的 push 触发与手动实验输入，新增 `selfrounds` 手动开关。两个构建 job 与清理 job 均使用中文 job 名和中文 step 名。

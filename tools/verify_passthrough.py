@@ -50,7 +50,7 @@ def main() -> int:
     got = (after["hhea"].ascent, after["hhea"].descent, after["hhea"].lineGap)
     typo = (after["OS/2"].sTypoAscender, after["OS/2"].sTypoDescender, after["OS/2"].sTypoLineGap)
     win = (after["OS/2"].usWinAscent, after["OS/2"].usWinDescent)
-    print(f"1. 行距 hhea = {got}，期望 {want}（母版原生）  {'✓' if got == want else '✗'}")
+    print(f"1. 行距 hhea = {got}，期望 {want}（母版原生）  {'通过' if got == want else '失败'}")
     print(f"   typo = {typo}  usWin = {win}（期望 {MOTHER_TYPO[0]}/{MOTHER_TYPO[1]} 与 {MOTHER_WIN[0]}/{MOTHER_WIN[1]}）")
     ok = got == want and typo[:2] == MOTHER_TYPO
     ok = ok and win == MOTHER_WIN
@@ -76,9 +76,9 @@ def main() -> int:
             bad_adv += 1
         if ha[gname][1] != ga[gname].xMin:
             lsb_bad += 1
-    print(f"2. 汉字被平移 {shifted}（必须 0）  {'✓' if shifted == 0 else '✗'}")
-    print(f"3. advance 变了 {bad_adv}  {'✓' if bad_adv == 0 else '✗'}")
-    print(f"4. lsb≠xMin {lsb_bad}  {'✓' if lsb_bad == 0 else '✗'}")
+    print(f"2. 汉字被平移 {shifted}（必须 0）  {'通过' if shifted == 0 else '失败'}")
+    print(f"3. advance 变了 {bad_adv}  {'通过' if bad_adv == 0 else '失败'}")
+    print(f"4. lsb≠xMin {lsb_bad}  {'通过' if lsb_bad == 0 else '失败'}")
     ok = ok and shifted == 0 and bad_adv == 0 and lsb_bad == 0
     return 0 if ok else 1
 

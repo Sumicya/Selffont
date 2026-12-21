@@ -4,14 +4,14 @@
 | --- | --- |
 | 指针路径 | `selfs/GLOBAL.md` |
 | 实际位置 | **独立仓库 `Sumicya/selfs`，文件 `GLOBAL.md`** |
-| 生效分支 | `arena/a9ad8f17-selfs`、`main`（两者头均为 `c80d1b51a634472e9a6bae3eeeffeb455f4fa65f`；open PR 为 0） |
-| 提交 | `c80d1b51a634472e9a6bae3eeeffeb455f4fa65f`（`selfs/arena/a9ad8f17-selfs` 与 `selfs/main` 共同头） |
-| blob | `c6468564cdc21d51420c1ce029a5c8bbe8dffb25` |
-| 字节 | 18,969 B（UTF-8；复算命令见下） |
+| 生效分支 | `arena/a9ad8f17-selfs`、`main`（两者头均为 `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`；open PR 为 0） |
+| 提交 | `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`（`selfs/arena/a9ad8f17-selfs` 与 `selfs/main` 共同头） |
+| blob | `672fafb9596c0fe474f65458d22bbd8abfc7ecab` |
+| 字节 | 19,099 B（UTF-8；复算命令见下） |
 | 首行 | `# Sumicya 规范`（第 1 行） |
-| 中行 | `- CHANGELOG.md 记录现行决定与历史。历史记录不作为现行规则例外；错误更正另起新条，不删除旧记录。禁止 TODO 和过程表。`（第 77 行） |
-| 末行 | 空行（第 155 行；文件末尾有换行） |
-| 采样时刻 | 2026-12-20T18:46:00+08:00 |
+| 中行 | `- 项目 README（Sumicya/apk 除外，见附录 D）结构固定：首行 \`# 仓库名\`，空一行后直接写 \`## 是什么\`，再依次写 \`## 从哪下\`、\`## 怎么装\`、\`## 怎么删\`；标题一字不改，首行与 \`## 是什么\` 之间不写任何文字，不加其他二级标题。项目事实和必要限制写进对应节。末行原样写 \`规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md\`，不钉 SHA。不得留 AGENTS.md。README 不复制全局规则，不写版本号、同步戳、会话脚本或假引擎替身。`（第 76 行） |
+| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 153 行；文件末尾有换行） |
+| 采样时刻 | 2026-12-21T19:11:03+08:00 |
 | Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
 
 
@@ -74,3 +74,14 @@
 本轮重新读取规范仓库全部 heads 与 open PR：`arena/a9ad8f17-selfs`、`main` 仍共同指向 `2cbbe89a5d7080074ff9e910cfb776ce78cc9be4`，open PR 为 0。生效文件 `GLOBAL.md` blob 仍为 `b98d984a278933b2b0b725101e91554de1bb10b1`，UTF-8 字节数 18,665 B、154 行；首行、floor(N/2) 第 77 行、末行与上表一致，末尾有换行。采样时刻：2026-12-20T03:05:07+08:00。规范内容未变，本轮未修改 GLOBAL.md。
 
 复核：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=2cbbe89a5d7080074ff9e910cfb776ce78cc9be4' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 18665）。
+
+
+## 更正（2026-12-21：生效规范指针刷新到 `9f58b1c`）
+
+**旧读数**：2026-12-20 采样的 `c80d1b51a634472e9a6bae3eeeffeb455f4fa65f`，blob `c6468564cdc21d51420c1ce029a5c8bbe8dffb25`，18,969 B，155 行；采样 2026-12-20T18:46:00+08:00。
+
+**现行读数**：本轮复核 `Sumicya/selfs` 全部 heads 得到 `arena/a9ad8f17-selfs` 与 `main`，两者均指向 `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`；open PR 为 0。GLOBAL.md blob `672fafb9596c0fe474f65458d22bbd8abfc7ecab`，19,099 B，153 行；首行 `# Sumicya 规范`，第 76 行为上表中行（README 固定结构与末行原样句），第 153 行为上表末行（附录 D 收尾句），文件末尾有换行。采样时刻 2026-12-21T19:11:03+08:00。旧读数保留作历史。
+
+**本轮生效的实质变更（`c80d1b5..9f58b1c`）**：§9 检讨改为每篇不少于 3,000 有效汉字、只由 Arena 会话执行、条数按用户指定逐篇写出；§7 变为快进 `git push origin HEAD:main`、不开 PR 不合并；§8 固定 README 四节结构与末行原样句（新增 apk 例外）；附录 B 固定 job 名前缀（构建*/清理）与失败摘要固定三项 Markdown 列表；§6 明确当日号算法。
+
+复算：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=9f58b1cc643bd60db09539e1b4f18e3e59b681ca' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 19099）。

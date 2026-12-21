@@ -61,7 +61,7 @@ def main() -> int:
     ap.add_argument("before")
     ap.add_argument("after")
     ap.add_argument("ch")
-    ap.add_argument("--out", default="docs/evidence")  # 规范 §15：图放 docs/evidence/
+    ap.add_argument("--out", default="docs/evidence")  # 图放 docs/evidence/
     args = ap.parse_args()
 
     rb, ra = rings(args.before, args.ch), rings(args.after, args.ch)

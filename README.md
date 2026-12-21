@@ -1,5 +1,7 @@
 # Selffont
 
+## 是什么
+
 Android 系统字体模块。主字体源自 [Maruko Gothic](https://github.com/max32002/maruko-gothic) 圆体母版（提交 `97e9dd4`，`CJK SC` 目录）。CJK 字形不平移、advance 保持 1000；CI 对 5 个已列明字形清除游离碎块，另按边界规则处理指定符号，并清理映射到空白字形的码位。拉丁／西里尔正侧距按原值的 0.60 收缩，随后只对 `kern` feature 追加墨距修正（下限 34）；不覆盖其他 GPOS feature。内部家族名统一为 **Selffont Rounded SC VF**（OFL 1.1）。正式包行度量对齐当前设备基线：hhea 1048/−271、typo 850/−150/200、usWin 1048/271；这来自 ColorOS 17 SysSans 的设备读数，不是通用 Android 默认值。CJK 轮廓例外与码位清理均有显式验收名单，不能概括为「轮廓和 cmap 完全不动」。字重是母版 Regular 一档，粗体由系统合成，没有真字重。本来各有自己字体的命名族（等宽／手写／小型大写等）保持原样，缺 CJK 时才落到主字体；主字体进默认区与中日韩语言区（只加不减），不要的厂商字体（MiSans）连引用一起清掉。模块 id 只许 `selffont`。自研 Selfrounds 未合格，不出。
 
 只支持设备上至少存在一份可替换的系统字体配置：`font_fallback*.xml`、`fonts_base.xml` 或 `fonts_ule.xml`（位于 system/system_ext/product）；三类都没有就中止安装，不以 Android 版本号代替配置探测。安装器提供 Magisk / KernelSU 两种入口；Magisk 尚未真机验收。KernelSU 还须有挂载类元模块，否则模块装得上但不生效。装机核对过一台：Android 16 / OnePlus / KernelSU，配置层有命令输出为证（三份配置 `grep -c`、`/proc/mounts`），渲染层只有 2026-10-05 当次目视、未留图像；纯 AOSP 配置路径与 LSPosed 探针（代码在 `lsp/`）**未验证**，其他平台自担风险。本仓是 [MFGA](https://github.com/Numbersf/MakeFontsGreatAgain) 的 fork，只取字体资源不取代码。字体与字形源按 OFL 1.1（`OFL.txt`）、构建脚本与配置按 GPL-3.0（`LICENSE`）、第三方字库原许可（`LICENSES.md`）。设计取向与可复算判据见 `docs/design-principles.md`，完整构建历史、质量实测与本地构建命令见 `CHANGELOG.md`。遵循 [Sumicya/selfs](https://github.com/Sumicya/selfs) 最新 GLOBAL.md。
@@ -43,4 +45,4 @@ su -c reboot
 
 管理器删模块 + 重启。Magisk / KernelSU 的 `uninstall.sh` 会按所有权记录撤销 GeckoView 配置：若安装前已有配置且模块写入版本未被用户改动，则逐字节恢复原件；仅当旧版配置与 Selffont 模板逐字节匹配时，才把它视为旧版桥接所有权证据；若用户后来编辑或删除配置，则保留用户状态，并把恢复备份留在 `/data/adb/selffont/geckoview`。仅当当前调试应用仍是 Firefox 时才恢复安装前的值；用户中途改选其他调试应用时不覆盖。损坏、无法验证或恢复失败的备份会保留，允许重试，不会猜测性清空系统状态。旧版没有调试应用备份时保留当前选择，不猜测原值。字体覆盖随模块挂载撤销；安装时被自动停用的旧字体模块不会自动重新启用。
 
-[https://github.com/Sumicya/selfs/blob/main/GLOBAL.md。](https://github.com/Sumicya/selfs/blob/main/GLOBAL.md)
+规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md
