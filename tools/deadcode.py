@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""死码扫描器（§9 旧代码清零）。
+"""死码扫描器（GLOBAL.md §5 旧代码清零）。
 
 判据只有一条：**标识符在整仓源码里只出现一次**（主码与测试分计）。
-本仓没有独立测试目录，`build.py --check` 就是测试，因此「分计」落成：
+测试体是 tools/build_checks.py 的 @check 检查项（2026-12-28 自 build.py
+拆出，入口仍是 `build.py --check`），因此「分计」按 @check 装饰器落成：
 扫描域 = 全部 `.py` + 全部交付/工具 `.sh`（只写不读的变量）。
 上次这里写「+ 工作流」，但 `iter_py` 只扫 `.py` —— 注释吹了牛，代码没兑现
 （主人 2026-11-09 打回：`.sh` 里 4 处死变量全漏，包括我自己刚写的 `_awk_rc`）。
@@ -14,7 +15,7 @@
   ④ 只写不读的局部变量（赋值后在该作用域内再未被读）
 
 退出码：发现任一类即 1（接进 build.py --check 与 CI 必须非 0）。
-盲区不写在这里，写进 `tools/blindspots.json`（§12：机器可读落盘，三类键
+盲区不写在这里，写进 `tools/blindspots.json`（附录 C：机器可读落盘，三类键
 `excluded`/`deferred`/`open_questions`，每条 `path`/`why`/`limit`）。
 2026-11-16 之前这三条是手写在文件头的人话，正文吹了牛、代码没兑现，也没人验它还准不准；
 现在运行结束直接读那份清单打印，清单本身由 `build.py --check` 的 blindspots 项校验。
@@ -169,8 +170,17 @@ def unused_imports(path: Path, tree: ast.AST) -> list[tuple[int, str]]:
                 if a.name != "*":
                     imported[a.asname or a.name] = node.lineno
     used = name_references(tree)
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
     for name, lineno in imported.items():
         if name in used or name in FUTURE_ONLY:
+            continue
+        # 副作用 import 显式豁免：行尾 `# noqa: F401` 与仓内既有惯例同源
+        # （build.py 的 run_checks 靠 import build_checks 触发 @check 注册，
+        # 模块对象本身从不被引用）。只认行尾这一个标记，不给整行放行。
+        if 1 <= lineno <= len(lines) and "noqa: F401" in lines[lineno - 1]:
             continue
         found.append((lineno, name))
     return found

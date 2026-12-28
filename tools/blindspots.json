@@ -15,7 +15,12 @@
     {
       "path": "tools/cjk_vf.py",
       "why": "拉丁侧距与字偶距的共享几何度量库；自研汉字 VF 编译已下线，文件仅保留被现行工具调用的侧距目标、轮廓展开与逐行墨迹度量。",
-      "limit": "文件名仍沿用历史名称，容易误读为 VF 编译器；后续若改名，必须同步 kern_measure.py、side_measure.py、master_box.py 与 tools/build.py 的调用，并验证拉丁度量输出不变。"
+      "limit": "文件名仍沿用历史名称，容易误读为 VF 编译器；后续若改名，必须同步 kern_measure.py、side_measure.py 的调用（2026-12-28 核：build.py 与 master_box.py 均不再引用本文件），并验证拉丁度量输出不变。"
+    },
+    {
+      "path": "tools/build_checks.py",
+      "why": "内建自检体（2026-12-28 自 build.py 拆出）：全部 @check 检查项与夹具在此文件，靠 build.py --check 导入时注册执行；deadcode 按 @check 装饰器排除其正文不替主代码背书。",
+      "limit": "检查项靠注册表运行，静态扫描只认 @check 装饰器与显式导入清单；--only 的动态选名、字符串里拼的符号名仍不解析。清单漏导入曾导致 NameError 靠全量 --check 才暴露（2026-12-28 拆分时实测）。"
     },
     {
       "path": "tools/skia_paths.py",
@@ -26,8 +31,8 @@
   "deferred": [
     {
       "path": ".github/workflows",
-      "why": "工作流 YAML 中显式 build.<symbol> 与 from build import <symbol> 引用已纳入跨文件标识符计数；但脚本控制流、动态拼接和改名/换路径影响面仍未解析。",
-      "limit": "只计显式静态 Python 符号引用，不解析 YAML 表达式、Shell 变量展开或内嵌脚本的动态调用；工作流文件路径与产物归属仍需 workflow_format 和人工复核。"
+      "why": "工作流 YAML 中显式 build.<symbol> 与 from build import <symbol> 引用已纳入跨文件标识符计数；验收 Python 已于 2026-12-28 抽至 tools/verify_packaged.py 并被死码扫描覆盖。剩余盲区：脚本控制流、动态拼接和改名/换路径影响面未解析。",
+      "limit": "只计显式静态 Python 符号引用，不解析 YAML 表达式、Shell 变量展开；出包失败诊断仍有一小段内嵌 heredoc 未抽出，DECOUPLE_TEST 的 bash or 链靠 workflow_format 文本断言钉住（六个开关名两边各一份）。"
     },
     {
       "path": "fonts.xml",
@@ -41,8 +46,8 @@
     },
     {
       "path": "tools/build.py",
-      "why": "退役字体 denylist 已改为显式字面量；验收范围限定在最终包成员、模块描述与许可文件，不再用拆分字符串规避静态审计。打包器继续作为唯一集成入口。",
-      "limit": "tools/build.py 仍整合 CLI、字体变换、模块组装和内建测试；暂不为拆分而拆分。涉及打包语义的修改必须跑完整 --check 与 CI 构建验收。"
+      "why": "退役字体 denylist 已改为显式字面量；验收范围限定在最终包成员、模块描述与许可文件，不再用拆分字符串规避静态审计。2026-12-28 内建自检已拆至 tools/build_checks.py，本文件只剩 CLI、字体变换与模块组装，继续作为唯一集成入口。",
+      "limit": "tools/build.py 仍整合 CLI、字体变换和模块组装三件事；--check 时经 sys.modules 别名让 build_checks 以 import build 取本命名空间，该机制靠 build.py 顶部别名块维持。涉及打包语义的修改必须跑完整 --check 与 CI 构建验收。"
     }
   ],
   "open_questions": [

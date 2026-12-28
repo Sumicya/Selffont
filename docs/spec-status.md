@@ -85,3 +85,14 @@
 **本轮生效的实质变更（`c80d1b5..9f58b1c`）**：§9 检讨改为每篇不少于 3,000 有效汉字、只由 Arena 会话执行、条数按用户指定逐篇写出；§7 变为快进 `git push origin HEAD:main`、不开 PR 不合并；§8 固定 README 四节结构与末行原样句（新增 apk 例外）；附录 B 固定 job 名前缀（构建*/清理）与失败摘要固定三项 Markdown 列表；§6 明确当日号算法。
 
 复算：`gh api repos/Sumicya/selfs/branches`；`gh api 'repos/Sumicya/selfs/pulls?state=open'`；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=9f58b1cc643bd60db09539e1b4f18e3e59b681ca' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 19099）。
+
+
+## 更正（2026-12-28：生效规范指针刷新到 `3ce75cb`）
+
+**旧读数**：2026-12-21 采样的 `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`，blob `672fafb9596c0fe474f65458d22bbd8abfc7ecab`，19,099 B，153 行；采样时刻 2026-12-21T19:11:03+08:00。本轮会话开始时复核 `Sumicya/selfs` main 头已前移，故按 §1、§2 全量重读。
+
+**现行读数**：生效提交 `3ce75cb9ed20899662384d3d999b77cc3b36340b`（`main` 分支头，定义见现行 §1）；GLOBAL.md blob `85602c3c8738f949f1b7ecd048cee112bc5baecd`，19,517 B，153 行；采样时刻 2026-12-28T22:50:23+08:00（+08:00）。旧读数保留作历史。
+
+**实质变更（`9f58b1c..3ce75cb`，GLOBAL.md diff +11/−11 行；复算见下）**：§1 生效提交改为 `main` 分支头、每轮查一次 SHA、相同不重读；§2 读证简化为一行（路径、SHA、字节）；§5 死码条款措辞收紧；§7 快进 main 改为 `gh api -X PATCH .../git/refs/heads/main`（`force=false`）；§8 新增「README 全文不超过 30 行」与交付命令口径；§9 复发计篇改为按本次等级、不翻倍并修补检查；§10 提示词围栏定位为「怎么装」节唯一 text 围栏。
+
+复算：`gh api repos/Sumicya/selfs/commits/main --jq .sha`（期望 `3ce75cb9ed20899662384d3d999b77cc3b36340b`）；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=3ce75cb9ed20899662384d3d999b77cc3b36340b' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 19517）；`gh api 'repos/Sumicya/selfs/compare/9f58b1cc643bd60db09539e1b4f18e3e59b681ca...3ce75cb9ed20899662384d3d999b77cc3b36340b' --jq '.files[]|select(.filename=="GLOBAL.md")|.patch'`。

@@ -1,3 +1,13 @@
+## 2026-12-28（规范对齐重构：自检拆分、验收脚本工具化、README 压至 30 行）
+
+- 四问（GLOBAL.md §2）：顶尖实践还要补「一个职责一个文件、脚本只放 `tools/`、活文档设行数上限」；原始材料是现行 `GLOBAL.md`（`selfs/main` 头 `3ce75cb9ed20899662384d3d999b77cc3b36340b`，19,517 B，本轮全文已读）；方法为 AST 顶层节点切分、symtable 作用域计算导入清单、项目自检与本地夹具正反例复现；外部指标为 `wc -l` 改前后、46 项自检退出码、死码计数与验收夹具退出码（0 对 1）。
+- `tools/build.py` 6081 → 1837 行：内建自检（46 项 `@check` 与夹具）拆至新文件 `tools/build_checks.py`（4379 行），入口不变——`--check` 经 `run_checks` 导入自检模块触发注册，脚本直跑时顶部别名让子模块的 `import build` 取到同一命名空间。`build()` 实际调用的四个助手（`_simple_font`、`make_carrier`、`base_zip`、`legacy_rows`）留在 `build.py`。拆分必需的三处语义修正：夹具改写全局改走 `_build.` 属性（`DEVICE_PROVIDED_FONTS`、`PRIMARY_URL`/`PRIMARY_SHA256`、`build` 函数本体）、`repo_constants` 改读 `_build.__doc__`、导入按作用域重算后 `build.py` 删掉 5 个只被自检用的 import。两文件合计 6216 行（+135：文件头、显式导入清单与别名块是职责分离的固定成本），全量 `--check` 耗时不慢于基线（基线约 37 s，本轮 18–22 s，在机器波动内，不据此宣称提速）。
+- 拆分中发现并修复两个既有潜伏 bug：`boot_guard` 四处 `time.sleep` 从未 import（靠日志先落盘的时序掩盖）、`review_marks` 失败消息引用未定义的 `problems`（assert 消息惰性求值，平时不炸）。
+- `tools/verify_packaged.py`（新，127 行）：`build.yml` 验收步骤的 113 行内嵌 heredoc 抽出（删未用的 `statistics` import），工作流改调脚本，`build.yml` 570 → 457 行；`workflow_format` 同步改钉「步骤调用该脚本、脚本内含 `build.verify_packaged_metrics(` 与 `keep_line_metrics=`、步骤内不得再有 heredoc」，强度不变。本地夹具复现：合格包退出 0 并打出验收表，hhea 篡改包退出 1（错误输出经 excepthook 落 `::error::`）。
+- `tools/deadcode.py` 777 → 787 行：未使用 import 增加行尾 `# noqa: F401` 显式豁免（`run_checks` 靠副作用 import 注册检查项），`dead_code` 检查新增反例夹具钉住「有标记放行、同类无标记仍抓」。
+- `README.md` 48 → 30 行（GLOBAL.md §8 上限）：整份重写，设计说明与排错长段移出（正文已在 `docs/` 与既往条目），保留自检钉住的必备子串与四节结构；「怎么装」新增规范提示词 text 围栏，给用户的路径统一 `/storage/emulated/0/Download`。
+- `docs/spec-status.md` 刷新到 `3ce75cb`（19,517 B）；`tools/blindspots.json` 更新 `build.py` 与工作流两条、新增 `tools/build_checks.py` 条目。验证（2026-12-28T22:50+08:00，本机 `.venv`／fontTools 4.68.0）：`python tools/build.py --check` 46 项全部通过、`python tools/deadcode.py` 合计 0 处；未改字体、度量、安装语义与版本规则。CI 以推送后 run 为准，本条不预支其结论。
+
 ## 2026-12-21（README 结构、CI 失败摘要与验收输出按 9f58b1c 对齐）
 
 - README 按 GLOBAL.md §8 重排：`# Selffont` 下空一行直接 `## 是什么`（原两段正文移入），再依次 `## 从哪下`、`## 怎么装`、`## 怎么删`；末行改为原样句 `规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md`，无句号无链接语法。
