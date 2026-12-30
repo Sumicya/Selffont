@@ -104,6 +104,9 @@ STOCK_BBOX = (-271, 1056)
 #     原厂也没有这些码位。ʝ ˍ ￨ 属同类越界，一并处理。
 SQUEEZE_SYMBOLS = (0x3031, 0x3032, 0x01D7, 0x01D9, 0x01DB)
 DROP_SYMBOLS = (0x302A, 0x302B, 0x302C, 0x302D, 0x029D, 0x02CD, 0xFFE8)
+# Maruko 母版 U+58AB（墫）轮廓实测严重残缺：保留字形数据，只移除 cmap 映射，
+# 让 Android 按 zh-Hans/zh-Hant 回退到后续系统字体，不把坏轮廓交给应用渲染。
+BAD_GLYPH_FALLBACK = frozenset({0x58AB})
 # 缩放后必须落进这个带（原厂 bbox 内缩 11 单位，给栅格化留余量）
 SQUEEZE_BAND = (-260, 1045)
 
@@ -699,6 +702,23 @@ def prune_blank_mappings(data: bytes) -> tuple[bytes, int]:
                 kept[codepoint] = glyph_name
         table.cmap = kept
     return save_plain(font), len(pruned)
+
+
+def prune_bad_glyph_mappings(data: bytes) -> tuple[bytes, list[int]]:
+    """剪除已确认轮廓损坏的码位映射；保留 glyph 与其余 cmap，交给系统字体回退。"""
+    font = TTFont(io.BytesIO(data))
+    removed: set[int] = set()
+    for table in font["cmap"].tables:
+        kept = {}
+        for codepoint, glyph_name in table.cmap.items():
+            if codepoint in BAD_GLYPH_FALLBACK:
+                removed.add(codepoint)
+            else:
+                kept[codepoint] = glyph_name
+        table.cmap = kept
+    if not removed:
+        return data, []
+    return save_plain(font), sorted(removed)
 
 
 def fit_overshoot_symbols(data: bytes) -> tuple[bytes, dict]:
@@ -1388,6 +1408,7 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
                 "组合符 advance 归零 " + " ".join(f"U+{cp:04X}" for cp in _zeroed)
                 + "（Mn/Me 不占位宽；母版误设成全角 1000）")
         packaged, pruned = prune_blank_mappings(packaged)
+        packaged, _bad_glyphs = prune_bad_glyph_mappings(packaged)
         _postsign = glyph_signature(packaged)
         # 唯一允许改动的轮廓：越界符号（fit_overshoot_symbols 的缩放/剔除）。其余逐点相同。
         _src_cmap = TTFont(io.BytesIO(primary), lazy=True).getBestCmap() or {}
@@ -1399,6 +1420,9 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
         assert _presign["axes"] == _postsign["axes"], "改名或剪空白映射不许动轴／字宽"
         if pruned:
             warnings.append(f"剪除空壳映射 {pruned} 个（上游声称覆盖但字形空白），这些字落到回退链。")
+        if _bad_glyphs:
+            warnings.append("移除损坏字形映射 " + " ".join(f"U+{cp:04X}" for cp in _bad_glyphs)
+                            + "，交由设备系统字体回退。")
 
         # build_vf 会逐字 pop 掉传进来的字典（三万字全按 Python 对象摊开要 500 MB 以上），
         # 所以字数要先记下来。
@@ -1420,21 +1444,22 @@ def build(base: str | None = None, font: str | None = None, output: Path | None 
             _raw_mother = cjk_font
             _presign = glyph_signature(_raw_mother)
             cjk_font, _mp = prune_blank_mappings(cjk_font)
+            cjk_font, _cjk_bad_glyphs = prune_bad_glyph_mappings(cjk_font)
             _postsign = glyph_signature(cjk_font)
             assert _presign["outlines"] == _postsign["outlines"] \
                 and _presign["axes"] == _postsign["axes"] and _presign["family"] == _postsign["family"], \
                 "剪空白映射不许动轮廓／轴／家族名"
             warnings.append(
                 (f"汉字母版进包：实验变体自带行度量（hhea／typo 不盖章，usWin → {STOCK_WIN[0]}/{STOCK_WIN[1]}），"
-                 f"轮廓未动，剪除空壳映射 {_mp} 个"
+                 f"轮廓未动，剪除空壳映射 {_mp} 个，移除损坏映射 {_cjk_bad_glyphs}"
                  if _keep else
                  f"汉字母版进包：行度量已改为设备原生（hhea {STOCK_HHEA[0]}/{STOCK_HHEA[1]}、"
                  f"typo {STOCK_TYPO[0]}/{STOCK_TYPO[1]}、usWin {STOCK_WIN[0]}/{STOCK_WIN[1]}），"
-                 f"轮廓未动，剪除空壳映射 {_mp} 个"))
+                 f"轮廓未动，剪除空壳映射 {_mp} 个，移除损坏映射 {_cjk_bad_glyphs}"))
             prop = re.sub(r"^name=.*$", lambda _m: "name=Selffont", prop, flags=re.M)
             prop = re.sub(
                 r"^description=.*$",
-                lambda _m: "description=系统字体。汉字来自 Maruko Gothic 圆体母版，轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。",
+                lambda _m: "description=系统字体。汉字来自 Maruko Gothic 圆体母版；墫交由系统字体回退。其余轮廓未改。没有真字重，粗体由系统合成。未测试设备自担风险。",
                 prop, flags=re.M)
         else:
             # 自研汉字管线已于 2026-11-22 下线：不直通就只有主字体进包。

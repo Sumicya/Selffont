@@ -4,16 +4,22 @@
 | --- | --- |
 | 指针路径 | `selfs/GLOBAL.md` |
 | 实际位置 | **独立仓库 `Sumicya/selfs`，文件 `GLOBAL.md`** |
-| 生效分支 | `arena/a9ad8f17-selfs`、`main`（两者头均为 `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`；open PR 为 0） |
-| 提交 | `9f58b1cc643bd60db09539e1b4f18e3e59b681ca`（`selfs/arena/a9ad8f17-selfs` 与 `selfs/main` 共同头） |
-| blob | `672fafb9596c0fe474f65458d22bbd8abfc7ecab` |
-| 字节 | 19,099 B（UTF-8；复算命令见下） |
+| 生效分支 | `main`（分支头见下） |
+| 提交 | `e94c127aa4998bf86f96fc764eddb9f1e5e1d065` |
+| blob | `9368537dca7034f34ceef15c1d545476be3d9c64` |
+| 字节 | 20,014 B（UTF-8；复算命令见下） |
 | 首行 | `# Sumicya 规范`（第 1 行） |
-| 中行 | `- 项目 README（Sumicya/apk 除外，见附录 D）结构固定：首行 \`# 仓库名\`，空一行后直接写 \`## 是什么\`，再依次写 \`## 从哪下\`、\`## 怎么装\`、\`## 怎么删\`；标题一字不改，首行与 \`## 是什么\` 之间不写任何文字，不加其他二级标题。项目事实和必要限制写进对应节。末行原样写 \`规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md\`，不钉 SHA。不得留 AGENTS.md。README 不复制全局规则，不写版本号、同步戳、会话脚本或假引擎替身。`（第 76 行） |
-| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 153 行；文件末尾有换行） |
-| 采样时刻 | 2026-12-21T19:11:03+08:00 |
+| 中行 | `- 项目 README（Sumicya/apk 除外，见附录 D）结构固定：首行 `# 仓库名`，空一行后直接写 `## 是什么`，再依次写 `## 从哪下`、`## 怎么装`、`## 怎么删`；标题一字不改，首行与 `## 是什么` 之间不写任何文字，不加其他二级标题。全文不超过 30 行；功能表、参数表、设计说明和排错不进 README。末行原样写 `规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md`，不钉 SHA。不得留 AGENTS.md。README 不复制全局规则，不写版本号、同步戳、会话脚本或假引擎替身。`（第 77 行） |
+| 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 154 行；文件末尾有换行） |
+| 采样时刻 | 2026-12-30T09:43:29.966+08:00 |
 | Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
 
+
+## 更正（2026-12-30：生效规范指针刷新）
+
+本轮复核 `Sumicya/selfs` 的 `main` 分支头为 `e94c127aa4998bf86f96fc764eddb9f1e5e1d065`；该提交中的 `GLOBAL.md` blob 为 `9368537dca7034f34ceef15c1d545476be3d9c64`，UTF-8 **20,014 B**、155 行。首行 `# Sumicya 规范`；第 77 行为 README 固定结构与规范主链接；第 154 行为附录 D 许可收尾，文件末尾有换行。采样时刻：2026-12-30T09:43:29.966+08:00。本轮按 §1 只以 `main` 头作为生效提交，全文已读。
+
+复算：`gh api repos/Sumicya/selfs/commits/main --jq .sha`（期望 `e94c127aa4998bf86f96fc764eddb9f1e5e1d065`）；`gh api 'repos/Sumicya/selfs/contents/GLOBAL.md?ref=e94c127aa4998bf86f96fc764eddb9f1e5e1d065' -H 'Accept: application/vnd.github.raw' | wc -c`（期望 20014）。
 
 ## 更正（2026-12-17：规范指针刷新）
 

@@ -91,6 +91,7 @@ from build import (
     parse_artifact_version,
     primary_node,
     prune_blank_mappings,
+    prune_bad_glyph_mappings,
     re,
     rename_font,
     replace_fonts,
@@ -404,6 +405,29 @@ def blank_prune():
     cmap = TTFont(io.BytesIO(pruned)).getBestCmap()
     assert 0x20 in cmap and 0x41 in cmap and 0x42 not in cmap, cmap
     assert set(TTFont(io.BytesIO(pruned)).getGlyphOrder()) == set(order), "只剪映射，不删字形"
+
+
+@check
+def known_bad_glyph_fallback():
+    """U+58AB 只移除映射，其他汉字与字形集合保持不变。"""
+    raw = make_font(han=True)
+    font = TTFont(io.BytesIO(raw))
+    for table in font["cmap"].tables:
+        if 0x6C49 in table.cmap:
+            table.cmap[0x58AB] = table.cmap[0x6C49]
+    source = io.BytesIO()
+    font.save(source)
+
+    repaired, removed = prune_bad_glyph_mappings(source.getvalue())
+    assert removed == [0x58AB], removed
+    result = TTFont(io.BytesIO(repaired))
+    assert 0x58AB not in (result.getBestCmap() or {})
+    assert all(0x58AB not in table.cmap for table in result["cmap"].tables)
+    assert 0x6C49 in result.getBestCmap() and 0x41 in result.getBestCmap()
+    assert set(result.getGlyphOrder()) == set(font.getGlyphOrder()), "只剪映射，不删字形"
+
+    unchanged, removed = prune_bad_glyph_mappings(raw)
+    assert unchanged == raw and removed == [], "没有目标码位时必须原样返回"
 
 
 @check
