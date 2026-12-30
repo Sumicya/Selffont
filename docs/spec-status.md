@@ -9,7 +9,7 @@
 | blob | `9368537dca7034f34ceef15c1d545476be3d9c64` |
 | 字节 | 20,014 B（UTF-8；复算命令见下） |
 | 首行 | `# Sumicya 规范`（第 1 行） |
-| 中行 | `- 项目 README（Sumicya/apk 除外，见附录 D）结构固定：首行 `# 仓库名`，空一行后直接写 `## 是什么`，再依次写 `## 从哪下`、`## 怎么装`、`## 怎么删`；标题一字不改，首行与 `## 是什么` 之间不写任何文字，不加其他二级标题。全文不超过 30 行；功能表、参数表、设计说明和排错不进 README。末行原样写 `规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md`，不钉 SHA。不得留 AGENTS.md。README 不复制全局规则，不写版本号、同步戳、会话脚本或假引擎替身。`（第 77 行） |
+| 中行 | 项目 README（Sumicya/apk 除外，见附录 D）结构固定：首行 `# 仓库名`，空一行后直接写 `## 是什么`，再依次写 `## 从哪下`、`## 怎么装`、`## 怎么删`；标题一字不改，首行与 `## 是什么` 之间不写任何文字，不加其他二级标题。全文不超过 30 行；功能表、参数表、设计说明和排错不进 README。末行原样写 `规范：https://github.com/Sumicya/selfs/blob/main/GLOBAL.md`，不钉 SHA。不得留 AGENTS.md。README 不复制全局规则，不写版本号、同步戳、会话脚本或假引擎替身。（第 77 行） |
 | 末行 | `LICENSE 使用 GPL-3.0 全文（35,149 B），包内附一份，新仓当轮补齐。修改上游内容时记录修改内容与日期。README 禁写「仅供学习交流」「禁止商用」。字体使用 OFL-1.1。新仓当轮启用 --delete-branch-on-merge。Sumicya/apk 只存 APK 分片，不放任何其他文件。`（第 154 行；文件末尾有换行） |
 | 采样时刻 | 2026-12-30T09:43:29.966+08:00 |
 | Ponytail Ultra | `DietrichGebert/ponytail/skills/ponytail/SKILL.md`，blob `d64edd32265ba21cbf5270158f04e97d96925f27`，3,496 字符，53 行；已读全文。 |
